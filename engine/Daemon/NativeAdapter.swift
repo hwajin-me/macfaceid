@@ -59,7 +59,6 @@ final class NativeDaemonCapture: DaemonCapture {
             : Facing.frontal(face) && Facing.eyesOpen(image, face)
         return DaemonObservation(
             score: score, brightness: brightness,
-            attentive: privileged || !Config.gazeEnabled ? true : Attention.attentive(image, face),
             facing: facing,
             occluded: Robustness.occlusionReason(face) != nil,
             parallax: Parallax.sample(image, face),

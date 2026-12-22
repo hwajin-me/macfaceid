@@ -179,9 +179,12 @@ private final class PromptHUD: DaemonHUDSession {
         check(quick([seen(0.8), seen(0.8), seen(0.8)], admin) == "OK", "the lock screen stays fast")
         var adminDeps = quickDeps
         adminDeps.snapshot = { DaemonPolicy(enrolled: [[1]], liveness: false, limits: admin) }
-        adminDeps.capture = { _, _ in SequenceCapture([DaemonObservation](repeating: seen(0.8), count: 40)) }
-        for (verb, uid) in [("VERIFY_SUDO", uid_t(0)), ("VERIFY_DIALOG admin", getuid())] {
-            check(Daemon(dependencies: adminDeps).handle(verb, euid: uid) != "OK", "administrator rights ask for a turn")
+        adminDeps.capture = { _, _ in SequenceCapture([DaemonObservation](repeating: seen(0.8), count: 310)) }
+        for (verb, uid) in [("VERIFY_SUDO", uid_t(0)), ("VERIFY_AUTHZ system.privilege.admin\tX", 0), ("VERIFY_TOKEN", getuid()),
+                            ("VERIFY_DIALOG admin", getuid())] {
+            prompts.seen = []
+            check(Daemon(dependencies: adminDeps).handle(verb, euid: uid) == "FAIL" && prompts.seen.contains("TURN") && records.last?.outcome == "turn",
+                  "administrator rights ask for a turn")
         }
         check(Daemon(dependencies: adminDeps).handle("VERIFY_DIALOG keychain", euid: getuid()) == "OK", "a keychain dialog does not")
         // Two scans of someone else: the next one asks for the turn as well.
@@ -191,7 +194,7 @@ private final class PromptHUD: DaemonHUDSession {
         doubtDeps.capture = { _, _ in SequenceCapture(doubtRows) }
         let doubting = Daemon(dependencies: doubtDeps)
         for _ in 0..<2 { check(doubting.handle("VERIFY_DIALOG admin", euid: getuid()) == "FAIL", "stranger") }
-        doubtRows = [DaemonObservation](repeating: seen(0.8), count: 40)
+        doubtRows = [DaemonObservation](repeating: seen(0.8), count: 310)
         prompts.seen = []
         check(doubting.handle("VERIFY_DIALOG admin", euid: getuid()) != "OK" && prompts.seen.contains("TURN"), "doubt asks for a turn")
         // Bad light during that turn does not hide someone else from the count.
@@ -201,6 +204,29 @@ private final class PromptHUD: DaemonHUDSession {
         doubtRows = stranger
         for _ in 0..<5 { _ = counted.handle("VERIFY_DIALOG admin", euid: getuid()) }
         check(counted.handle("VERIFY_DIALOG admin", euid: getuid()) == "FAIL paused", "strangers count while a turn is asked")
+        // Without a pause the doubt still counts.
+        var endless = SealLimits()
+        endless.failures = 0
+        hidden.now = { 15000 }
+        hidden.snapshot = { DaemonPolicy(enrolled: [[1]], liveness: false, limits: endless) }
+        let never = Daemon(dependencies: hidden)
+        doubtRows = stranger
+        for _ in 0..<6 { check(never.handle("VERIFY_DIALOG admin", euid: getuid()) == "FAIL", "never paused") }
+        doubtRows = [DaemonObservation](repeating: seen(0.8), count: 310)
+        prompts.seen = []
+        check(never.handle("VERIFY_DIALOG admin", euid: getuid()) == "FAIL" && prompts.seen.contains("TURN"), "but doubted")
+        // A framed picture that never turns counts, unless step-up is off.
+        for (stepUp, expected) in [(true, "FAIL paused"), (false, "OK")] {
+            var framed = SealLimits()
+            framed.stepUp = stepUp
+            hidden.snapshot = { DaemonPolicy(enrolled: [[1]], liveness: false, limits: framed) }
+            let picture = Daemon(dependencies: hidden)
+            doubtRows = [DaemonObservation](repeating: seen(0.8, facing: stepUp, framed: true), count: 310)
+            for _ in 0..<5 { check(picture.handle("VERIFY_DIALOG admin", euid: getuid()) == "FAIL", "picture") }
+            doubtRows = [DaemonObservation](repeating: seen(0.8), count: 5)
+            check(picture.handle("VERIFY_DIALOG admin", euid: getuid()) == expected, "pictures and the pause")
+        }
+        hidden.snapshot = doubtDeps.snapshot
         // One lucky frame does not hide the others from the count.
         hidden.now = { 20000 }
         let lucky = Daemon(dependencies: hidden)

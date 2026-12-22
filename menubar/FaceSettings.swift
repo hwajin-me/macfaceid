@@ -42,9 +42,11 @@ struct FaceSecurityOptions: View {
     var body: some View {
         Section {
             Picker(selection: Binding(get: { settings.headTurn }, set: {
+                let before = settings.parallax
                 settings.headTurn = $0
                 HelperManager.shared.scheduleSeal(threshold: settings.threshold)
-                apply()
+                // The rest is only in the seal, which the engine reads for each scan.
+                if settings.parallax != before { apply() }
             })) {
                 Text(L("face.turn.doubt")).tag(Settings.HeadTurn.doubt)
                 Text(L("face.turn.always")).tag(Settings.HeadTurn.always)

@@ -11,16 +11,10 @@ enum Library {
         guard FileManager.default.fileExists(atPath: path.path) else { return [] }
         let rows = try NPY.read(Data(contentsOf: path))
         let metaURL = LogicStorage.path("samples.json")
-        let meta: [[String: Any]]
-        if FileManager.default.fileExists(atPath: metaURL.path) {
-            guard
-                let parsed = try JSONSerialization.jsonObject(with: Data(contentsOf: metaURL))
-                    as? [[String: Any]]
-            else { throw CocoaError(.fileReadCorruptFile) }
-            meta = parsed
-        } else {
-            meta = []
-        }
+        // Only descriptions and images: damaged or missing, the enrolled vectors still count.
+        let meta = (try? Data(contentsOf: metaURL)).flatMap {
+            try? JSONSerialization.jsonObject(with: $0) as? [[String: Any]]
+        } ?? []
         return rows.enumerated().map { i, v in
             var row: [String: Any] =
                 i < meta.count && meta[i]["hash"] as? String == key(v)

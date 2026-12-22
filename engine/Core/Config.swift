@@ -7,7 +7,6 @@ enum Config {
     static let appDirectory = paths.appDirectory
     static let embeddingsPath = paths.embeddings
     static let socketPath = paths.socket
-    static let gazeHelper = helpersDirectory.appendingPathComponent("gaze-check")
     static let i18nPath = paths.i18nDirectory.appendingPathComponent("engine.json")
     static func number(_ key: String, _ fallback: Double) -> Double {
         guard let x = Double(ProcessInfo.processInfo.environment[key] ?? ""), x.isFinite else {
@@ -19,7 +18,6 @@ enum Config {
         let s = ProcessInfo.processInfo.environment[key] ?? ""
         return s.isEmpty ? fallback : s != "0"
     }
-    static let gazeEnabled = flag("FACEID_GAZE", false)
     static let parallaxEnabled = flag("FACEID_PARALLAX", false)
     static let historyEnabled = flag("FACEID_HISTORY", true)
     static let hudEnabled = flag("FACEID_HUD", true)

@@ -9,7 +9,7 @@ struct ScanRecord {
     let reason: String
     let seconds: TimeInterval
 
-    /// `verify`, `lock`, `sudo`, `authorization`, `token`, or the kind of dialog.
+    /// `test`, `lock`, `sudo`, `admin`, `token`, or the kind of dialog.
     var kind: String {
         switch verb {
         case "VERIFY_LOCK": return "lock"
@@ -23,7 +23,7 @@ struct ScanRecord {
     /// One word the app translates; `other` when nothing fits.
     var outcome: String {
         if ok { return "ok" }
-        for word in ["cancelled", "spoof", "mismatch", "lighting", "attention", "camera", "peer"] where reason.hasPrefix(word) {
+        for word in ["cancelled", "spoof", "mismatch", "lighting", "attention", "turn", "camera", "peer"] where reason.hasPrefix(word) {
             return word
         }
         if reason.contains("unclear-face") { return "crowd" }

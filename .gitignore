@@ -16,7 +16,6 @@ packaging/dist/
 Mugshot.app/
 *.bundle/
 helpers/faceid-hud
-helpers/gaze-check
 pam/pam_faceid.so
 
 # Generated on every build

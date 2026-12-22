@@ -86,6 +86,12 @@ import Foundation
             info = try FaceDataCommand.summary()
             check(info["vectors"] as? Int == 0 && (info["history"] as? [Any])?.isEmpty == true, "everything erased")
         }
+        // The face in front, not whoever stands behind; two of a size are ambiguous.
+        do {
+            func face(_ width: Float) -> FaceRow { FaceRow(values: [0, 0, width, width] + [Float](repeating: 1, count: 11)) }
+            check(FaceEngine.dominantFace([face(80), face(200)])?.values[2] == 200, "the closest face")
+            check(FaceEngine.dominantFace([face(150), face(200)]) == nil && FaceEngine.dominantFace([]) == nil, "no guess")
+        }
         // Attention: pose from the five landmarks, whatever the tilt.
         do {
             func face(nose: CGPoint, tilt: Double = 0) -> FaceRow {

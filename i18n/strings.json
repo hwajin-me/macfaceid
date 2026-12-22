@@ -5879,17 +5879,17 @@
       "ru": "Каждое сканирование требует лёгкого поворота. Лучше всего защищает от фото и видео, но занимает на одну-две секунды дольше."
     },
     "face.turn.desc.never": {
-      "en": "Looking at the camera is always enough.",
-      "ko": "항상 카메라를 바라보기만 하면 됩니다.",
-      "ja": "常にカメラを見るだけで認証します。",
-      "zh-Hans": "始终只需看向相机。",
-      "de": "Ein Blick in die Kamera genügt immer.",
-      "fr": "Regarder la caméra suffit toujours.",
-      "es": "Siempre basta con mirar a la cámara.",
-      "it": "Basta sempre guardare la fotocamera.",
-      "pt-BR": "Sempre basta olhar para a câmera.",
-      "nl": "Naar de camera kijken is altijd genoeg.",
-      "ru": "Всегда достаточно посмотреть в камеру."
+      "en": "Looking at the camera is enough, except where a turn is always required below or for the smart card.",
+      "ko": "아래 옵션이나 스마트카드처럼 항상 요구하도록 정한 경우를 빼면 카메라를 바라보기만 하면 됩니다.",
+      "ja": "下の項目やスマートカードで常に必要とした場合を除き、カメラを見るだけで認証します。",
+      "zh-Hans": "除下方或智能卡设置为始终需要转头外，只需看向相机。",
+      "de": "Ein Blick in die Kamera genügt, außer dort, wo unten oder für die Smartcard immer eine Drehung verlangt wird.",
+      "fr": "Regarder la caméra suffit, sauf si une rotation est toujours exigée ci-dessous ou pour la carte à puce.",
+      "es": "Basta con mirar a la cámara, salvo donde se exija siempre un giro abajo o para la tarjeta inteligente.",
+      "it": "Basta guardare la fotocamera, tranne dove la rotazione è sempre richiesta qui sotto o per la smart card.",
+      "pt-BR": "Basta olhar para a câmera, exceto onde o movimento é sempre exigido abaixo ou no cartão inteligente.",
+      "nl": "Naar de camera kijken is genoeg, behalve waar hieronder of voor de smartcard altijd een draai nodig is.",
+      "ru": "Достаточно посмотреть в камеру, кроме случаев, когда поворот всегда нужен ниже или для смарт-карты."
     },
     "face.turn.warning": {
       "en": "A photo or video of you may pass: this camera cannot measure depth.",
@@ -6774,6 +6774,19 @@
       "pt-BR": "Não foi possível ler os dados faciais.",
       "nl": "De gezichtsgegevens konden niet worden gelezen.",
       "ru": "Не удалось прочитать данные лица."
+    },
+    "face.scan.turn": {
+      "en": "No head turn",
+      "ko": "고개를 돌리지 않음",
+      "ja": "頭の動きなし",
+      "zh-Hans": "未转头",
+      "de": "Keine Kopfdrehung",
+      "fr": "Pas de rotation de la tête",
+      "es": "Sin giro de cabeza",
+      "it": "Nessuna rotazione della testa",
+      "pt-BR": "Sem movimento da cabeça",
+      "nl": "Geen hoofddraai",
+      "ru": "Без поворота головы"
     }
   }
 }

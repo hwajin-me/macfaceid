@@ -82,38 +82,6 @@ enum Attention {
         return LogicImage.crop(
             img, x: x, y: y, width: Int(f[0] + 1.22 * f[2]) - x, height: Int(f[1] + 1.22 * f[3]) - y)
     }
-    static func attentive(_ img: BGRImage, _ face: FaceRow) -> Bool {
-        let image = crop(img, face)
-        guard image.width > 1, image.height > 1, let jpeg = try? LogicImage.jpeg(image, quality: 0.95) else {
-            return false
-        }
-        let exe = Config.gazeHelper
-        let p = Process()
-        let input = Pipe()
-        let output = Pipe()
-        p.executableURL = exe
-        p.standardInput = input
-        p.standardOutput = output
-        p.standardError = FileHandle.nullDevice
-        do { try p.run() } catch { return false }
-        // A face JPEG is bounded; asynchronous writing prevents pipe backpressure blocking the timeout.
-        DispatchQueue.global().async {
-            try? input.fileHandleForWriting.write(contentsOf: jpeg)
-            try? input.fileHandleForWriting.close()
-        }
-        let deadline = Date().addingTimeInterval(1.5)
-        while p.isRunning && Date() < deadline { Thread.sleep(forTimeInterval: 0.01) }
-        if p.isRunning {
-            p.terminate()
-            if p.isRunning { kill(p.processIdentifier, SIGKILL) }
-            p.waitUntilExit()
-            return false
-        }
-        p.waitUntilExit()
-        return p.terminationStatus == 0
-            && String(data: output.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8)?
-                .trimmingCharacters(in: .whitespacesAndNewlines) == "ATTENTIVE"
-    }
 }
 
 /// Face ID's attention, in process and on every match candidate: the face is towards the camera

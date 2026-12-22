@@ -517,5 +517,6 @@
   "face.admin.desc",
   "face.scan.crowd",
   "face.data.retry",
-  "face.data.unreadable"
+  "face.data.unreadable",
+  "face.scan.turn"
 ]

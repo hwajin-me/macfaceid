@@ -46,9 +46,9 @@ YuNet: same row count (±1%) and every expected row with score ≥ 0.05 matched 
 |---|---|---|
 | Core | `Core/Config.swift`, `Core/Log.swift`, `Core/I18n.swift`, `Core/NPY.swift`, `Core/Seal.swift`, `Core/Paths.swift` | constants, bundle-relative paths, log + rotation, engine.json strings, .npy I/O, seal snapshot |
 | Vision | `Vision/Image.swift`, `Vision/Camera.swift`, `Vision/YuNet.swift`, `Vision/Align.swift`, `Vision/SFace.swift`, `Vision/FaceEngine.swift` | BGR image type, AVFoundation capture, detector, alignment, embedder, facade |
-| Logic | `Logic/Robustness.swift`, `Logic/Parallax.swift`, `Logic/Attention.swift`, `Logic/Library.swift`, `Logic/Enroll.swift`, `Logic/Diag.swift` | adaptive templates, liveness, gaze, face library, enrollment, diagnostics |
+| Logic | `Logic/Robustness.swift`, `Logic/Parallax.swift`, `Logic/Attention.swift`, `Logic/Library.swift`, `Logic/Enroll.swift`, `Logic/Diag.swift` | adaptive templates, liveness, attention, face library, enrollment, diagnostics |
 | Daemon | `Daemon/Server.swift`, `Daemon/Daemon.swift`, `Daemon/Helpers.swift`, `Daemon/PeerGate.swift`, `Daemon/VerifyClient.swift`, `Daemon/Selftest.swift` | socket server, verbs, chooser/HUD/Touch ID helpers, peer approval verification, CLI client |
-| Entry | `main.swift` | `faceid daemon|enroll|library|verify|selftest|adaptive-reset|diag|benchmark` |
+| Entry | `main.swift` | `faceid daemon|enroll|library|verify|selftest|adaptive-reset|face-data|diag|benchmark` |
 
 Frameworks: Foundation, AVFoundation, CoreML, CoreVideo, Accelerate, CryptoKit, Security.
 Compile with `swiftc -O -swift-version 5` for the deployment target in `scripts/macos-target.sh`.
@@ -123,6 +123,8 @@ settings from the environment the app passes.
 - `faceid enroll --json [--guided] [--append] [--keep-analysis]` — JSON event stream on stdout
   exactly as consumed by `menubar/EnrollmentStream.swift` (read it; keep every event name and field).
 - `faceid library [replace|…]` — as consumed by `menubar/FaceLibraryView.swift` / `FaceArchive.swift`.
+- `faceid face-data [forget ID|add-learned|clear-images|clear-history|erase]` prints what Settings › Face
+  shows as JSON, after the change if one is named.
 - `faceid adaptive-reset`, `faceid selftest`, `faceid diag [seconds]`, `faceid benchmark`.
 
 Every behaviour of the former Python modules (`faceid/*.py`) must be preserved unless this

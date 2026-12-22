@@ -10,6 +10,8 @@ final class Camera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
     // capture queue does no pixel work for frames nobody reads.
     private var latest: CVPixelBuffer?
     private var closed = false
+    private var delivered = false
+    private let queue = DispatchQueue(label: "faceid.camera")
     let device: AVCaptureDevice
     var isVirtual: Bool {
         if device.transportType == 0x7669_7274 { return true }  // 'virt'
@@ -46,11 +48,13 @@ final class Camera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
         return camera
     }
     private var key: String?
-    /// Stops the camera and keeps its session for the next scan.
+    /// Stops the camera and keeps its session for the next scan, if it worked in this one: a
+    /// session that failed or delivered nothing is built anew.
     func park() {
+        let healthy = session.isRunning && condition.withLock { delivered }
         stop()
-        condition.withLock { latest = nil }
-        if let key { Self.idleLock.withLock { Self.idle = (key, self) } }
+        condition.withLock { (latest, delivered) = (nil, false) }
+        if healthy, let key { Self.idleLock.withLock { Self.idle = (key, self) } }
     }
     init(index: Int? = Config.cameraIndex, uniqueID: String? = nil, privileged: Bool = false) throws {
         let all = Self.devices
@@ -97,7 +101,7 @@ final class Camera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
         let output = AVCaptureVideoDataOutput()
         output.videoSettings = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA]
         output.alwaysDiscardsLateVideoFrames = true
-        output.setSampleBufferDelegate(self, queue: DispatchQueue(label: "faceid.camera"))
+        output.setSampleBufferDelegate(self, queue: queue)
         guard session.canAddOutput(output) else { throw CoreError.invalid("camera output") }
         session.addOutput(output)
     }
@@ -123,6 +127,7 @@ final class Camera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
         closed = true
         condition.broadcast()
         condition.unlock()
+        queue.sync {}   // the last callback is over before anyone reopens this camera
     }
     deinit { session.stopRunning() }
     func read(timeout: TimeInterval = 2) -> BGRImage? {
@@ -202,7 +207,7 @@ final class Camera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
         guard let buffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
         condition.lock()
         // A frame still on its way when the camera stopped belongs to no scan.
-        if !closed { latest = buffer }
+        if !closed { (latest, delivered) = (buffer, true) }
         condition.signal()
         condition.unlock()
     }

@@ -15,6 +15,8 @@ All notable changes to this project are documented here. The format is based on
 
 ### Changed
 - A frontal face now authenticates at once. The head turn is asked only when something looks wrong (an outline or glare around the face, or failed scans). Until an administrator confirms the new setting, an existing installation keeps asking every time; **Settings › Face › Security › Head turn › Always** keeps it that way.
+- The camera opens about 0.1 s sooner after the first scan, and a scan with nobody usable in view hands back to macOS early.
+- The test-only gaze check is gone; "Require attention" applies to every scan.
 - Someone smaller in the background no longer stops a scan.
 - Changed settings are no longer reported as "paused": Face ID keeps working with the previous ones until they are confirmed.
 - Refreshed the documentation and added app screenshots from Mugshot 1.4.3.

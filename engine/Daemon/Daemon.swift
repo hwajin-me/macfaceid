@@ -15,7 +15,6 @@ struct DaemonObservation {
     var brightness: Float
     var singleFace = true
     var largeEnough = true
-    var attentive = true
     /// Towards the camera with the eyes open (judged on frames that could match).
     var facing = true
     var occluded = false
@@ -94,17 +93,18 @@ struct DaemonDependencies {
 struct FailureLimit {
     static let window: TimeInterval = 600
     private var count = 0
+    /// The same scans, not forgotten by a pause and counted even when none is set.
+    private var doubts = 0
     private var last: TimeInterval = 0
     private var until: TimeInterval = 0
     func paused(_ now: TimeInterval) -> Bool { now < until }
     /// Someone else was just seen, more than once: the next match has to prove more.
-    func doubtful(_ now: TimeInterval) -> Bool { count >= 2 && now - last <= Self.window }
+    func doubtful(_ now: TimeInterval) -> Bool { doubts >= 2 && now - last <= Self.window }
     mutating func matched() { self = FailureLimit() }
     mutating func failed(_ now: TimeInterval, _ limits: SealLimits) {
-        guard limits.failures > 0 else { return }
-        count = now - last > Self.window ? 1 : count + 1
-        last = now
-        if count >= limits.failures {
+        if now - last > Self.window { (count, doubts) = (0, 0) }
+        (count, doubts, last) = (count + 1, doubts + 1, now)
+        if limits.failures > 0 && count >= limits.failures {
             until = now + TimeInterval(limits.pauseMinutes * 60)
             count = 0
         }
@@ -193,7 +193,7 @@ final class Daemon {
             }
             policy.liveness = policy.liveness || policy.limits.tokenLiveness
         }
-        if policy.limits.adminTurn && (verb == "VERIFY_SUDO" || verb == "VERIFY_AUTHZ" || (verb == "VERIFY_DIALOG" && dialogKind == "admin")) {
+        if policy.limits.adminTurn && (["VERIFY_SUDO", "VERIFY_AUTHZ", "VERIFY_TOKEN"].contains(verb) || (verb == "VERIFY_DIALOG" && dialogKind == "admin")) {
             policy.liveness = true
         }
         // Turning the pause off also ends one that is running.
@@ -332,12 +332,17 @@ final class Daemon {
         var strangerFrames = 0, ownerFrames = 0   // below and above the bar
         var spoofed = false
         var matched = false
+        // Given up by a person or the program that asked, not by the clock.
+        func abandoned() -> Bool { budget.disconnected() || hud?.cancelled == true }
         // Counted even when the request was cancelled: stopping early must not hide a failure.
         defer {
             if privileged {
                 if matched { holderLock.withLock { limit.matched() } }
-                // A framed face that never turned was a picture, unless someone gave up first.
-                else if spoofed || (strangerFrames >= 8 && strangerFrames > ownerFrames * 2) || (spoof.suspicious && ownerFrames >= 2 && !budget.cancelled && hud?.cancelled != true) {
+                // Asked to turn because of a frame or glare, and never did: a picture, unless
+                // someone gave up first.
+                let still = turning && spoof.suspicious && ownerFrames >= 2 && !abandoned()
+                let stranger = strangerFrames >= 8 && strangerFrames > ownerFrames * 2
+                if !matched && (spoofed || stranger || still) {
                     holderLock.withLock { limit.failed(dependencies.now(), policy.limits) }
                 }
             }
@@ -450,16 +455,6 @@ final class Daemon {
                 continue
             }
             below = 0
-            guard row.attentive else {
-                finalPrompt = "ATTENTION"
-                hud?.prompt("LOOK")
-                looked = true
-                baseline = nil
-                matches = 0
-                streak = 0
-                direction = 0
-                continue
-            }
             // Not during the turn itself. A blink or a glance away only skips its frames.
             if policy.limits.attention && baseline == nil && !row.facing {
                 finalPrompt = "ATTENTION"
@@ -516,6 +511,7 @@ final class Daemon {
         let failure =
             finalPrompt == "MISMATCH"
             ? "mismatch "
+            : turning && finalPrompt == "FAIL" && ownerFrames >= 2 ? "turn "
             : finalPrompt == "DARK"
                 ? "lighting "
                 : finalPrompt == "ATTENTION" ? "attention " : ""
@@ -525,7 +521,7 @@ final class Daemon {
                 format: "best=%.3f frames=%d faces=%d bright=%.0f t=%.1fs",
                 best, frames, faces, maximumBrightness, ProcessInfo.processInfo.systemUptime - start)
             + timing() + (gaveUp ? (sawFace && faces == 0 ? " unclear-face" : faces == 0 ? " no-face" : " face-left") : "") + (occlusionSeen ? " possible-lower-face-occlusion" : "")
-        if budget.cancelled || hud?.cancelled == true { reason = "cancelled " + reason }
+        if abandoned() { reason = "cancelled " + reason }
         return hud?.cancelled == true ? "CANCEL" : "FAIL"
     }
     static func authorizationSubtitle(_ context: String) -> String {

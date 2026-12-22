@@ -36,7 +36,8 @@ enum FaceDataCommand {
     }
 
     static func summary() throws -> [String: Any] {
-        let rows = try Library.read(), enrolled = vectors(rows)
+        // Vectors and their descriptions are two files: never read between the two writes.
+        let rows = try LogicStorage.locked("library.lock") { try Library.read() }, enrolled = vectors(rows)
         // How alike the enrolled looks are: a low value is a noisy enrollment, worth redoing.
         var mean = [Float](repeating: 0, count: 128)
         for v in enrolled { for i in mean.indices where i < v.count { mean[i] += v[i] } }
@@ -81,7 +82,7 @@ enum FaceDataCommand {
         }
     }
     static func erase() throws {
-        try LogicStorage.locked("library.lock") { try Library.write([]) }
         try ScanHistory.clear()
+        try LogicStorage.locked("library.lock") { try Library.write([]) }
     }
 }

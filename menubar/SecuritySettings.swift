@@ -1,4 +1,4 @@
-// SecuritySettings.swift — Settings › Security: the trade-offs between speed and safety, in one place.
+// SecuritySettings.swift — Settings › Security: password dialogs, the smart card and the lid. Scans are under Face.
 import SwiftUI
 
 struct SecurityOptions: View {
