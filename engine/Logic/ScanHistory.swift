@@ -23,9 +23,10 @@ struct ScanRecord {
     /// One word the app translates; `other` when nothing fits.
     var outcome: String {
         if ok { return "ok" }
-        for word in ["spoof", "mismatch", "lighting", "attention", "camera", "peer", "cancelled"] where reason.hasPrefix(word) {
+        for word in ["cancelled", "spoof", "mismatch", "lighting", "attention", "camera", "peer"] where reason.hasPrefix(word) {
             return word
         }
+        if reason.contains("unclear-face") { return "crowd" }
         return reason.contains("no-face") ? "noface" : "other"
     }
     var score: Double? {

@@ -214,7 +214,10 @@ enum Robustness {
         defer { lock.unlock() }
         let bar = max(Config.defaultCosineThreshold, Config.cosineThreshold) + Float(Config.adaptiveMargin)
         return read(enrolled).compactMap { ($0["vector"] as? [NSNumber])?.map(\.floatValue) }
-            .filter { corroborated($0, enrolled: original) >= bar }
+            .filter { look in
+                // Already as good as enrolled: nothing to gain.
+                corroborated(look, enrolled: original) >= bar && Cosine.best(look, enrolled) < 0.98
+            }
     }
     static func reset() throws {
         lock.lock()

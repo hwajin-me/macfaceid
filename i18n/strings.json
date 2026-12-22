@@ -6735,6 +6735,45 @@
       "pt-BR": "sudo e os diálogos de administrador esperam um movimento da cabeça, para que um olhar não aprove o pedido de outro programa.",
       "nl": "sudo en beheerdersvensters wachten op een hoofddraai, zodat een blik geen verzoek van een ander programma goedkeurt.",
       "ru": "sudo и диалоги администратора ждут поворота головы, чтобы взгляд не одобрил запрос другой программы."
+    },
+    "face.scan.crowd": {
+      "en": "Too far away, or several people",
+      "ko": "너무 멀거나 여러 명이 보임",
+      "ja": "遠すぎるか、複数の人が映っています",
+      "zh-Hans": "距离过远或有多人",
+      "de": "Zu weit weg oder mehrere Personen",
+      "fr": "Trop loin ou plusieurs personnes",
+      "es": "Demasiado lejos o varias personas",
+      "it": "Troppo lontano o più persone",
+      "pt-BR": "Longe demais ou várias pessoas",
+      "nl": "Te ver weg of meerdere personen",
+      "ru": "Слишком далеко или несколько человек"
+    },
+    "face.data.retry": {
+      "en": "Try Again",
+      "ko": "다시 시도",
+      "ja": "再試行",
+      "zh-Hans": "重试",
+      "de": "Erneut versuchen",
+      "fr": "Réessayer",
+      "es": "Reintentar",
+      "it": "Riprova",
+      "pt-BR": "Tentar novamente",
+      "nl": "Probeer opnieuw",
+      "ru": "Повторить"
+    },
+    "face.data.unreadable": {
+      "en": "The face data could not be read.",
+      "ko": "얼굴 데이터를 읽지 못했습니다.",
+      "ja": "顔データを読み込めませんでした。",
+      "zh-Hans": "无法读取面容数据。",
+      "de": "Die Gesichtsdaten konnten nicht gelesen werden.",
+      "fr": "Impossible de lire les données faciales.",
+      "es": "No se pudieron leer los datos faciales.",
+      "it": "Impossibile leggere i dati del volto.",
+      "pt-BR": "Não foi possível ler os dados faciais.",
+      "nl": "De gezichtsgegevens konden niet worden gelezen.",
+      "ru": "Не удалось прочитать данные лица."
     }
   }
 }

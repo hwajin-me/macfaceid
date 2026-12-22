@@ -10,29 +10,39 @@ final class NativeDaemonCapture: DaemonCapture {
     let policy: DaemonPolicy
     let privileged: Bool
     private var previous: FrameSignature?
+    private var closed = false
+    private var settled: (BGRImage, Float)?
     private var spoofFrame = 0
     private var previousScene: (thumbnail: Spoof.Thumbnail, face: CGRect)?
     init(policy: DaemonPolicy, privileged: Bool) throws {
         self.policy = policy
         self.privileged = privileged
         engine = try SharedFaceEngine.get(privileged: privileged)
-        camera = try Camera(
+        camera = try Camera.open(
             index: privileged ? nil : Config.cameraIndex, uniqueID: policy.camera, privileged: privileged)
         camera.start()
     }
     func next() throws -> DaemonObservation? { try next(warmingUp: false) }
     func next(warmingUp: Bool) throws -> DaemonObservation? {
-        guard let image = camera.read(timeout: 0.05) else { return nil }
-        // A real sensor never repeats a frame byte for byte: a frozen or replayed still stream is
-        // dropped (no observation), so the scan times out instead of matching it.
-        let signature = FrameSignature(image)
-        defer { previous = signature }
-        if let previous, previous == signature { return nil }
-        let brightness = signature.mean
+        let image: BGRImage, brightness: Float
+        if !warmingUp, let kept = settled {
+            // The frame that ended the warm-up is as good as the next one.
+            (image, brightness) = kept
+            settled = nil
+        } else {
+            guard let next = camera.read(timeout: 0.05) else { return nil }
+            // A real sensor never repeats a frame byte for byte: a frozen or replayed still stream
+            // is dropped (no observation), so the scan times out instead of matching it.
+            let signature = FrameSignature(next)
+            defer { previous = signature }
+            if let previous, previous == signature { return nil }
+            (image, brightness) = (next, signature.mean)
+        }
+        settled = warmingUp ? (image, brightness) : nil
         if warmingUp { return DaemonObservation(score: -1, brightness: brightness) }
         let faces = engine.detect(image, threshold: privileged ? 0.7 : Config.detectConfidence)
         guard let face = FaceEngine.dominantFace(faces) else {
-            spoofFrame = 0   // the next face starts with a full check
+            (spoofFrame, previousScene) = (0, nil)   // the next face starts with a full check
             return DaemonObservation(
                 score: -1, brightness: brightness, singleFace: false, anyFace: !faces.isEmpty)
         }
@@ -76,7 +86,12 @@ final class NativeDaemonCapture: DaemonCapture {
         previousScene = (thumbnail, box)
         return reading
     }
-    func close() { camera.stop() }
+    /// Once: a second call must not stop a scan that has taken the camera over since.
+    func close() {
+        guard !closed else { return }
+        closed = true
+        camera.park()
+    }
 }
 
 extension Daemon {

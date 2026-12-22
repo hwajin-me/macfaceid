@@ -164,8 +164,16 @@ private final class PromptHUD: DaemonHUDSession {
         let still = [DaemonObservation](repeating: seen(0.8, framed: true), count: 2)
         let turnedHead = [DaemonObservation](repeating: seen(0.8, framed: true, nose: 1), count: 4)
         check(quick(still + turnedHead) == "OK", "and passes once it does")
+        var blurred = seen(0.8, framed: true)
+        blurred.parallax = nil
+        check(quick(still + [blurred, blurred] + turnedHead) == "OK", "unreadable frames mid-turn do not start over")
+        let hiding = [seen(0.8, framed: true)] + [DaemonObservation](repeating: seen(0.8), count: 60)
+        check(quick(hiding) != "OK", "hiding the frame later does not end the question")
         lax.stepUp = false
         check(quick([DaemonObservation](repeating: seen(0.8, framed: true), count: 3), lax) == "OK", "step-up is a setting")
+        check(ScanRecord(verb: "VERIFY", dialog: nil, ok: false, reason: "cancelled mismatch best=0.1", seconds: 1).outcome == "cancelled"
+            && ScanRecord(verb: "VERIFY", dialog: nil, ok: false, reason: "best=-1.000 frames=70 unclear-face", seconds: 1).outcome == "crowd",
+              "outcome names")
         var admin = SealLimits()
         admin.adminTurn = true
         check(quick([seen(0.8), seen(0.8), seen(0.8)], admin) == "OK", "the lock screen stays fast")
@@ -193,6 +201,12 @@ private final class PromptHUD: DaemonHUDSession {
         doubtRows = stranger
         for _ in 0..<5 { _ = counted.handle("VERIFY_DIALOG admin", euid: getuid()) }
         check(counted.handle("VERIFY_DIALOG admin", euid: getuid()) == "FAIL paused", "strangers count while a turn is asked")
+        // One lucky frame does not hide the others from the count.
+        hidden.now = { 20000 }
+        let lucky = Daemon(dependencies: hidden)
+        doubtRows = [seen(0.45)] + stranger
+        for _ in 0..<5 { _ = lucky.handle("VERIFY_DIALOG admin", euid: getuid()) }
+        check(lucky.handle("VERIFY_DIALOG admin", euid: getuid()) == "FAIL paused", "a lucky frame still counts as someone else")
         // Exposure that only drifts does not hold the first match back.
         var warmup = CaptureWarmup(limit: 8, delta: 1.5)
         _ = warmup.consume(110)

@@ -514,5 +514,8 @@
   "face.scan.turned",
   "seal.outdated",
   "face.admin.title",
-  "face.admin.desc"
+  "face.admin.desc",
+  "face.scan.crowd",
+  "face.data.retry",
+  "face.data.unreadable"
 ]

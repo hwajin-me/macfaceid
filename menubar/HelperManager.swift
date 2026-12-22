@@ -87,6 +87,8 @@ final class HelperManager: ObservableObject {
                 SealLimits(entry[SealLimits.key]) != Settings.shared.limits ||
                 entry["peerRequired"] as? Bool != UserDefaults.standard.bool(forKey: "peer.required") ||
                 (entry["minThreshold"] as? Double).map { abs(configured - $0) > 0.005 } != false
+            // The engine refuses malformed limits: that is not "older settings".
+            if SealLimits(entry[SealLimits.key]) == nil { failure = L("seal.invalid") }
             // The engine treats a peer requirement without a paired key as unsealed.
             if entry["peerRequired"] as? Bool == true && entry["peerKey"] as? String == nil {
                 failure = L("seal.peer.missing")

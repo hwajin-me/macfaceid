@@ -309,11 +309,13 @@ final class Daemon {
         openCamera = capture
         let opened = ProcessInfo.processInfo.systemUptime
         var start = opened
-        func timing() -> String { String(format: " open=%.2fs warm=%.2fs", opened - began, start - opened) }
+        var warmFrames = 0
+        func timing() -> String { String(format: " open=%.2fs warm=%.2fs/%d", opened - began, start - opened, warmFrames) }
         let end = scanEnd
         var baseline: ParallaxSample?
         let bar = max(privileged ? Config.defaultCosineThreshold : Config.cosineThreshold, policy.threshold)
-        var averted = 0
+        var averted = 0, looked = false
+        var unreadable = 0
         var streak = 0
         var direction = 0
         var below = 0
@@ -327,25 +329,28 @@ final class Daemon {
         var warmup = CaptureWarmup()
         var occluded = false
         var occlusionSeen = false
-        var strangerFrames = 0
+        var strangerFrames = 0, ownerFrames = 0   // below and above the bar
         var spoofed = false
         var matched = false
         // Counted even when the request was cancelled: stopping early must not hide a failure.
         defer {
             if privileged {
                 if matched { holderLock.withLock { limit.matched() } }
-                else if spoofed || (best < bar && strangerFrames >= 8) || (spoof.suspicious && best >= bar) {
+                // A framed face that never turned was a picture, unless someone gave up first.
+                else if spoofed || (strangerFrames >= 8 && strangerFrames > ownerFrames * 2) || (spoof.suspicious && ownerFrames >= 2 && !budget.cancelled && hud?.cancelled != true) {
                     holderLock.withLock { limit.failed(dependencies.now(), policy.limits) }
                 }
             }
         }
         var sawFace = false
+        var lastUsable: TimeInterval = 0
         var lastFrame = ProcessInfo.processInfo.systemUptime
         let maxFrames = privileged ? 300 : Config.verifyMaxFrames
         while !budget.cancelled && ProcessInfo.processInfo.systemUptime < end && frames < maxFrames {
-            if hud?.cancelled == true { return "CANCEL" }
-            if warmup.finished && !sawFace
-                && ProcessInfo.processInfo.systemUptime - start
+            if hud?.cancelled == true { reason = "cancelled"; return "CANCEL" }
+            // Nobody there, or nobody close enough or alone: hand back to macOS early.
+            if warmup.finished
+                && ProcessInfo.processInfo.systemUptime - max(start, lastUsable)
                     > (privileged ? 2.5 : Config.verifyNoFaceAbortS)
             {
                 gaveUp = true
@@ -369,6 +374,7 @@ final class Daemon {
             lastFrame = ProcessInfo.processInfo.systemUptime
             if !warmup.finished {
                 _ = warmup.consume(row.brightness)
+                warmFrames += 1
                 start = ProcessInfo.processInfo.systemUptime
                 continue
             }
@@ -384,6 +390,8 @@ final class Daemon {
                 continue
             }
             faces += 1
+            lastUsable = ProcessInfo.processInfo.systemUptime
+            if row.score >= bar { ownerFrames += 1 } else { strangerFrames += 1 }
             // A screen, print or held device in front of the camera refuses the whole scan.
             if let reading = row.spoof {
                 spoof.add(reading)
@@ -392,21 +400,25 @@ final class Daemon {
                     spoofed = true
                     return "FAIL"
                 }
-                if policy.limits.stepUp && !policy.liveness && spoof.suspicious != turning {
-                    turning = spoof.suspicious
+                if policy.limits.stepUp && spoof.suspicious && !turning {
+                    turning = true
                     baseline = nil
                     matches = 0
                     streak = 0
                     direction = 0
-                    hud?.prompt(turning ? "TURN" : "SCAN")
+                    hud?.prompt("TURN")
                 }
             }
             // Judged on the current frame: one noisy landmark frame must not raise the bar for the
             // rest of the scan.
             occluded = row.occluded
             occlusionSeen = occlusionSeen || row.occluded
+            // Mid-turn the landmarks or the light can be unreadable for a moment: not a new start.
+            if turning && row.parallax == nil && baseline != nil && unreadable < 10 {
+                unreadable += 1
+                continue
+            }
             if turning && row.parallax == nil {
-                if row.score < bar { strangerFrames += 1 }
                 finalPrompt = "DARK"
                 hud?.prompt("LIGHT")
                 baseline = nil
@@ -415,6 +427,7 @@ final class Daemon {
                 direction = 0
                 continue
             }
+            unreadable = 0
             if turning, let base = baseline, let sample = row.parallax {
                 let turn = dependencies.turn(base, sample)
                 if turn == 0 {
@@ -430,7 +443,6 @@ final class Daemon {
             guard row.score >= bar else {
                 finalPrompt = "MISMATCH"
                 below += 1
-                strangerFrames += 1
                 matches = 0
                 streak = 0
                 direction = 0
@@ -441,6 +453,7 @@ final class Daemon {
             guard row.attentive else {
                 finalPrompt = "ATTENTION"
                 hud?.prompt("LOOK")
+                looked = true
                 baseline = nil
                 matches = 0
                 streak = 0
@@ -451,11 +464,11 @@ final class Daemon {
             if policy.limits.attention && baseline == nil && !row.facing {
                 finalPrompt = "ATTENTION"
                 averted += 1
-                if averted == 6 { hud?.prompt("LOOK") }
+                if averted == 6 { hud?.prompt("LOOK"); looked = true }
                 continue
             }
-            if averted >= 6 { hud?.prompt(turning ? "TURN" : "SCAN") }
-            averted = 0
+            if looked { hud?.prompt(turning ? "TURN" : "SCAN") }
+            (averted, looked) = (0, false)
             finalPrompt = "FAIL"
             matches += 1
             if turning && baseline == nil {
@@ -469,7 +482,7 @@ final class Daemon {
             // Two clear frames are enough; a match close to the bar has to hold for four.
             let clear = turning || row.score >= bar + Self.clearMargin
             if matches >= (privileged ? 2 : Config.verifyRequiredMatches) + (clear ? 0 : 2) + (occluded ? 1 : 0) {
-                if hud?.cancelled == true { return "CANCEL" }
+                if hud?.cancelled == true { reason = "cancelled"; return "CANCEL" }
                 guard !budget.cancelled && ProcessInfo.processInfo.systemUptime < end else { break }
                 if let peer {
                     // The match is done: free the camera (and its LED) while a person decides elsewhere.
@@ -511,7 +524,8 @@ final class Daemon {
             + String(
                 format: "best=%.3f frames=%d faces=%d bright=%.0f t=%.1fs",
                 best, frames, faces, maximumBrightness, ProcessInfo.processInfo.systemUptime - start)
-            + timing() + (gaveUp ? " no-face" : "") + (occlusionSeen ? " possible-lower-face-occlusion" : "")
+            + timing() + (gaveUp ? (sawFace && faces == 0 ? " unclear-face" : faces == 0 ? " no-face" : " face-left") : "") + (occlusionSeen ? " possible-lower-face-occlusion" : "")
+        if budget.cancelled || hud?.cancelled == true { reason = "cancelled " + reason }
         return hud?.cancelled == true ? "CANCEL" : "FAIL"
     }
     static func authorizationSubtitle(_ context: String) -> String {

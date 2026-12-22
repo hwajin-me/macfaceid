@@ -246,7 +246,7 @@ struct FaceDataSection: View {
                         SettingLabel(title: String(format: L("face.learn.ready"), count), detail: L("face.learn.ready.desc"))
                     }
                 }
-                Button(L("set.face.adaptive.reset")) { pending = .resetLearned }
+                Button(L("set.face.adaptive.reset"), role: .destructive) { pending = .resetLearned }
             } else if data != nil {
                 Text(L("face.learn.none")).foregroundStyle(.secondary)
             }
@@ -289,8 +289,10 @@ struct FaceDataSection: View {
                 } label: {
                     Text(L("face.data.images"))
                 }
-            } else {
+            } else if busy {
                 ProgressView().controlSize(.small)
+            } else {
+                Button(L("face.data.retry")) { run(["face-data"]) }
             }
             Toggle(isOn: $keepAnalysis) {
                 SettingLabel(title: L("ui.keep-analysis-images-for-future-enrollments"),
@@ -330,7 +332,7 @@ struct FaceDataSection: View {
                     }
                     .accessibilityElement(children: .combine)
                 }
-                Button(L("face.history.clear")) { pending = .clearHistory }
+                Button(L("face.history.clear"), role: .destructive) { pending = .clearHistory }
             } else if data != nil {
                 Text(L("face.history.none")).foregroundStyle(.secondary)
             }
@@ -370,7 +372,7 @@ struct FaceDataSection: View {
             DispatchQueue.main.async {
                 busy = false
                 data = decoded ?? data
-                message = result.code == 0 ? "" : L("face.data.failed")
+                message = result.code == 0 ? "" : L(decoded == nil ? "face.data.unreadable" : "face.data.failed")
                 guard facesChanged, result.code == 0 else { return }
                 HelperManager.shared.scheduleSeal(threshold: settings.threshold)
                 changed()

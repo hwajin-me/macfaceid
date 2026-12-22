@@ -136,12 +136,13 @@ enum Facing {
         let height = (mouth.x - eyes.x) * -ay + (mouth.y - eyes.y) * ax
         guard height >= width * 0.45 else { return false }
         let pitch = (nx * -ay + ny * ax) / height
-        return abs(yaw) <= 0.32 && (0.2...0.85).contains(pitch)
+        return abs(yaw) <= 0.32 && (0.12...0.92).contains(pitch)
     }
 
     /// Below this height-to-width ratio an eye is shut. Measured on public portraits: open eyes
-    /// 0.22 to 0.36, eyes looking down from 0.15, shut eyes 0.04 to 0.14.
-    static let shut: Double = 0.14
+    /// 0.22 to 0.36, looking down from 0.15, shut mostly 0.04 to 0.11. Low on purpose: missing a
+    /// half-shut eye is better than refusing narrow ones.
+    static let shut: Double = 0.12
 
     /// False only when both eyes are clearly shut. Unknown (dark glasses, no landmarks) passes:
     /// this check refuses sleeping faces, it does not prove anything.

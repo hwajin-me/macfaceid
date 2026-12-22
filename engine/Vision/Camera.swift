@@ -23,6 +23,35 @@ final class Camera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
             mediaType: .video, position: .unspecified
         ).devices
     }
+    /// The configured but stopped session of the last scan: looking up the device and building a
+    /// session costs about 0.2 s. It holds no frame, and the camera and its light are off.
+    private static let idleLock = NSLock()
+    private static var idle: (key: String, camera: Camera)?
+    /// A camera for one scan: the idle one when it is the same choice and still there.
+    static func open(index: Int?, uniqueID: String?, privileged: Bool) throws -> Camera {
+        let key = "\(privileged) \(index ?? -1) \(uniqueID ?? "")"
+        let kept = idleLock.withLock { () -> Camera? in
+            defer { idle = nil }
+            guard let idle, idle.key == key, idle.camera.device.isConnected, !idle.camera.device.isSuspended
+            else { return nil }
+            return idle.camera
+        }
+        if let kept {
+            kept.condition.withLock { (kept.latest, kept.closed) = (nil, false) }
+            return kept
+        }
+        let camera = try Camera(index: index, uniqueID: uniqueID, privileged: privileged)
+        // Without a fixed choice, another camera may be the right one next time.
+        if uniqueID != nil || camera.device.deviceType == .builtInWideAngleCamera { camera.key = key }
+        return camera
+    }
+    private var key: String?
+    /// Stops the camera and keeps its session for the next scan.
+    func park() {
+        stop()
+        condition.withLock { latest = nil }
+        if let key { Self.idleLock.withLock { Self.idle = (key, self) } }
+    }
     init(index: Int? = Config.cameraIndex, uniqueID: String? = nil, privileged: Bool = false) throws {
         let all = Self.devices
         let selected: AVCaptureDevice?
@@ -172,7 +201,8 @@ final class Camera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
     ) {
         guard let buffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
         condition.lock()
-        latest = buffer
+        // A frame still on its way when the camera stopped belongs to no scan.
+        if !closed { latest = buffer }
         condition.signal()
         condition.unlock()
     }

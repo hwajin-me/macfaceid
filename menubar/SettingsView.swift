@@ -100,6 +100,8 @@ struct SettingsView: View {
     @ObservedObject private var sealHelper = HelperManager.shared
     @State private var confirmingLockDisable = false
     @State private var faceSection = FaceSection.faces
+    @State private var appliedThreshold = Settings.shared.threshold
+    @State private var thresholdWork: DispatchWorkItem?
     /// Set by a link to Face Library: the Face page then opens scrolled to it.
     @State private var showLibrary = false
 
@@ -809,7 +811,7 @@ struct SettingsView: View {
         stacked(L("set.behavior.sensitivity"), L(Sensitivity.nearest(settings.threshold).detailKey)) {
             Picker(L("set.behavior.sensitivity"), selection: Binding(
                 get: { Sensitivity.nearest(settings.threshold) },
-                set: { settings.threshold = $0.threshold; applyDaemon(); HelperManager.shared.scheduleSeal(threshold: settings.threshold) }
+                set: { settings.threshold = $0.threshold; appliedThreshold = $0.threshold; applyDaemon(); HelperManager.shared.scheduleSeal(threshold: settings.threshold) }
             )) {
                 ForEach(Sensitivity.allCases) { level in
                     Text(L(level.labelKey)).tag(level)
@@ -829,17 +831,25 @@ struct SettingsView: View {
         DisclosureGroup(L("set.behavior.sensitivity.advanced")) {
             LabeledContent {
                 HStack(spacing: 10) {
-                    // Appliqué au relâchement seulement. Avec .onChange, glisser le
-                    // curseur redémarrait le moteur à chaque incrément — une dizaine
-                    // de processus lancés puis tués, se disputant la même socket.
+                    // Jamais à chaque incrément : le moteur redémarrerait une dizaine de fois.
                     Slider(value: $settings.threshold, in: 0.30...0.50, step: 0.01) {
                         EmptyView()
                     } minimumValueLabel: {
                         Text(L("set.sensitivity.lenient")).font(.caption).foregroundStyle(.secondary)
                     } maximumValueLabel: {
                         Text(L("set.sensitivity.strict")).font(.caption).foregroundStyle(.secondary)
-                    } onEditingChanged: { editing in
-                        if !editing { applyDaemon(); HelperManager.shared.scheduleSeal(threshold: settings.threshold) }
+                    }
+                    // Once the value rests, however it was moved (pointer, arrow keys, VoiceOver).
+                    .onChange(of: settings.threshold) { _, value in
+                        thresholdWork?.cancel()
+                        guard value != appliedThreshold else { return }
+                        let work = DispatchWorkItem {
+                            appliedThreshold = value
+                            applyDaemon()
+                            HelperManager.shared.scheduleSeal(threshold: value)
+                        }
+                        thresholdWork = work
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6, execute: work)
                     }
                         .frame(minWidth: 200, maxWidth: 300)
                         .accessibilityLabel(L("set.behavior.sensitivity"))

@@ -54,7 +54,7 @@ enum FaceDataCommand {
         ]
     }
 
-    /// Learned looks replace the ones added before; the enrolled faces stay as they are.
+    /// Added looks are capped at the newest 12; the enrolled faces stay as they are.
     static func addLearned() throws {
         try LogicStorage.locked("library.lock") {
             let rows = try Library.read(), base = originals(rows)

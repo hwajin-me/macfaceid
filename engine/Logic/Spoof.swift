@@ -252,12 +252,9 @@ enum Spoof {
         private var lastDevice: (face: CGRect, rect: CGRect)?
         /// Scene motion since `lastDevice`, nil when part of it could not be measured.
         private var sceneSinceDevice: CGPoint? = .zero
-        /// Rectangle checks in a row that must be clean before a suspicion is dropped.
-        static let clearAfter = 4
-        private var doubt = 0
-
-        /// One look is enough to ask for more proof (a head turn); refusing takes `verdict`.
-        var suspicious: Bool { doubt > 0 }
+        /// One look is enough to ask for more proof (a head turn) until the scan ends: a frame that
+        /// hides its edges for a moment is no reason to stop asking. Refusing takes `verdict`.
+        private(set) var suspicious = false
 
         /// Why the scan must be refused, if it must.
         var verdict: String? {
@@ -267,12 +264,8 @@ enum Spoof {
         }
 
         mutating func add(_ reading: SpoofReading) {
-            let framed = reading.rectangles.contains { Spoof.frames($0, face: reading.face) }
-            if framed || (reading.glare ?? 0) >= Spoof.glareLimit {
-                doubt = Self.clearAfter
-            } else if reading.scene != .notChecked {
-                doubt = max(0, doubt - 1)
-            }
+            suspicious = suspicious || (reading.glare ?? 0) >= Spoof.glareLimit
+                || reading.rectangles.contains { Spoof.frames($0, face: reading.face) }
             // Consecutive frames only: a passing reflection does not add up over a scan.
             if let glare = reading.glare { glareFrames = glare >= Spoof.glareRefusal ? glareFrames + 1 : 0 }
             switch reading.scene {
