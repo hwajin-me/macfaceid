@@ -7,8 +7,10 @@
 #   bash scripts/check-signatures.sh dist/Mugshot.app            # local build
 #   bash scripts/check-signatures.sh dist/Mugshot.app --release  # Developer ID release
 #
-# Every Mach-O must be signed, valid, and use the hardened runtime. With --release each one
-# must also carry a secure timestamp and a Developer ID Application signature from the
+# Every Mach-O must be signed and valid, and use the hardened runtime when the app is signed by
+# a team. The local self-signed certificate has no team, and the hardened runtime would then
+# refuse the app's own Sparkle framework. With --release the runtime is always required, and
+# each file must also carry a secure timestamp and a Developer ID Application signature from the
 # same team as the app.
 set -euo pipefail
 
@@ -19,6 +21,8 @@ RELEASE=false
 
 team() { codesign -dv "$1" 2>&1 | sed -n 's/^TeamIdentifier=//p'; }
 APP_TEAM="$(team "$APP")"
+RUNTIME=true
+[ "$RELEASE" = false ] && [ "$APP_TEAM" = "not set" ] && RUNTIME=false
 failures=0
 count=0
 while IFS= read -r -d '' file; do
@@ -34,7 +38,7 @@ while IFS= read -r -d '' file; do
     echo "unsigned or invalid: $rel"; failures=$((failures + 1)); continue
   fi
   info="$(codesign -dv --verbose=4 "$file" 2>&1)"
-  if ! grep -q '^CodeDirectory.*flags=.*runtime' <<< "$info"; then
+  if [ "$RUNTIME" = true ] && ! grep -q '^CodeDirectory.*flags=.*runtime' <<< "$info"; then
     echo "no hardened runtime: $rel"; failures=$((failures + 1))
   fi
   if [ "$RELEASE" = true ]; then
@@ -50,4 +54,4 @@ if [ "$failures" -gt 0 ]; then
   echo "❌ $failures signature problem(s) in $count Mach-O files" >&2
   exit 1
 fi
-echo "✅ $count Mach-O files signed$( [ "$RELEASE" = true ] && echo ', timestamped, Developer ID') with the hardened runtime"
+echo "✅ $count Mach-O files signed$( [ "$RELEASE" = true ] && echo ', timestamped, Developer ID')$( [ "$RUNTIME" = true ] && echo ' with the hardened runtime')"
