@@ -554,8 +554,9 @@ enum SystemInstaller {
         return "certificate leaf = H\"" + digest.map { String(format: "%02X", $0) }.joined() + "\""
     }
 
-    static func bundleMatchesOwnSigner(_ url: URL) -> Bool {
-        guard let leaf = ownLeafRequirement() else { return false }
+    static func bundleMatchesOwnSigner(_ url: URL, identifier: String? = nil) -> Bool {
+        guard var leaf = ownLeafRequirement() else { return false }
+        if let identifier { leaf = "identifier \"\(identifier)\" and " + leaf }
         var code: SecStaticCode?
         var requirement: SecRequirement?
         guard SecStaticCodeCreateWithPath(url as CFURL, [], &code) == errSecSuccess, let code,

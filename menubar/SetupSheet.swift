@@ -132,18 +132,17 @@ struct LockScreenSetupSheet: View {
     @State private var restarting = false
     @State private var restartError = ""
     @FocusState private var passwordFocused: Bool
-    @State private var cardHeight: CGFloat = 360
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         VStack(alignment: .leading, spacing: 15) {
             // Long locales (de, ru) can outgrow the fixed width: the body scrolls past a bounded height
             // while the buttons stay visible.
-            ScrollView {
-                card.onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { cardHeight = $0 }
+            ViewThatFits(in: .vertical) {
+                card
+                ScrollView { card }.scrollBounceBehavior(.basedOnSize)
             }
-            .scrollBounceBehavior(.basedOnSize)
-            .frame(height: min(cardHeight, 520))
+            .frame(maxHeight: 520)
             buttons
         }
         .padding(26).frame(width: 430)

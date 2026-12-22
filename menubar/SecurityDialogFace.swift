@@ -647,6 +647,8 @@ final class SecurityDialogFace {
         let secure = isSecureField(field)
         let live = { sessionAllowsTyping && isFocused(field) && (!secure || DialogSignals.secureInputPID().map { $0 == pid } ?? true) }
 
+        // Reading the keychain took a moment: what the user typed meanwhile stays theirs.
+        guard characterCount(field) ?? 0 == 0 else { return }
         var settable: DarwinBoolean = false
         var placed = false
         if AXUIElementIsAttributeSettable(field, kAXValueAttribute as CFString, &settable) == .success, settable.boolValue,

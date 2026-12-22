@@ -70,10 +70,48 @@ struct DaemonDependencies {
     /// Work left once the answer is known (closing the camera, the HUD's last animation). The
     /// engine runs it off the request, so the answer leaves at once; in place by default.
     var afterAnswer: (@escaping () -> Void) -> Void = { $0() }
+    /// The camera was not given back long after any request can last (a hung driver): only a new
+    /// process helps. The engine exits and the app starts another.
+    var stuck: () -> Void = {}
+    var now: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
+    /// Someone is at this Mac: session on the console, unlocked, and the keyboard or mouse just used.
+    var atTheMac: () -> Bool = { true }
+}
+
+/// Consecutive scans that saw someone else (or a picture): after a few, Face ID pauses and only the
+/// password or Touch ID is left, as Apple does. A match clears it.
+struct FailureLimit {
+    static let failures = 5
+    static let window: TimeInterval = 600
+    static let pause: TimeInterval = 120
+    private var count = 0
+    private var last: TimeInterval = 0
+    private var until: TimeInterval = 0
+    func paused(_ now: TimeInterval) -> Bool { now < until }
+    mutating func matched() { self = FailureLimit() }
+    mutating func failed(_ now: TimeInterval) {
+        count = now - last > Self.window ? 1 : count + 1
+        last = now
+        if count >= Self.failures {
+            until = now + Self.pause
+            count = 0
+        }
+    }
 }
 final class Daemon {
     let dependencies: DaemonDependencies
     private let verification = DispatchSemaphore(value: 1)
+    private let holderLock = NSLock()
+    private var heldSince: TimeInterval?
+    private var limit = FailureLimit()
+    /// 8 s of scan, 35 s for a paired Mac, and margin.
+    static let longestHold: TimeInterval = 60
+
+    private func hold() { holderLock.withLock { heldSince = dependencies.now() } }
+    private func release() {
+        holderLock.withLock { heldSince = nil }
+        verification.signal()
+    }
     init(dependencies: DaemonDependencies) { self.dependencies = dependencies }
     func handle(_ command: String, euid: uid_t, disconnected: @escaping () -> Bool = { false }) -> String {
         guard euid == 0 || euid == getuid() else {
@@ -125,6 +163,16 @@ final class Daemon {
         }
         if verb == "PING" { return "PONG" }
         guard !policy.enrolled.isEmpty else { return "ERR no-enrollment" }
+        // A signature can be asked for by anything that reaches the token (`sudo -S`, SSH, the lock
+        // screen), past the checks pam_faceid makes on who is asking.
+        if verb == "VERIFY_TOKEN" && !dependencies.atTheMac() {
+            Log.log("refusé: nobody at the Mac (VERIFY_TOKEN)")
+            return "FAIL not-at-the-mac"
+        }
+        if privileged && holderLock.withLock({ limit.paused(dependencies.now()) }) {
+            Log.log("refusé: too many failed scans (\(verb))")
+            return "FAIL paused"
+        }
         let budget = RequestBudget(
             seconds: verb == "VERIFY_LOCK" ? 4.5 : privileged ? 8 : Config.verifyTimeoutS + 2,
             disconnected: disconnected)
@@ -175,20 +223,25 @@ final class Daemon {
                 == .success
         else {
             reason = "camera-busy"
+            if holderLock.withLock({ heldSince.map { dependencies.now() - $0 > Self.longestHold } ?? false }) {
+                Log.log("the camera has not been released for over \(Int(Self.longestHold)) s; restarting the engine")
+                dependencies.stuck()
+            }
             return "ERR camera-busy"
         }
+        hold()
         var cameraReleased = false
         var openCamera: DaemonCapture?
         // The answer never waits for this: stopping the camera takes a few hundred milliseconds
         // and the HUD about a second, enough to push a late match past its deadline.
         defer {
-            let camera = openCamera, held = !cameraReleased, verification = self.verification
+            let camera = openCamera, held = !cameraReleased
             if camera == nil {
-                if held { verification.signal() }
+                if held { release() }
             } else {
-                dependencies.afterAnswer {
+                dependencies.afterAnswer { [self] in
                     camera?.close()
-                    if held { verification.signal() }
+                    if held { release() }
                 }
             }
         }
@@ -232,6 +285,18 @@ final class Daemon {
         var warmup = CaptureWarmup()
         var occluded = false
         var occlusionSeen = false
+        var strangerFrames = 0
+        var spoofed = false
+        var matched = false
+        // Counted even when the request was cancelled: stopping early must not hide a failure.
+        defer {
+            if privileged {
+                if matched { holderLock.withLock { limit.matched() } }
+                else if spoofed || (finalPrompt == "MISMATCH" && strangerFrames >= 8) {
+                    holderLock.withLock { limit.failed(dependencies.now()) }
+                }
+            }
+        }
         var sawFace = false
         var lastFrame = ProcessInfo.processInfo.systemUptime
         let maxFrames = privileged ? 300 : Config.verifyMaxFrames
@@ -282,6 +347,7 @@ final class Daemon {
                 spoof.add(reading)
                 if let why = spoof.verdict {
                     reason = "spoof-\(why)"
+                    spoofed = true
                     return "FAIL"
                 }
             }
@@ -313,6 +379,7 @@ final class Daemon {
             guard row.score >= max(privileged ? Config.defaultCosineThreshold : Config.cosineThreshold, policy.threshold) else {
                 finalPrompt = "MISMATCH"
                 below += 1
+                strangerFrames += 1
                 matches = 0
                 streak = 0
                 direction = 0
@@ -346,7 +413,7 @@ final class Daemon {
                     // The match is done: free the camera (and its LED) while a person decides elsewhere.
                     capture.close()
                     cameraReleased = true
-                    verification.signal()
+                    release()
                     hud?.prompt("PEER")
                     guard peer() else {
                         reason = "peer-denied"
@@ -366,6 +433,7 @@ final class Daemon {
                         ProcessInfo.processInfo.systemUptime - start)
                     + (occluded ? " possible-lower-face-occlusion" : "")
                 finalPrompt = "SUCCESS"
+                matched = true
                 return "OK"
             }
         }

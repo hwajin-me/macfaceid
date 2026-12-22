@@ -39,6 +39,7 @@ struct SettingsView: View {
     // `mugshotctl status`: the PAM module or authorization plugin installed in /usr/local and
     // /Library no longer match this app's copies (typically after a Sparkle update).
     @State private var componentsStale = false
+    @State private var tokenActive = false
     @State private var page: Page? = .overview
     @AppStorage("faceid.keepAnalysis") private var keepAnalysis = false
     @ObservedObject private var sync = PreferenceSync.shared
@@ -56,7 +57,7 @@ struct SettingsView: View {
             case .overview: return L("ui.overview")
             case .face: return L("home.face")
             case .session: return L("home.session")
-            case .terminal: return L("menu.capability.terminal")
+            case .terminal: return L("page.prompts")
             case .camera: return L("ui.recognition")
             case .notch: return L("ui.notch-motion")
             case .conditions: return L("ui.access-conditions")
@@ -111,7 +112,6 @@ struct SettingsView: View {
         }
         .onChange(of: page) { _, _ in note = ""; stopPreview() }
         .onDisappear { stopPreview() }
-        .onExitCommand { page = .overview }
         .onAppear {
             refreshStatus()
             resumeLockSetup()
@@ -617,6 +617,24 @@ struct SettingsView: View {
                          glyph: .terminal, installed: sudoActive, component: 1)
             componentRow(title: L("components.admin.title"), detail: L("components.admin.desc"),
                          glyph: .admin, installed: adminActive, component: 2)
+            if Status.tokenAvailable || tokenActive {
+                HStack(spacing: 10) {
+                    Label {
+                        SettingLabel(title: L("token.title"), detail: L("token.desc"))
+                    } icon: {
+                        MugshotIcon(glyph: .admin, size: 17)
+                    }
+                    Spacer(minLength: 8)
+                    if componentBusy == 3 {
+                        ProgressView().controlSize(.small).accessibilityLabel(L("token.title"))
+                    }
+                    // Shows the real state: it moves only once the pairing was made or removed.
+                    Toggle(L("token.title"), isOn: Binding(get: { tokenActive }, set: { setComponent(3, enabled: $0) }))
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                        .disabled(componentBusy != nil || busy)
+                }
+            }
             LabeledContent {
                 Text(guardActive ? L("components.guard.on") : L("components.guard.off"))
                     .foregroundStyle(guardActive ? Brand.statusGreen : .secondary)
@@ -869,7 +887,9 @@ struct SettingsView: View {
             Button(L("set.diagnose")) { copyDiagnostics() }
                 .padding(.vertical, 4).padding(.horizontal, 6).contentShape(Rectangle()).buttonStyle(.link).tint(Brand.statusGreen)
             Spacer()
-            Button(L("uninstall.action")) { confirmUninstall() }
+            Button(role: .destructive) { confirmUninstall() } label: {
+                Text(L("uninstall.action")).foregroundStyle(.red)   // a link ignores the role and the tint
+            }
                 .padding(.vertical, 4).padding(.horizontal, 6).contentShape(Rectangle()).buttonStyle(.link).tint(.red)
         }
         .font(.callout)
@@ -881,6 +901,7 @@ struct SettingsView: View {
         sudoActive = Status.sudoActive
         adminActive = Status.adminActive
         guardActive = Status.guardActive
+        tokenActive = Status.tokenActive
         protectedInstall = InstallIntegrity.isProtected()
         enrolled = Status.enrolled
         accessibilityTrusted = LockScreenAccessibility.isTrusted
@@ -889,7 +910,13 @@ struct SettingsView: View {
         HelperManager.shared.refreshSealState()
         DispatchQueue.global(qos: .utility).async {
             let stale = SystemComponents.stale()
-            DispatchQueue.main.async { componentsStale = stale }
+            DispatchQueue.main.async {
+                componentsStale = stale
+                // The installer opens the app before it has placed the components: look again.
+                if stale {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 5) { if componentsStale { refreshStatus() } }
+                }
+            }
         }
     }
 

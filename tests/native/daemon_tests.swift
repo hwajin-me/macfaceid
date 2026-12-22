@@ -57,9 +57,46 @@ private final class SequenceCapture: DaemonCapture {
         check(slow.closed && late.handle("VERIFY_LOCK", euid: 0) == "OK", "camera released after cleanup")
         pending.forEach { $0() }
         pending = []
+        var clock: TimeInterval = 1000
+        var restarts = 0
+        lateDeps.now = { clock }
+        lateDeps.stuck = { restarts += 1 }
+        let hung = Daemon(dependencies: lateDeps)
+        _ = hung.handle("VERIFY_LOCK", euid: 0)
+        clock += 50
+        check(hung.handle("VERIFY_LOCK", euid: 0) == "ERR camera-busy" && restarts == 0, "busy is not stuck")
+        clock += 20
+        check(hung.handle("VERIFY_LOCK", euid: 0) == "ERR camera-busy" && restarts == 1, "a camera never given back restarts the engine")
+        pending.forEach { $0() }
+        pending = []
         check(late.handle("VERIFY_TOKEN", euid: 0) == "ERR forbidden", "only the user's own token extension asks")
         check(late.handle("VERIFY_TOKEN", euid: getuid()) == "OK", "a token signature is one sealed scan")
         pending.forEach { $0() }   // the last answer's cleanup, before the daemon goes away
+        var awayDeps = deps
+        awayDeps.atTheMac = { false }
+        let away = Daemon(dependencies: awayDeps)
+        check(away.handle("VERIFY_TOKEN", euid: getuid()) == "FAIL not-at-the-mac", "no signature with nobody at the Mac")
+        check(away.handle("VERIFY_LOCK", euid: 0) == "OK", "only the token needs recent input")
+        // Five scans of someone else pause Face ID for two minutes; "nobody there" never counts.
+        var limitDeps = deps
+        var limitClock: TimeInterval = 5000
+        var rows = [DaemonObservation]()
+        let stranger = [DaemonObservation](repeating: DaemonObservation(score: 0.1, brightness: 100), count: 320)
+        let owner = [DaemonObservation](repeating: DaemonObservation(score: 0.9, brightness: 100), count: 20)
+        limitDeps.now = { limitClock }
+        limitDeps.capture = { _, _ in SequenceCapture(rows) }
+        let limited = Daemon(dependencies: limitDeps)
+        func scans(_ kind: [DaemonObservation], _ count: Int) -> [String] {
+            rows = kind
+            return (0..<count).map { _ in limited.handle("VERIFY_DIALOG admin", euid: getuid()) }
+        }
+        check(scans(stranger, 4) == Array(repeating: "FAIL", count: 4) && scans(owner, 1) == ["OK"], "a match after four failures")
+        check(scans(stranger, 5).last == "FAIL" && scans(owner, 1) == ["FAIL paused"], "five failures pause Face ID")
+        limitClock += 121
+        check(scans(owner, 1) == ["OK"], "the pause ends")
+        check(scans(stranger, 4).last == "FAIL", "four more")
+        limitClock += 601
+        check(scans(stranger, 1) == ["FAIL"] && scans(owner, 1) == ["OK"], "old failures are forgotten")
         deps.snapshot = { throw CoreError.invalid("unsealed") }
         check(Daemon(dependencies: deps).handle("VERIFY_LOCK", euid: 0) == "ERR unsealed", "seal required")
         deps.protectedInstall = { false }

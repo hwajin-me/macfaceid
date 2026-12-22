@@ -550,16 +550,16 @@
     },
     "dialog.keychain.desc": {
       "de": "Gibt das Anmeldepasswort ein, wenn eine App nach dem Schlüsselbund „Anmeldung“ fragt. Wer vor der Kamera sitzt, erlaubt damit den Zugriff: nur aktivieren, wenn das gewollt ist.",
-      "en": "Enters the login password when an app asks for the \u201clogin\u201d keychain. Looking at the camera then allows the access, so turn this on only if you want that.",
+      "en": "Enters the login password when an app asks for the “login” keychain. Looking at the camera then allows the access, so turn this on only if you want that.",
       "es": "Introduce la contraseña de inicio cuando una app pide el llavero «login». Mirar a la cámara permite entonces el acceso: actívalo solo si lo quieres.",
       "fr": "Saisit le mot de passe de session quand une app demande le trousseau « login ». Regarder la caméra autorise alors l'accès : n'activez que si vous le souhaitez.",
       "it": "Inserisce la password di login quando un'app chiede il portachiavi «login». Guardare la fotocamera consente quindi l'accesso: attivalo solo se lo desideri.",
       "ja": "アプリが「login」キーチェーンを要求したときにログインパスワードを入力します。カメラを見るだけでアクセスが許可されるため、必要な場合のみオンにしてください。",
-      "ko": "앱이 \u201clogin\u201d 키체인을 요청하면 로그인 암호를 입력합니다. 카메라를 보는 것만으로 접근이 허용되므로 원할 때만 켜세요.",
+      "ko": "앱이 “login” 키체인을 요청하면 로그인 암호를 입력합니다. 카메라를 보는 것만으로 접근이 허용되므로 원할 때만 켜세요.",
       "nl": "Vult het inlogwachtwoord in wanneer een app om de sleutelhanger 'login' vraagt. Naar de camera kijken staat de toegang dan toe: zet dit alleen aan als je dat wilt.",
-      "pt-BR": "Digita a senha de login quando um app pede as chaves \u201clogin\u201d. Olhar para a câmera então permite o acesso: ative só se quiser isso.",
+      "pt-BR": "Digita a senha de login quando um app pede as chaves “login”. Olhar para a câmera então permite o acesso: ative só se quiser isso.",
       "ru": "Вводит пароль входа, когда приложение запрашивает связку ключей «login». Взгляд в камеру тогда разрешает доступ — включайте, только если это нужно.",
-      "zh-Hans": "当 App 请求\u201clogin\u201d钥匙串时输入登录密码。此时看向摄像头即会允许访问，请仅在需要时开启。"
+      "zh-Hans": "当 App 请求“login”钥匙串时输入登录密码。此时看向摄像头即会允许访问，请仅在需要时开启。"
     },
     "dialog.requirement": {
       "de": "Benötigt das gespeicherte Anmeldepasswort (Sperrbildschirm einrichten) und die Bedienungshilfen-Berechtigung.",
@@ -651,6 +651,32 @@
       "pt-BR": "Plug-in de autorização: Ajustes do Sistema, instaladores, Finder e mais.",
       "ru": "Модуль авторизации: Системные настройки, установщики, Finder и другое.",
       "zh-Hans": "授权插件：系统设置、安装器、访达等。"
+    },
+    "token.title": {
+      "de": "Face ID als Smartcard",
+      "en": "Face ID as a smart card",
+      "es": "Face ID como tarjeta inteligente",
+      "fr": "Face ID comme carte à puce",
+      "it": "Face ID come smart card",
+      "ja": "Face ID をスマートカードとして使用",
+      "ko": "스마트카드로 Face ID 사용",
+      "nl": "Face ID als smartcard",
+      "pt-BR": "Face ID como cartão inteligente",
+      "ru": "Face ID как смарт-карта",
+      "zh-Hans": "将 Face ID 用作智能卡"
+    },
+    "token.desc": {
+      "de": "Apples eigene sudo- und Administratorabfragen fragen dann nach einer PIN: leer lassen für Face ID oder das Anmeldepasswort eingeben. Mugshot tippt nichts für Sie ein.",
+      "en": "Apple’s own sudo and administrator prompts then ask for a PIN: leave it empty for Face ID, or type your login password. Nothing is typed for you.",
+      "es": "Las solicitudes de sudo y de administrador de Apple piden un PIN: déjalo vacío para usar Face ID o escribe tu contraseña de inicio de sesión. Mugshot no escribe nada por ti.",
+      "fr": "Les demandes sudo et administrateur d’Apple réclament alors un code PIN : laissez-le vide pour Face ID, ou saisissez votre mot de passe de session. Rien n’est saisi à votre place.",
+      "it": "Le richieste sudo e di amministratore di Apple chiedono un PIN: lascialo vuoto per Face ID oppure inserisci la password di login. Nulla viene digitato al posto tuo.",
+      "ja": "Apple の sudo と管理者の確認で PIN を求められます。空欄のままなら Face ID、ログインパスワードの入力でも認証できます。代わりに入力することはありません。",
+      "ko": "Apple의 sudo와 관리자 창이 PIN을 묻습니다. 비워 두면 Face ID를 사용하고, 로그인 암호를 입력해도 됩니다. 암호를 대신 입력하지 않습니다.",
+      "nl": "De sudo- en beheerdersvragen van Apple vragen dan om een pincode: laat die leeg voor Face ID of typ uw inlogwachtwoord. Er wordt niets voor u getypt.",
+      "pt-BR": "Os pedidos de sudo e de administrador da Apple passam a solicitar um PIN: deixe em branco para usar o Face ID ou digite sua senha de login. Nada é digitado por você.",
+      "ru": "Системные запросы sudo и администратора будут запрашивать PIN: оставьте поле пустым для Face ID или введите пароль для входа. Mugshot ничего не вводит за вас.",
+      "zh-Hans": "Apple 自带的 sudo 和管理员提示会要求输入 PIN：留空即使用 Face ID，也可以输入登录密码。Mugshot 不会代您输入任何内容。"
     },
     "components.guard.title": {
       "de": "Sicherheitswächter",
@@ -809,17 +835,17 @@
       "zh-Hans": "正在检查条件…"
     },
     "cond.enabled": {
-      "de": "Gesichtserkennung",
-      "en": "Face recognition",
-      "es": "Reconocimiento facial",
-      "fr": "Reconnaissance faciale",
-      "it": "Riconoscimento facciale",
-      "ja": "顔認識",
-      "ko": "얼굴 인식",
-      "nl": "Gezichtsherkenning",
-      "pt-BR": "Reconhecimento facial",
-      "ru": "Распознавание лица",
-      "zh-Hans": "面容识别"
+      "en": "Limit when Face ID works",
+      "ko": "Face ID 사용 조건 적용",
+      "de": "Face ID nur unter Bedingungen",
+      "es": "Limitar cuándo funciona Face ID",
+      "fr": "Limiter l’usage de Face ID",
+      "it": "Limita l’uso di Face ID",
+      "ja": "Face ID を使う条件を限定",
+      "nl": "Beperk wanneer Face ID werkt",
+      "pt-BR": "Limitar quando o Face ID funciona",
+      "ru": "Ограничить работу Face ID",
+      "zh-Hans": "限制 Face ID 的使用条件"
     },
     "cond.intro": {
       "de": "Alle ausgewählten Bedingungen müssen erfüllt sein. Fehlende Berechtigungen oder Messwerte pausieren die Erkennung.",
@@ -2902,17 +2928,17 @@
       "zh-Hans": "系统相机设置…"
     },
     "set.behavior.hud": {
-      "de": "Animierte Kapsel (Dynamic Island)",
-      "en": "Animated capsule (Dynamic Island)",
-      "es": "Cápsula animada (Dynamic Island)",
-      "fr": "Capsule animée (Dynamic Island)",
-      "it": "Capsula animata (Dynamic Island)",
-      "ja": "アニメーションカプセル (Dynamic Island)",
-      "ko": "애니메이션 캡슐 (다이나믹 아일랜드)",
-      "nl": "Geanimeerde capsule (Dynamic Island)",
-      "pt-BR": "Cápsula animada (Dynamic Island)",
-      "ru": "Анимированная капсула (Dynamic Island)",
-      "zh-Hans": "动画胶囊 (灵动岛)"
+      "en": "Animated notch capsule",
+      "ko": "노치 애니메이션 표시",
+      "de": "Animierte Notch-Anzeige",
+      "es": "Cápsula animada en la muesca",
+      "fr": "Capsule animée autour de l’encoche",
+      "it": "Capsula animata nel notch",
+      "ja": "ノッチのアニメーション表示",
+      "nl": "Geanimeerde notch-capsule",
+      "pt-BR": "Cápsula animada no notch",
+      "ru": "Анимация у выреза экрана",
+      "zh-Hans": "刘海动画胶囊"
     },
     "set.behavior.hud.help": {
       "de": "Aus blendet sie beim Erkennungstest aus und entfernt die Taste „Mit Mugshot entsperren“ vom Sperrbildschirm. sudo und Administratoranfragen zeigen sie immer.",
@@ -5591,6 +5617,19 @@
       "pt-BR": "Não foi possível remover a senha da tela bloqueada das Chaves; apague “us.myong.mugshot.lock-screen” no Acesso às Chaves.",
       "ru": "Не удалось удалить пароль экрана блокировки из связки ключей; удалите «us.myong.mugshot.lock-screen» в Связке ключей.",
       "zh-Hans": "无法从钥匙串中移除锁屏密码；请在“钥匙串访问”中删除“us.myong.mugshot.lock-screen”。"
+    },
+    "page.prompts": {
+      "en": "Terminal & Prompts",
+      "ko": "터미널 및 암호 창",
+      "de": "Terminal & Abfragen",
+      "es": "Terminal y solicitudes",
+      "fr": "Terminal et demandes",
+      "it": "Terminale e richieste",
+      "ja": "ターミナルと認証画面",
+      "nl": "Terminal en vragen",
+      "pt-BR": "Terminal e pedidos",
+      "ru": "Терминал и запросы",
+      "zh-Hans": "终端与密码提示"
     }
   }
 }

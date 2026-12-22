@@ -24,7 +24,8 @@ swiftc -O -swift-version 5 -target "$MUGSHOT_SWIFT_TARGET" \
 swiftc -O -swift-version 5 -target "$MUGSHOT_SWIFT_TARGET" \
   -o "$APP/Contents/MacOS/MugshotHelper" \
   "$HERE/helpertool/main.swift" "$HERE/helpertool/HelperProtocol.swift" "$HERE/helpertool/CodesignCheck.swift" \
-  "${INSTALLER_CORE[@]}" \
+  "${INSTALLER_CORE[@]}" "$HERE/installer/PackageScripts.swift" "$HERE/installer/TokenIdentity.swift" \
+  "$HERE/installer/TokenPairing.swift" "$HERE/installer/FullUninstaller.swift" \
   -framework Foundation -framework Security
 
 PLUGIN="$APP/Contents/Resources/authorization/MugshotAuth.bundle"

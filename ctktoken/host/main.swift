@@ -4,6 +4,7 @@ import Foundation
 // The small app that contains the token extension; only it can register the token. It is separate
 // from Mugshot because it needs a provisioning profile: were that ever invalid, macOS would refuse
 // to start this helper, never Mugshot itself. Run by `mugshotctl token on|off`, as the user.
+alarm(25)   // never outlive the caller, which gives up after 30 s and cleans up
 switch CommandLine.arguments.dropFirst().first {
 case "add":
     let plugin = Bundle.main.builtInPlugInsURL?.appendingPathComponent("MugshotToken.appex").path ?? ""

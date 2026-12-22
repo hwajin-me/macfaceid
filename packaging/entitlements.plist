@@ -5,8 +5,7 @@
   <!-- Accès caméra (l'app et le daemon embarqué en ont besoin). -->
   <key>com.apple.security.device.camera</key>
   <true/>
-  <!-- Sparkle.framework embarqué ; une signature locale sans Team ID échoue sinon à la validation des bibliothèques. -->
-  <key>com.apple.security.cs.disable-library-validation</key>
-  <true/>
+  <!-- Pas de disable-library-validation : Sparkle porte la même équipe, et sans validation une copie
+       de l'app au framework remplacé exécuterait du code étranger sous notre identité. -->
 </dict>
 </plist>

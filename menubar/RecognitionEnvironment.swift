@@ -124,6 +124,10 @@ struct RecognitionOptions: View {
             Text(L("cond.intro"))
         }
 
+        Group { conditions }.disabled(!monitor.rules.enabled)
+    }
+
+    @ViewBuilder private var conditions: some View {
         Section {
             Toggle(L("cond.wifi"), isOn: $monitor.rules.wifi)
             if monitor.rules.wifi {

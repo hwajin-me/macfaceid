@@ -8,9 +8,22 @@ All notable changes to this project are documented here. The format is based on
 
 ### Added
 - Face ID as a smart card (CryptoTokenKit extension), off by default: `sudo mugshotctl token on`. Apple's own sudo and administrator dialogs then accept a face match (PIN left empty) or the login password in the PIN field; no password is stored or typed. The key stays in the Secure Enclave behind a keychain group only the extension and its host app may use, which needs a Developer ID provisioning profile; builds without one leave the extension out. `token off` and a full uninstall restore the account exactly.
+- Settings: "Face ID as a smart card" switch under System Components.
+- Face ID pauses for two minutes after five scans in a row that saw someone else or a picture; the password and Touch ID keep working.
 
 ### Changed
 - The default notarytool profile is named `faceid`.
+- Settings: clearer page and switch names, access conditions greyed out while off, Cmd+, opens the window, the setup sheet is no longer clipped. The notch capsule has shorter text, better contrast and VoiceOver announcements.
+
+### Fixed
+- The engine restarts when a hung camera driver never gives the camera back, and a full log pipe no longer blocks it.
+- The app waits for the old engine to exit before starting another.
+- An uninstall stops, instead of going on, when the smart card cannot be unpaired from the account.
+
+### Security
+- The app is signed without `disable-library-validation`: a copy with a replaced framework could run foreign code under Mugshot's identity.
+- The smart card only signs when the session is on screen and unlocked and the keyboard or mouse was just used (not over SSH, not for an unattended `sudo -S`).
+- Turning the smart card on is limited to the user at the screen and refuses an app replaced meanwhile.
 
 ## [1.4.3] - 2026-12-22
 

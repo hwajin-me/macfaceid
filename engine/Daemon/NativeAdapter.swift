@@ -1,5 +1,7 @@
+import CoreGraphics
 import Darwin
 import Foundation
+import IOKit
 
 final class NativeDaemonCapture: DaemonCapture {
     let camera: Camera
@@ -114,7 +116,31 @@ extension Daemon {
                 turn: Parallax.turn,
                 peer: { gate.approve(key: $0, purpose: $1, budget: $2) },
                 helperDirectory: Config.paths.helpersDirectory,
-                afterAnswer: { work in DispatchQueue.global(qos: .userInitiated).async(execute: work) }))
+                afterAnswer: { work in DispatchQueue.global(qos: .userInitiated).async(execute: work) },
+                stuck: { exit(EX_SOFTWARE) },
+                atTheMac: { Presence.atTheMac() }))
+    }
+}
+
+enum Presence {
+    /// Long enough for the Return or click that sent an empty PIN to reach the token.
+    static let recent: TimeInterval = 10
+    static func atTheMac() -> Bool {
+        guard let session = CGSessionCopyCurrentDictionary() as? [String: Any],
+            session["kCGSSessionOnConsoleKey"] as? Bool == true,
+            session["CGSSessionScreenIsLocked"] as? Bool != true, let idle = idleSeconds()
+        else { return false }
+        return idle < recent
+    }
+    /// From the HID driver, so a password field's secure input does not hide the key press.
+    static func idleSeconds() -> TimeInterval? {
+        let service = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("IOHIDSystem"))
+        guard service != 0 else { return nil }
+        defer { IOObjectRelease(service) }
+        guard let value = IORegistryEntryCreateCFProperty(service, "HIDIdleTime" as CFString, kCFAllocatorDefault, 0)?
+            .takeRetainedValue() as? NSNumber
+        else { return nil }
+        return TimeInterval(value.uint64Value) / 1_000_000_000
     }
 }
 

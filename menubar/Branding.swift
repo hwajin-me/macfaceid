@@ -306,6 +306,15 @@ enum Status {
         return (rule as? [String])?.contains(face) == true || rule as? String == face
     }
     /// The root safety guard is installed whenever a component is.
+    /// This build has the token extension (it needs a provisioning profile).
+    static var tokenAvailable: Bool {
+        FileManager.default.fileExists(atPath: Bundle.main.bundlePath
+            + "/Contents/Library/MugshotTokenHost.app/Contents/embedded.provisionprofile")
+    }
+    /// The token is paired with this account (installer/TokenPairing.swift keeps the record).
+    static var tokenActive: Bool {
+        (NSDictionary(contentsOfFile: "/Library/Application Support/Mugshot/token.plist") as? [String: [String]])?[NSUserName()] != nil
+    }
     static var guardActive: Bool {
         FileManager.default.fileExists(atPath: "/Library/LaunchDaemons/us.myong.mugshot.guard.plist")
     }

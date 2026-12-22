@@ -114,7 +114,7 @@ let hudTranslations: [String: [String: String]] = [
     "Password": ["es": "Contraseña", "de": "Passwort", "it": "Password", "pt-BR": "Senha", "nl": "Wachtwoord", "ja": "パスワード", "zh-Hans": "密码", "ko": "암호", "ru": "Пароль"],
     "Scan failed": ["es": "Error al escanear", "de": "Scan fehlgeschlagen", "it": "Scansione non riuscita", "pt-BR": "Falha na leitura", "nl": "Scannen mislukt", "ja": "スキャン失敗", "zh-Hans": "扫描失败", "ko": "스캔 실패", "ru": "Ошибка сканирования"],
     "Use even lighting": ["es": "Usa luz uniforme", "de": "Gleichmäßig beleuchten", "it": "Usa luce uniforme", "pt-BR": "Use iluminação uniforme", "nl": "Zorg voor gelijkmatig licht", "ja": "均一な明るさにしてください", "zh-Hans": "请使用均匀的光线", "ko": "조명을 고르게 해주세요", "ru": "Обеспечьте ровное освещение"],
-    "Turn your head slightly left or right": ["es": "Gira la cabeza ligeramente a la izquierda o a la derecha", "de": "Drehen Sie den Kopf leicht nach links oder rechts", "it": "Gira leggermente la testa a sinistra o a destra", "pt-BR": "Vire a cabeça levemente para a esquerda ou direita", "nl": "Draai uw hoofd iets naar links of rechts", "ja": "顔を少し左か右に向けてください", "zh-Hans": "请将头稍微向左或向右转", "ko": "고개를 왼쪽이나 오른쪽으로 살짝 돌리세요", "ru": "Слегка поверните голову влево или вправо"],
+    "Turn your head slightly": ["es": "Gira un poco la cabeza", "de": "Kopf leicht drehen", "it": "Gira leggermente la testa", "pt-BR": "Vire um pouco a cabeça", "nl": "Draai uw hoofd iets", "ja": "顔を少し横に向けてください", "zh-Hans": "请稍微转头", "ko": "고개를 살짝 돌리세요", "ru": "Слегка поверните голову"],
     "Look at camera": ["es": "Mira a la cámara", "de": "In die Kamera sehen", "it": "Guarda la fotocamera", "pt-BR": "Olhe para a câmera", "nl": "Kijk naar de camera", "ja": "カメラを見てください", "zh-Hans": "请看向摄像头", "ko": "카메라를 바라보세요", "ru": "Посмотрите в камеру"],
     "No match": ["es": "Sin coincidencia", "de": "Keine Übereinstimmung", "it": "Nessuna corrispondenza", "pt-BR": "Sem correspondência", "nl": "Geen overeenkomst", "ja": "一致しません", "zh-Hans": "面容不匹配", "ko": "일치하지 않음", "ru": "Нет совпадения"],
     "Check gaze": ["es": "Revisa tu mirada", "de": "Blickrichtung prüfen", "it": "Controlla lo sguardo", "pt-BR": "Verifique o olhar", "nl": "Controleer je blik", "ja": "視線を確認", "zh-Hans": "请调整视线", "ko": "시선을 확인하세요", "ru": "Проверьте направление взгляда"],
@@ -623,7 +623,7 @@ final class HUD: NSObject, NSApplicationDelegate {
                              size: 11, weight: .regular,
                              frame: CGRect(x: textX + 9, y: top - 64 - 17,
                                            width: textWidth - 9, height: 17),
-                             color: NSColor(white: 0.57, alpha: 1), scale: scale)
+                             color: NSColor(white: 0.72, alpha: 1), scale: scale)
         statusDot = CALayer()
         statusDot.frame = CGRect(x: textX, y: top - 70 - 4, width: 4, height: 4)
         statusDot.backgroundColor = GREEN.cgColor
@@ -805,7 +805,7 @@ final class HUD: NSObject, NSApplicationDelegate {
         stroke(circle, duration: 0.26)
         stroke(mark, duration: 0.20, delay: 0.10)
         compact()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.72) { [weak self] in self?.dismiss() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) { [weak self] in self?.dismiss() }
     }
 
     func showPassword(_ detail: String, color: NSColor = AMBER) {
@@ -832,7 +832,7 @@ final class HUD: NSObject, NSApplicationDelegate {
             shake.duration = 0.36
             iconBox.add(shake, forKey: "shake")
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.1) { [weak self] in self?.dismiss() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in self?.dismiss() }
     }
 
     func setText(_ title: String, detail: String, color: NSColor) {
@@ -844,6 +844,10 @@ final class HUD: NSObject, NSApplicationDelegate {
         statusDot.backgroundColor = color.cgColor
         CATransaction.commit()
         clickView?.setAccessibilityValue("\(title). \(detail)")
+        // VoiceOver says what to do during the scan, not only when someone looks for the HUD.
+        NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested, userInfo: [
+            .announcement: "\(title). \(detail)", .priority: NSAccessibilityPriorityLevel.high.rawValue,
+        ])
     }
 
     func compact() {
@@ -936,7 +940,7 @@ final class HUD: NSObject, NSApplicationDelegate {
         case "LIGHT" where !done:
             setText(requestContext, detail: T("Use even lighting", "Éclairage uniforme"), color: AMBER)
         case "TURN" where !done:
-            setText(requestContext, detail: T("Turn your head slightly left or right", "Tournez légèrement la tête à gauche ou à droite"), color: .white)
+            setText(requestContext, detail: T("Turn your head slightly", "Tournez un peu la tête"), color: .white)
         case "LOOK" where !done:
             setText(requestContext, detail: T("Look at camera", "Regardez la caméra"), color: .systemCyan)
         case "PEER" where !done:

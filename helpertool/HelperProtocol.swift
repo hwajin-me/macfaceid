@@ -14,7 +14,7 @@ public protocol MugshotHelperProtocol {
     /// Retire l'intégration sudo (exécuté en root).
     func disableSudo(withReply reply: @escaping (Bool, String) -> Void)
     /// One system component from Settings: 1 = sudo and the screen saver (PAM module), 2 =
-    /// administrator prompts (authorization plug-in). Installing needs an administrator's
+    /// administrator prompts (authorization plug-in), 3 = the smart-card token. Installing needs an administrator's
     /// confirmation (`authorization`); removing only restores the native prompts and needs none.
     func setComponent(_ component: Int, enabled: Bool, authorization: Data, withReply reply: @escaping (Bool, String) -> Void)
     /// Version du helper, pour vérifier l'accord app/daemon.

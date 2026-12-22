@@ -148,11 +148,14 @@ final class HelperDelegate: NSObject, NSXPCListenerDelegate, MugshotHelperProtoc
     }
     func setComponent(_ component: Int, enabled: Bool, authorization: Data, withReply reply: @escaping (Bool, String) -> Void) {
         perform({ paths, report in
-            guard component == 1 || component == 2 else { return report.fail("unknown component") }
+            guard (1...3).contains(component) else { return report.fail("unknown component") }
             if enabled {
                 guard self.adminConfirmed(authorization, report: report) else { return }
                 if component == 1 { SystemInstaller.installSudo(paths, report: report) }
-                else { SystemInstaller.installAuthorization(paths, report: report) }
+                else if component == 2 { SystemInstaller.installAuthorization(paths, report: report) }
+                else { TokenPairing.enable(paths, report: report) }
+            } else if component == 3 {
+                TokenPairing.disableAll(paths, report: report)
             } else if component == 1 {
                 SystemInstaller.uninstallSudo(paths, report: report)
             } else {
@@ -171,6 +174,8 @@ final class HelperDelegate: NSObject, NSXPCListenerDelegate, MugshotHelperProtoc
             guard SystemInstaller.wrappedRights(paths).isEmpty, !SystemInstaller.pamStillReferencesModule(paths) else {
                 return report.fail("administrator rights are still wrapped")
             }
+            TokenPairing.disableAll(paths, report: report)
+            guard report.ok else { return }   // its record lives in the state directory too
             Guard.remove(paths)  // its binary lives in the state directory
             try? FileManager.default.removeItem(atPath: paths.stateDir)
             SystemInstaller.removeSealRight()

@@ -4,7 +4,15 @@ final class Log {
     static let shared = Log()
     private let lock = NSLock()
     private let path: URL
-    init(path: URL = Config.paths.log) { self.path = path }
+    init(path: URL = Config.paths.log) {
+        self.path = path
+        // The app reads our output through a pipe. If it ever stops reading, lines are dropped:
+        // a full pipe must not block a scan (or every later one, behind this lock).
+        var info = stat()
+        if fstat(STDOUT_FILENO, &info) == 0, info.st_mode & S_IFMT == S_IFIFO {
+            _ = fcntl(STDOUT_FILENO, F_SETFL, fcntl(STDOUT_FILENO, F_GETFL) | O_NONBLOCK)
+        }
+    }
     func write(_ message: String) {
         lock.lock()
         defer { lock.unlock() }

@@ -112,8 +112,13 @@ import Sparkle
         }
     }
 
+    /// The engine told to stop, until it is gone: a new one must not meet it at the socket.
+    private var stopping: Process?
+    var isStopping: Bool { stopping?.isRunning == true }
+
     func stop() {
         proc?.terminate()
+        if let proc { stopping = proc }
         proc = nil
         output?.readabilityHandler = nil
         output = nil
@@ -465,7 +470,7 @@ struct MenuHeader: View {
         } else if HelperManager.shared.sealNeedsAttention {
             m.addItem(item(HelperManager.shared.sealMessage, #selector(openSettings), "", "exclamationmark.triangle.fill"))
         }
-        m.addItem(item(L("menu.open"), #selector(openSettings), "o", "gearshape"))
+        m.addItem(item(L("menu.open"), #selector(openSettings), ",", "gearshape"))
         if enrolled {
             m.addItem(item(L("menu.test"), #selector(testRecognition), "", "faceid"))
             m.addItem(item(L("set.face.append"), #selector(addAppearance), "",
@@ -659,14 +664,20 @@ struct MenuHeader: View {
     func restartDaemon() {
         pendingRestart?.cancel()
         daemon.stop()
+        startWhenStopped(attempts: 30)
+    }
+
+    /// Waits for the old engine to exit (3 s at most; the engine's own lock covers the rest).
+    private func startWhenStopped(attempts: Int) {
         let work = DispatchWorkItem { [weak self] in
             guard let self else { return }
+            if self.daemon.isStopping && attempts > 0 { return self.startWhenStopped(attempts: attempts - 1) }
             self.daemon.env = Settings.shared.env
             self.daemon.start()
             self.refresh()
         }
         pendingRestart = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3, execute: work)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1, execute: work)
     }
 
     private var pendingSyncRestart: DispatchWorkItem?

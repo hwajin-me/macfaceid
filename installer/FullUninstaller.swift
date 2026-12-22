@@ -32,6 +32,7 @@ enum FullUninstaller {
 
         // 0. The token identity, while the app that owns it still exists.
         TokenPairing.disableAll(paths, report: report)
+        guard report.ok else { return report.fail("the Face ID token is still paired; nothing else was removed") }
 
         // 1. System authentication.
         SystemInstaller.uninstallAuthorization(paths, report: report)
