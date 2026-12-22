@@ -1,7 +1,6 @@
 # Native engine (Swift) — architecture and contracts
 
-The face engine, its CLI and all build tooling are Swift. No Python ships in the app or
-runs in the build. The engine binary keeps its path and identity so PAM, the authorization
+Mugshot bundles the Swift face engine and its CLI, with Core ML models and native helpers. The engine binary keeps its path and identity so PAM, the authorization
 plugin and the app need no protocol change:
 
 - executable: `Mugshot.app/Contents/Resources/faceid/faceid`, code-signing identifier `faceid`
@@ -13,7 +12,7 @@ plugin and the app need no protocol change:
 `models/coreml/YuNet.mlpackage` and `models/coreml/SFace.mlpackage` were converted once from
 the OpenCV Zoo ONNX files (`face_detection_yunet_2023mar`, `face_recognition_sface_2021dec`)
 with fp32 precision; parity with ONNX: SFace cos 0.9999999, YuNet outputs within 4e-6.
-The build compiles them with `xcrun coremlc compile` into `Contents/Resources/models/*.mlmodelc`.
+The app includes the compiled models under `Contents/Resources/models/`.
 Existing enrollments stay valid because pre/post-processing matches OpenCV exactly:
 
 - YuNet: input `input` Float32 (1,3,480,640), **BGR** channel order, raw 0…255 (OpenCV

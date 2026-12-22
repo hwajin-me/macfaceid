@@ -4,7 +4,9 @@ The [README](../README.md) covers installation and first setup.
 
 ## Prompt order and safety net
 
-- **Order (Settings › Terminal › Prompt order):**
+![Terminal & Prompts showing installed components and prompt order](../assets/readme/terminal-prompts.jpg)
+
+- **Order (Terminal & Prompts):**
   - sudo: *together* (default; the password prompt shows at once while Face ID scans, Touch ID
     follows a miss), *Face ID first*, *Touch ID first*, or *off*. Works in any local terminal app
     (Terminal, iTerm, Ghostty, Rex, tmux); SSH sessions never get Face ID.
@@ -52,7 +54,9 @@ The [README](../README.md) covers installation and first setup.
 ## Unlock your locked session
 
 After enrollment, setup offers optional lock-screen unlock. You can also open
-**macOS Session** in Settings.
+**macOS Session** in Settings and click **Configure…**.
+
+![Lock-screen setup sheet showing the permission checklist](../assets/readme/lock-screen-setup.jpg)
 
 1. Allow camera access if it has not already been granted.
 2. Enable **Mugshot** in **System Settings → Privacy & Security → Accessibility**. On macOS 27.3
@@ -63,6 +67,7 @@ After enrollment, setup offers optional lock-screen unlock. You can also open
 3. Enter your **Mac login password in Mugshot**, then click **Enable**.
    Mugshot verifies it and stores it in this Mac’s Keychain.
 
+[macOS Session settings](../assets/readme/macos-session.jpg) show the available triggers.
 Open your MacBook while the session is locked to start a scan automatically. When
 you lock the screen manually, click **Unlock with Mugshot** beneath the notch to
 start a scan. You can also enable starting recognition without a click by leaving
@@ -84,6 +89,15 @@ by default. Disabling it deletes the saved password.
 macOS requires your explicit camera and Accessibility approvals. A download or
 installer cannot grant those permissions on your behalf.
 
+## Notch & Motion
+
+Choose **Fusion** or **Glow**, select a notch size and animation speed, and click
+**Preview** to see the capsule. Turning off **Animated notch capsule** hides it
+during **Test Recognition** and removes the lock-screen button. sudo and
+administrator prompts still display the capsule.
+
+![Notch & Motion settings with Fusion and Glow styles and a Preview button](../assets/readme/notch-motion.jpg)
+
 ## Recognition conditions and sync
 
 Open **Settings › Access Conditions**. Turning recognition off stops the
@@ -100,8 +114,7 @@ seconds and on location updates.
   Signal and network names are convenience filters, never identity proofs.
 
 Enable **Sync preferences via iCloud Drive** on each Mac. The first sync
-imports an existing `Mugshot/Preferences-v1.json` or creates it. The app checks
-every five seconds while running. iCloud delivery can take longer. Only the HUD and
+imports an existing `Mugshot/Preferences-v1.json` or creates it. The app checks periodically while running. iCloud delivery can take longer. Only the HUD and
 hover/input triggers sync. Camera, sensitivity,
 environment rules, unlock consent and passwords stay local. Face data uses a separate encrypted manual sync.
 
@@ -132,8 +145,7 @@ if it does not recognize you macOS continues with its own prompt (Touch ID or pa
 
 ## Mac-to-Mac sudo confirmation
 
-See the [Korean provisioning, signing and notarization guide](peer-approval.md)
-for the CloudKit-enabled build. This opt-in second approval follows a local
+See the [Korean setup guide](peer-approval.md) for the CloudKit requirements and pairing steps. This opt-in second approval follows a local
 Mugshot verification. Both Macs must be awake, unlocked, connected on the same
 private IPv4 subnet and able to verify each other's signing keys in the same
 private CloudKit database. Compare the request code on the two displays. The

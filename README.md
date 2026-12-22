@@ -4,21 +4,20 @@
 
 # Mugshot
 
-**Your face instead of the password or Touch ID, wherever macOS asks for one.**
+**Webcam-based face recognition for local macOS authentication.**
 
 sudo · administrator dialogs · keychain · lock screen
 
 macOS 14 or later · Apple silicon · [MIT](LICENSE)
 
-<img src="assets/readme/fusion-sudo.gif" width="960" alt="Fusion animation: the camera notch expands, scans a face and confirms recognition for sudo" />
+<img src="assets/readme/overview.jpg" width="860" alt="Mugshot Overview with recognition testing and shortcuts to Face, macOS Session, and Terminal &amp; Prompts" />
 
-<sub>Illustration. [Sources and wallpaper credit](docs/VISUALS.md)</sub>
+<sub>Mugshot 1.4.3 on macOS. [More screenshots](docs/VISUALS.md)</sub>
 
 </div>
 
-Mugshot replaces an authentication, it never adds one. There is no chooser: the scan starts by
-itself, and any miss, cancel or failure leaves macOS with its own prompt. If macOS already accepts
-your last Touch ID or password, nothing is scanned.
+Mugshot can start scanning automatically during supported prompts. If a scan fails or is
+cancelled, macOS continues with its usual password or Touch ID options.
 
 > [!IMPORTANT]
 > Mugshot uses an ordinary 2D webcam, which a photo or a video can fool. It is a convenience, not
@@ -43,28 +42,22 @@ A Touch ID sheet that macOS shows by itself cannot be answered by another app.
 brew install --cask hwajin-me/tap/mugshot
 ```
 
-Or open `Mugshot.pkg` from this repository's [Releases](../../releases). No script is involved: the
-package runs the signed `mugshotctl` binary.
+Or download and open `Mugshot.pkg` from [GitHub Releases](../../releases).
 
 ## Set up
 
-1. Register your face when the app opens.
-2. Try it: `sudo -k && sudo true`.
-3. For dialogs and the lock screen, open **Settings › macOS Session**, allow Accessibility and enter
-   your login password. It is kept in this Mac's keychain.
+1. Open Mugshot and register your face.
+2. Select **Test Recognition** in **Overview**. To test the sudo integration, run
+   `sudo -k && sudo true`.
+3. To enable lock-screen unlock or password autofill, open **macOS Session** and follow
+   the setup sheet. Mugshot checks the login password and stores it in this Mac’s Keychain.
 
-**macOS 27.3 and later** calls that permission **System & App Protection Override**. Click **+**,
-choose Mugshot, then **Bypass System Protections**. macOS may not show a prompt for it.
+On macOS 27.3, the setup sheet points to **System Settings › Privacy & Security › System & App
+Protection Override**. Click **+**, select Mugshot, then choose **Bypass System Protections**.
+On earlier versions, use **Accessibility** under **Privacy & Security**.
 
-## Settings
-
-- **Terminal & Prompts**: whether Face ID comes together with, before or after the other prompts.
-- **Security**: waiting times, pause after failed scans, confirmation with Return, smart-card limits.
-- **Recognition**: strictness, camera, liveness.
-- **Access Conditions**: only on a given Wi-Fi, at a place, or with your iPhone nearby.
-- **iCloud & Macs**: preference sync, encrypted face sync, approval from a second Mac.
-
-All of it is described in [docs/usage.md](docs/usage.md).
+See the [usage guide](docs/usage.md) for prompt order, lock-screen triggers, and optional
+iCloud and Mac-to-Mac features.
 
 ## If something breaks
 
@@ -90,20 +83,13 @@ sudo $M uninstall --all --delete-data  # and your faces and preferences
 The original macOS rules come back first. Moving the app to the Trash alone leaves the system parts
 behind.
 
-## Build from source
+## Documentation
 
-```bash
-bash scripts/setup.sh
-export LOCAL_SIGN_IDENTITY="Developer ID Application: Your Name (TEAMID)"
-bash scripts/build-standalone.sh
-ALLOW_UNSIGNED_PKG=1 bash scripts/build-pkg.sh dist/Mugshot.app dist/Mugshot.pkg
-open dist/Mugshot.pkg
-bash tests/native/run-all.sh
-```
-
-Keep the same signing identity between builds, or macOS forgets the permissions. More in
-[CONTRIBUTING.md](CONTRIBUTING.md), the [engine notes](docs/native-engine.md) and the
-[release procedure](docs/RELEASE.md).
+- [Usage and settings](docs/usage.md)
+- [Approval from another Mac](docs/peer-approval.md)
+- [Security and privacy](SECURITY.md)
+- [Native engine](docs/native-engine.md) and [recognition performance](docs/recognition-performance.md)
+- [Contributing](CONTRIBUTING.md), [release process](docs/RELEASE.md), and [changelog](CHANGELOG.md)
 
 ## Credits
 

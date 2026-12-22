@@ -13,7 +13,7 @@
 
 ## Checklist
 
-- [ ] `bash tests/native/run-all.sh` passes (includes the native selftest and Core ML parity)
-- [ ] The menu bar app still compiles (`bash scripts/build-standalone.sh`)
-- [ ] I updated `CHANGELOG.md` (Unreleased) if this is user-facing
-- [ ] I did **not** add claims that this is a real security feature
+- [ ] CI passes the native tests and validates the app bundle and installer
+- [ ] I updated `CHANGELOG.md` under Unreleased for user-facing changes
+- [ ] I refreshed affected documentation and screenshots for UI changes
+- [ ] Authentication claims match the threat model in `SECURITY.md`

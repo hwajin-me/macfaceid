@@ -1,58 +1,13 @@
 # Mugshot Mac 간 sudo 추가 승인
 
-이 저장소는 `swiftc`와 패키징 스크립트로 빌드합니다. Xcode 프로젝트 파일은 없습니다. 프로파일 생성과 인증서 발급에는 Apple Developer 팀 권한이 필요합니다.
+Mac 간 승인에는 CloudKit 권한이 포함된 Developer ID 서명·공증 패키지가 필요합니다.
+두 Mac에 동일한 패키지를 설치하고 요청 Mac에는 sudo 구성 요소를 포함합니다.
+이전 서명의 앱에 부여한 권한은 새 앱에서 다시 확인하세요.
 
-## 1. 인증서와 프로비저닝
+## 사용 범위
 
-빌드할 Mac에서 저장소 루트로 이동하고 아래 명령을 실행합니다.
-
-```bash
-xcodebuild -version
-open -a Xcode
-security find-identity -v | grep 'Developer ID'
-open https://developer.apple.com/account/resources/identifiers/list
-open https://developer.apple.com/account/resources/profiles/list
-open https://icloud.developer.apple.com/dashboard/
-```
-
-1. Xcode의 Settings → Accounts에서 팀을 선택합니다. Manage Certificates 및 Apple Developer 포털에서 같은 팀의 **Developer ID Application**과 **Developer ID Installer**를 준비합니다. 두 인증서의 개인 키가 빌드 Mac에 있어야 합니다.
-2. [Identifiers](https://developer.apple.com/account/resources/identifiers/list)에서 명시적 macOS App ID `us.myong.mugshot`을 등록합니다. iCloud → CloudKit을 활성화하고 `iCloud.us.myong.mugshot` 컨테이너를 연결합니다.
-3. [CloudKit Console](https://icloud.developer.apple.com/dashboard/) 개발 환경에서 레코드 유형 `MugshotPeer`와 **Bytes** 필드 `signingKey`를 생성하고 스키마를 Production에 배포합니다. 기본 비공개 데이터베이스를 사용합니다. 공개 읽기나 쓰기 권한은 필요 없습니다.
-4. [Profiles](https://developer.apple.com/account/resources/profiles/list)에서 Distribution → Developer ID를 선택하고 App ID와 Developer ID Application 인증서를 지정합니다. 다운로드한 파일을 `~/Downloads/Mugshot.provisionprofile`로 저장합니다. 인증서나 프로파일을 Git에 추가하지 마세요.
-
-[Apple의 CloudKit 설정 안내](https://developer.apple.com/documentation/cloudkit/enabling-cloudkit-in-your-app)와 [macOS 지원 기능](https://developer.apple.com/help/account/reference/supported-capabilities-macos)을 참고하세요.
-
-## 2. 빌드 및 공증
-
-현재 작업 Mac의 준비된 가상 환경에서 실행합니다. 스크립트는 현재 작업 트리를 빌드하며 Git 커밋이나 게시를 하지 않습니다. 기존 앱의 모델 폴더를 사용할 수 있습니다. 빌드 중에는 같은 저장소에서 다른 빌드를 실행하지 마세요.
-
-```bash
-export MUGSHOT_PROFILE="$HOME/Downloads/Mugshot.provisionprofile"
-bash scripts/peer-package.sh --check
-bash scripts/peer-package.sh
-```
-
-Application 인증서가 여러 개라면 해당 인증서의 지문을 `LOCAL_SIGN_IDENTITY`로 지정합니다. 프로파일의 앱 ID, 만료일, 팀, 인증서 및 CloudKit 권한을 검사합니다. 앱 루트에만 CloudKit 권한을 추가하고 개발자 서명 및 패키지 서명을 검증합니다.
-
-최초 한 번만 공증 자격 증명을 등록합니다. 앱 전용 암호는 대화형 프롬프트에 입력합니다.
-
-```bash
-xcrun notarytool store-credentials faceid
-```
-
-아래 명령은 서명된 PKG를 Apple에 제출하고 승인 후 티켓을 첨부합니다. [Apple 공증 안내](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow)
-
-```bash
-bash scripts/peer-notarize.sh
-open dist/Mugshot-peer.pkg
-```
-
-동일한 공증 완료 PKG를 두 Mac에 설치합니다. 요청 Mac에서는 설치할 때 sudo 구성 요소를 선택합니다. 각 Mac에 필요한 권한을 다시 승인합니다. 이전 서명의 앱과 키체인 접근 권한은 자동으로 이전되지 않습니다.
-
-## 3. 사용 범위
-
-- 양쪽 Mac의 Preferences에서 **Allow sudo approval requests from my Macs**를 켭니다. 로컬 네트워크와 방화벽 권한을 요청하면 해당 앱에 허용합니다. 승인 Mac의 시스템 설정 → 네트워크 → 연결 세부사항에서 로컬 IPv4 주소를 확인합니다.
-- 요청 Mac에서 **Require another Mac after local sudo verification**을 켜고 승인 Mac의 사설 IPv4 주소를 입력합니다. 역할을 바꾸려면 반대쪽에서도 설정합니다. 이 설정은 동기화하지 않습니다.
+- 양쪽 Mac의 **iCloud & Macs**에서 **Allow sudo approval requests from my Macs**를 켭니다. 로컬 네트워크와 방화벽 권한을 요청하면 해당 앱에 허용합니다. 승인 Mac의 시스템 설정 → 네트워크 → 연결 세부사항에서 로컬 IPv4 주소를 확인합니다.
+- 요청 Mac에서 승인 Mac의 사설 IPv4 주소를 입력하고 **Pair with Approving Mac…**을 선택합니다. 양쪽에 표시된 기기 지문이 같은지 확인해 페어링한 뒤 **Require another Mac after local sudo verification**을 켭니다. 양방향 승인이 필요하면 반대쪽에서도 같은 절차를 진행합니다. 이 설정은 Mac별로 저장됩니다.
 - 두 Mac에서 같은 iCloud 계정으로 로그인하고 같은 IPv4 서브넷의 Wi-Fi 또는 Ethernet에 연결합니다. Apple의 비공개 CloudKit 데이터베이스 확인에 인터넷이 필요합니다. 직접 연결은 TCP 47681을 사용합니다. 외부 포트 전달을 설정하지 마세요.
 - 두 Mac 모두 화면이 켜져 있고 사용자 세션이 잠금 해제되어야 합니다. 요청 Mac에서 `sudo -k && sudo true`를 실행하고 로컬 인증을 통과하면 다른 Mac에 추가 승인 요청이 표시됩니다. 자신이 방금 요청한 경우에만 양쪽의 8자리 코드를 비교하고 승인 Mac에서 macOS 인증을 완료합니다. PAM 요청에는 실제 명령문이 표시되지 않습니다.
 - 일회성 요청은 30초 후 만료합니다. 잠금, 화면 꺼짐, 잠자기, 계정 변경, 서명 오류, 경로 불일치 시 진행 중인 요청을 폐기합니다. 서명 키는 이 기기 전용 키체인 항목(첫 잠금 해제 후 접근)에 보관되고, iCloud 계정이 바뀌면 교체됩니다. CloudKit에는 그 공개 키 레코드 하나만 갱신됩니다. 승인 Mac의 공개 키는 설정의 "페어링"으로 루트 소유 봉인(`peerKey`)에 저장되며, 엔진은 이 봉인된 키로만 승인 서명을 검증합니다.

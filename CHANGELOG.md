@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+- Refreshed the documentation and added app screenshots from Mugshot 1.4.3.
+
 ## [1.4.3] - 2026-12-22
 
 ### Added
@@ -81,7 +83,7 @@ All notable changes to this project are documented here. The format is based on
   lock screen and the HUD now wait for the approval ("Approve on your other Mac").
 
 ### Removed
-- `scripts/build-app.sh` (use `build-standalone.sh` and `build-pkg.sh`), the logo generator, an unused preview and old screenshots.
+- `scripts/build-app.sh`, the logo generator, an unused preview and old screenshots.
 
 ### Fixed
 - System Settings no longer starts a face scan right after Touch ID or a password: when macOS already accepts the last authentication, Mugshot steps aside without a scan.

@@ -1,13 +1,11 @@
 # Security Policy
 
-## First, the honest disclaimer
+## Threat model
 
-**FaceID is a fun project, not a security product.** It authenticates against a 2D
-RGB webcam, which can be fooled by a photo. It is **not** a hardening measure and
-**not** more secure than Touch ID or a password. The PAM rule is `sufficient`, so your
-password always remains a valid fallback.
-
-Do not deploy it where real security matters.
+Mugshot uses a 2D RGB webcam. A convincing photo or video can fool the camera,
+even with liveness checks enabled. Use the regular macOS authentication options
+when you need stronger protection. The default sudo integration keeps the
+password fallback available.
 
 ## Scope
 
@@ -16,8 +14,9 @@ Reports that are in scope:
 - The daemon socket or PAM module allowing **another local user** to obtain `sudo`.
 - The optional lock-screen feature exposing or incorrectly granting access to the saved
   Mac login password.
-- Enrolled face data leaving the machine (it should never, it lives only in
-  `~/Library/Application Support/faceid`).
+- Disclosure of enrolled face data or saved enrollment images. Recognition runs locally,
+  and the face library stays on the Mac by default. The optional
+  [manual face sync](docs/usage.md#privacy-and-security) uploads an encrypted copy to iCloud Drive.
 - The privileged install scripts doing something unintended as root.
 
 Out of scope (known and documented): spoofing the 2D webcam with a photo or video.

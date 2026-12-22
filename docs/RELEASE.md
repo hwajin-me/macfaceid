@@ -14,27 +14,10 @@ exact commit, including the macOS 15 and 26 bundle jobs. GitHub retired its macO
 runners on November 2, 2026. CI still checks every bundled Mach-O against the macOS
 14.0 deployment target; validate the candidate on a real macOS 14 Mac before release.
 
-The build machine needs the existing Developer ID Application and Installer
-certificates, the `faceid` notarytool profile, the Sparkle signing key and
-Xcode command-line tools (swiftc, coremlc). No secret belongs in the repository.
-
-```bash
-MARKETING_VERSION=1.4.3 BUILD_VERSION=66 bash scripts/build-release.sh
-```
-
-The output is `dist/Mugshot.app`, `Mugshot.dmg`, `Mugshot.pkg`, `SHA256SUMS`
-and `release-manifest.json`. The manifest binds artifact hashes to the source
-commit. Verification mounts the DMG read-only and checks the signature of the
-app Sparkle installs. It also checks the installer payload and verifies that
-code resources remain readable when root owns the installed bundle.
-
-If Apple's submission is interrupted, preserve the signed artifacts and use:
-
-```bash
-bash scripts/finish-release.sh
-```
-
-This retries notarization, staples and verifies without rebuilding the containers.
+The candidate must include a Developer ID-signed, notarized package and disk image,
+SHA-256 checksums, and a provenance manifest binding the artifacts to the reviewed source commit.
+Verify the app inside the disk image and the installer payload. Confirm the installed code
+resources remain readable when root owns the app bundle.
 
 ## Validate on a real Mac
 
@@ -65,10 +48,10 @@ on a real locked session. Use the exact candidate package, without resigning it:
 ## Prepare and publish
 
 Once the exact source commit has successful CI, prepare the GitHub draft from the
-existing verified artifacts:
+existing verified artifacts in `dist/`. Substitute the chosen marketing version and Sparkle build number:
 
 ```bash
-bash scripts/release.sh 1.4.3 66 --reuse
+bash scripts/release.sh VERSION BUILD --reuse
 ```
 
 The draft includes the package, disk image, SHA-256 checksums, provenance manifest
@@ -78,7 +61,7 @@ update signature against the public key in the actual app before uploading.
 After the real-Mac validation, place the reviewed source commit on `main`, then:
 
 ```bash
-bash scripts/release.sh 1.4.3 66 --reuse --publish
+bash scripts/release.sh VERSION BUILD --reuse --publish
 ```
 
 Publication requires a clean checkout and the exact source commit on remote `main`.
@@ -96,10 +79,3 @@ Users then run `brew install --cask hwajin-me/tap/mugshot`.
 Releases go to `RELEASE_REPO` (default `hwajin-me/macfaceid`); its CI must have passed on
 the exact commit. Without `SUFeedURL` in the app there is no Sparkle feed: the appcast step
 is skipped and updates come through Homebrew (`brew upgrade --cask mugshot`) or a new package.
-
-Check the cask's syntax without a notarized package:
-
-```bash
-MAKE_CASK_DRY_RUN=1 bash scripts/make-cask.sh 1.4.3 dist/Mugshot.pkg /tmp/mugshot.rb
-brew style /tmp/mugshot.rb
-```

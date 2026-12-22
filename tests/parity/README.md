@@ -1,7 +1,8 @@
 # Native parity checks
 
-Compile each Swift program with all engine sources except main.swift, using the flags in
-scripts/build-engine.sh and -parse-as-library. The chooser panel is gone: behavior asserts no helper runs before the scan.
+These checks cover the Swift engine’s recognition and authentication behavior.
+The scan path asserts that no helper runs before recognition starts.
+See the [CI workflow](../../.github/workflows/ci.yml) for automated coverage.
 
 Camera inspection: Camera requests BGRA from AVCaptureVideoDataOutput, so AVFoundation performs
 any device-native 420v conversion. BGRImage copies B,G,R bytes without a range rescale. Its direct
@@ -20,7 +21,7 @@ uses Vision's high-accuracy dense optical flow, followed by hypot(dx,dy)*24, cli
 produce bit-identical vectors. Constant or identical images explicitly have zero motion.
 
 Core ML owns inference threading; an OpenCV setNumThreads sweep cannot be reproduced. The native
-`faceid benchmark` replaces the removed Python benchmark (see docs/recognition-performance.md).
+`faceid benchmark` replaces the removed Python benchmark (see [recognition performance](../../docs/recognition-performance.md)).
 Existing native synthetic cases are retained; cold/warm detection equality is now asserted.
 
 SelftestFixture.swift embeds the exact bytes from NumPy default_rng(0).random((112,112,3))*255
