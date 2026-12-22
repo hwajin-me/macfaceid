@@ -51,8 +51,8 @@ import Foundation
         check(
             Robustness.match(vector, enrolled: [vector], bucket: "normal", adaptive: false)
                 == Cosine.best(vector, [vector]), "adaptive disabled score")
-        // Learned looks: listed without vectors, forgotten one by one, and added to the enrollment
-        // only when they are close to the faces the user enrolled.
+        // Learned looks: listed without vectors and forgotten one by one. They never join the
+        // enrollment: a program running as the user could have written them.
         do {
             func look(_ seed: Int, _ noise: Float) -> [Float] {
                 (0..<128).map { 1 + noise * (($0 * 7 + seed * 13) % 11 < 5 ? 1 : -1) }
@@ -65,42 +65,16 @@ import Foundation
             var info = try FaceDataCommand.summary()
             let learned = info["learned"] as? [[String: Any]] ?? []
             check(learned.count == 2 && learned[0]["vector"] == nil && learned[0]["date"] != nil, "learned looks listed")
-            check(info["promotable"] as? Int == 2 && info["images"] as? Int == 4, "face data summary")
+            check(info["images"] as? Int == 4, "face data summary")
             try Robustness.forget(learned[0]["id"] as! String, enrolled: enrolled)
             check(Robustness.summary(enrolled).count == 1, "one look forgotten")
             try FaceDataCommand.clearImages()
             info = try FaceDataCommand.summary()
             check(info["images"] as? Int == 0 && info["vectors"] as? Int == 4 && (info["learned"] as? [Any])?.count == 1,
                   "images go, vectors and learning stay")
-            try FaceDataCommand.addLearned()
-            info = try FaceDataCommand.summary()
-            check(info["vectors"] as? Int == 5 && info["added"] as? Int == 1 && info["enrollments"] as? Int == 1
-                && (info["learned"] as? [Any])?.isEmpty == true, "a learned look joins the enrollment")
-            // A planted look of someone else is never offered.
-            let all = try Library.read().compactMap { ($0["vector"] as? [NSNumber])?.map(\.floatValue) }
-            let other: [Float] = (0..<128).map { $0 % 2 == 0 ? 1 : -1 }
-            try LogicStorage.atomic(JSONSerialization.data(withJSONObject: [
-                "version": 1, "identity": Robustness.identity(all), "templates": [["bucket": "normal", "vector": other]],
-            ]), to: LogicStorage.path("adaptive.json"))
-            check(Robustness.promotable(all, original: enrolled).isEmpty, "a stranger's look cannot be added")
+            check(FaceDataCommand.run(["add-learned"]) != 0, "learned looks cannot be enrolled")
             try LogicStorage.atomic(Data("{".utf8), to: LogicStorage.path("samples.json"))
-            check(try Library.read().count == 5 && !Library.describable, "damaged descriptions keep the vectors")
-            check((try? FaceDataCommand.addLearned()) == nil, "but nothing is added on top of them")
-            let samples = LogicStorage.path("samples.json")
-            try FileManager.default.removeItem(at: samples)
-            check(Library.describable, "missing descriptions remain supported for legacy enrollment")
-            try FileManager.default.createDirectory(at: samples, withIntermediateDirectories: false)
-            let before = try Data(contentsOf: LogicStorage.path("embeddings.npy"))
-            try LogicStorage.atomic(JSONSerialization.data(withJSONObject: [
-                "version": 1, "identity": Robustness.identity(all),
-                "templates": [["bucket": "normal", "vector": look(7, 0.3)]],
-            ]), to: LogicStorage.path("adaptive.json"))
-            check(!Robustness.promotable(all, original: all).isEmpty, "unreadable metadata fixture has a promotable look")
-            check(!Library.describable, "unreadable descriptions are not absent descriptions")
-            check((try? FaceDataCommand.addLearned()) == nil, "unreadable descriptions block promotion")
-            check(try Data(contentsOf: LogicStorage.path("embeddings.npy")) == before,
-                  "failed promotion preserves enrollment bytes")
-            try FileManager.default.removeItem(at: samples)
+            check(try Library.read().count == 4, "damaged descriptions keep the vectors")
             ScanHistory.add(ScanRecord(verb: "VERIFY_SUDO", dialog: nil, ok: false, reason: "mismatch best=0.120 frames=9", seconds: 1.234))
             for _ in 0..<60 { ScanHistory.add(ScanRecord(verb: "VERIFY_LOCK", dialog: nil, ok: true, reason: "score=0.700", seconds: 0.4)) }
             check(ScanHistory.read().count == ScanHistory.limit, "history is bounded")

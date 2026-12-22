@@ -466,10 +466,6 @@
   "face.learn.desc",
   "face.learn.none",
   "face.learn.forget",
-  "face.learn.add",
-  "face.learn.add.confirm",
-  "face.learn.ready",
-  "face.learn.ready.desc",
   "face.light.dark",
   "face.light.normal",
   "face.light.bright",
@@ -478,7 +474,6 @@
   "face.data.desc",
   "face.data.vectors",
   "face.data.enrollments",
-  "face.data.added",
   "face.data.consistency",
   "face.data.consistency.low",
   "face.data.size",
@@ -518,5 +513,10 @@
   "face.scan.crowd",
   "face.data.retry",
   "face.data.unreadable",
-  "face.scan.turn"
+  "face.scan.turn",
+  "ui.on",
+  "seal.restore",
+  "seal.change.faces",
+  "seal.change.camera",
+  "seal.change.peer"
 ]

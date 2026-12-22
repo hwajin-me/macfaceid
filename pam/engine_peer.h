@@ -4,7 +4,9 @@
  *
  * The engine must run as the expected user and be signed with identifier "faceid" and
  * the same leaf certificate as the calling module (taken from the module's own code
- * signature at runtime, so no identity is hard-coded). A process running as the user,
+ * signature at runtime, so no identity is hard-coded), and it must be the installed copy: an
+ * engine of an older release carries the same signature and ignores newer sealed limits.
+ * A process running as the user,
  * which can bind a socket in the user's home, therefore cannot answer "OK" itself.
  */
 #ifndef MUGSHOT_ENGINE_PEER_H
@@ -87,6 +89,33 @@ static SecRequirementRef mugshot_engine_requirement(const void *anchor, int *uns
     return requirement;
 }
 
+#define MUGSHOT_ENGINE_APP "/Applications/Mugshot.app"
+
+/* Exactly the installed engine; every step owned by root, writable by nobody else, and on the
+ * volume of /Applications (an image mounted there could claim any owner). */
+static bool mugshot_engine_installed(SecCodeRef code) {
+    static const char *const steps[] = { MUGSHOT_ENGINE_APP, MUGSHOT_ENGINE_APP "/Contents",
+        MUGSHOT_ENGINE_APP "/Contents/Resources", MUGSHOT_ENGINE_APP "/Contents/Resources/faceid",
+        MUGSHOT_ENGINE_APP "/Contents/Resources/faceid/faceid" };
+    const size_t count = sizeof(steps) / sizeof(steps[0]);
+    SecStaticCodeRef image = NULL;
+    CFURLRef url = NULL;
+    char path[1024] = "";
+    if (SecCodeCopyStaticCode(code, kSecCSDefaultFlags, &image) == errSecSuccess && image
+            && SecCodeCopyPath(image, kSecCSDefaultFlags, &url) == errSecSuccess && url)
+        CFURLGetFileSystemRepresentation(url, true, (UInt8 *)path, sizeof(path));
+    if (url) CFRelease(url);
+    if (image) CFRelease(image);
+    if (strcmp(path, steps[count - 1]) != 0) return false;
+    struct stat parent, st;
+    if (lstat("/Applications", &parent) != 0) return false;
+    for (size_t i = 0; i < count; i++) {
+        if (lstat(steps[i], &st) != 0 || st.st_uid != 0 || (st.st_mode & 022) != 0
+                || S_ISLNK(st.st_mode) || st.st_dev != parent.st_dev) return false;
+    }
+    return true;
+}
+
 static MugshotPeerResult mugshot_check_engine_peer(int fd, uid_t user, const void *anchor) {
     audit_token_t token;
     socklen_t length = sizeof(token);
@@ -108,6 +137,7 @@ static MugshotPeerResult mugshot_check_engine_peer(int fd, uid_t user, const voi
     OSStatus status = attributes ? SecCodeCopyGuestWithAttributes(NULL, attributes, kSecCSDefaultFlags, &code)
                                  : errSecAllocate;
     if (status == errSecSuccess && code) status = SecCodeCheckValidity(code, kSecCSDefaultFlags, requirement);
+    if (status == errSecSuccess && !mugshot_engine_installed(code)) status = errSecCSReqFailed;
     if (code) CFRelease(code);
     if (attributes) CFRelease(attributes);
     if (tokenData) CFRelease(tokenData);

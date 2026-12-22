@@ -106,6 +106,31 @@ import Foundation
                 && logged.contains(" [faceid] rotation\n"), "Log rotation and format")
         DispatchQueue.concurrentPerform(iterations: 100) { logger.write("entry \($0)") }
         check(try String(contentsOf: logPath).split(separator: "\n").count == 101, "Log concurrent writers")
+        // The engine is believed only at its installed place, with nothing on the way there writable.
+        let place = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent("engine-\(UUID().uuidString)")
+        let bundle = place.appendingPathComponent("Mugshot.app"), folder = bundle.appendingPathComponent("Contents/Resources/faceid")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o755])
+        let engine = folder.appendingPathComponent("faceid")
+        try Data().write(to: engine)
+        chmod(engine.path, 0o755)
+        func trusted(_ path: String? = nil, owner: uid_t = getuid()) -> Bool {
+            EngineLocation.installed(path ?? engine.path, app: bundle.path, owner: owner)
+        }
+        check(trusted(), "installed engine")
+        check(!trusted(owner: 0), "a copy the user owns")
+        check(!trusted(place.appendingPathComponent("faceid").path), "an engine elsewhere")
+        chmod(folder.path, 0o775)
+        check(!trusted(), "a folder others can write")
+        chmod(folder.path, 0o755)
+        try FileManager.default.moveItem(at: folder, to: place.appendingPathComponent("moved"))
+        try FileManager.default.createSymbolicLink(at: folder, withDestinationURL: place.appendingPathComponent("moved"))
+        check(!trusted(), "a symbolic link on the way")
+        try FileManager.default.removeItem(at: place)
+        // Every sealed limit survives the property list, and nonsense is refused whole.
+        var sealed = SealLimits()
+        (sealed.confirmDialogs, sealed.keychainWait, sealed.adminTurn) = (true, 7, true)
+        check(SealLimits(sealed.dictionary) == sealed, "limits round trip")
+        check(SealLimits(["keychainWait": 11]) == nil && SealLimits(["confirmDialogs": 2]) == nil, "limits out of range")
         exit(failures == 0 ? 0 : 1)
     }
 }

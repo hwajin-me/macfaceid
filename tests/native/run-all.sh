@@ -93,7 +93,7 @@ job guard-health compile_run guard-health -parse-as-library installer/PAMConfig.
 job enrollment-stream compile_run enrollment-stream menubar/EnrollmentStream.swift tests/enrollment_stream.swift
 # The token extension: compiles as an extension; its certificate; no key without the entitlement.
 face_token() {
- swiftc -swift-version 5 -parse-as-library -module-name MugshotToken ctktoken/TokenKey.swift ctktoken/extension/*.swift menubar/EngineRequest.swift -framework CryptoTokenKit -Xlinker -e -Xlinker _NSExtensionMain -o "$STAGE/MugshotToken"
+ swiftc -swift-version 5 -parse-as-library -module-name MugshotToken ctktoken/TokenKey.swift ctktoken/extension/*.swift menubar/EngineRequest.swift engine/Core/EngineLocation.swift -framework CryptoTokenKit -Xlinker -e -Xlinker _NSExtensionMain -o "$STAGE/MugshotToken"
  swiftc -swift-version 5 -parse-as-library ctktoken/host/FaceToken.swift ctktoken/TokenKey.swift tests/face_token.swift -framework CryptoTokenKit -framework Security -o "$STAGE/face-token"
  "$STAGE/face-token"
 }

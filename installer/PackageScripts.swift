@@ -86,7 +86,8 @@ enum PackageScripts {
     }
 
     static func liveness(_ uid: uid_t) -> Bool {
-        guard let raw = preference(uid, key: "faceid.parallax") else { return true }
+        // The app's default; an existing seal is only ever tightened by the package.
+        guard let raw = preference(uid, key: "faceid.parallax") else { return false }
         return !["0", "false", "no"].contains(raw.lowercased())
     }
 

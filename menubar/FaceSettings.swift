@@ -17,9 +17,12 @@ enum FaceSection: String, CaseIterable, Identifiable {
 
 extension Settings {
     /// When a scan asks for a head turn. A 2D camera has no depth: this is what a photo cannot do.
-    enum HeadTurn: String, CaseIterable { case doubt, always, never }
+    enum HeadTurn: String, CaseIterable {
+        case doubt, always, never
+        init(always: Bool, doubt: Bool) { self = always ? .always : doubt ? .doubt : .never }
+    }
     var headTurn: HeadTurn {
-        get { parallax ? .always : limits.stepUp ? .doubt : .never }
+        get { HeadTurn(always: parallax, doubt: limits.stepUp) }
         set {
             limits.stepUp = newValue != .never
             parallax = newValue == .always
@@ -171,7 +174,7 @@ struct FaceData: Decodable {
         let score: Double?
         let turn: Bool?
     }
-    let vectors, enrollments, added, images, bytes, promotable: Int
+    let vectors, enrollments, images, bytes: Int
     let consistency: Double
     let learned: [Look]
     let history: [Scan]
@@ -189,11 +192,10 @@ struct FaceDataSection: View {
     @State private var pending: Action?
 
     private enum Action: String, Identifiable {
-        case addLearned, resetLearned, clearImages, clearHistory, erase
+        case resetLearned, clearImages, clearHistory, erase
         var id: String { rawValue }
         var title: String {
             switch self {
-            case .addLearned: return L("face.learn.add")
             case .resetLearned: return L("set.face.adaptive.reset")
             case .clearImages: return L("ui.remove-saved-images")
             case .clearHistory: return L("face.history.clear")
@@ -202,7 +204,6 @@ struct FaceDataSection: View {
         }
         var detail: String {
             switch self {
-            case .addLearned: return L("face.learn.add.confirm")
             case .resetLearned: return L("ui.reset-help")
             case .clearImages: return L("face.data.images.confirm")
             case .clearHistory: return L("face.history.clear.confirm")
@@ -211,14 +212,13 @@ struct FaceDataSection: View {
         }
         var command: [String] {
             switch self {
-            case .addLearned: return ["face-data", "add-learned"]
             case .resetLearned: return ["adaptive-reset"]
             case .clearImages: return ["face-data", "clear-images"]
             case .clearHistory: return ["face-data", "clear-history"]
             case .erase: return ["face-data", "erase"]
             }
         }
-        var changesFaces: Bool { self == .addLearned || self == .erase }
+        var changesFaces: Bool { self == .erase }
     }
 
     var body: some View {
@@ -241,13 +241,6 @@ struct FaceDataSection: View {
                         SettingLabel(title: L("face.light.\(look.bucket)"), detail: Self.detail(look))
                     }
                 }
-                if let count = data?.promotable, count > 0 {
-                    LabeledContent {
-                        Button(L("face.learn.add")) { pending = .addLearned }
-                    } label: {
-                        SettingLabel(title: String(format: L("face.learn.ready"), count), detail: L("face.learn.ready.desc"))
-                    }
-                }
                 Button(L("set.face.adaptive.reset"), role: .destructive) { pending = .resetLearned }
             } else if data != nil {
                 Text(L("face.learn.none")).foregroundStyle(.secondary)
@@ -261,7 +254,7 @@ struct FaceDataSection: View {
         .confirmationDialog(pending?.title ?? "", isPresented: Binding(
             get: { pending != nil }, set: { if !$0 { pending = nil } }), titleVisibility: .visible) {
             if let action = pending {
-                Button(action.title, role: action == .addLearned ? nil : .destructive) { perform(action) }
+                Button(action.title, role: .destructive) { perform(action) }
                 Button(L("ui.cancel-action"), role: .cancel) {}
             }
         } message: { Text(pending?.detail ?? "") }
@@ -272,7 +265,6 @@ struct FaceDataSection: View {
             if let data {
                 LabeledContent(L("face.data.vectors"), value: "\(data.vectors)")
                 LabeledContent(L("face.data.enrollments"), value: "\(data.enrollments)")
-                if data.added > 0 { LabeledContent(L("face.data.added"), value: "\(data.added)") }
                 if data.vectors > 1 {
                     LabeledContent {
                         Text(data.consistency, format: .percent.precision(.fractionLength(0)))

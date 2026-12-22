@@ -134,11 +134,15 @@ final class SecurityDialogFace {
     /// it is filled and confirmed: time to read who asks, and deny. 0 by default, a match then
     /// confirms it at once (Settings › Security).
     nonisolated static var keychainMinimumGrace: Double {
-        min(max(UserDefaults.standard.object(forKey: "faceid.keychainGrace") as? Double ?? 0, 0), 10)
+        max(Double(HelperManager.sealedLimits.keychainWait),
+            min(max(UserDefaults.standard.object(forKey: "faceid.keychainGrace") as? Double ?? 0, 0), 10))
     }
     /// The dialog is filled and Return left to the user, so a prompt raised by another program is
     /// never confirmed by a face alone.
-    nonisolated static var submits: Bool { !UserDefaults.standard.bool(forKey: "faceid.dialogConfirm") }
+    nonisolated static var submits: Bool {
+        // The sealed choice wins: a program running as the user can write the preference.
+        !HelperManager.sealedLimits.confirmDialogs && !UserDefaults.standard.bool(forKey: "faceid.dialogConfirm")
+    }
 
     /// Touch ID usable now (sensor present, finger enrolled, lid open). Cached: LAContext is
     /// not free and the answer rarely changes.
@@ -249,7 +253,8 @@ final class SecurityDialogFace {
         }
         let (admin, keychain, system, ready) = currentEligibility()
         // The lock state is one cheap session lookup: checked every time.
-        guard admin || keychain || system, ready, !LockScreenDestination.sessionIsEligible else {
+        // The dialog that confirms the seal is for a person to read: Face ID never answers it.
+        guard admin || keychain || system, ready, !HelperManager.shared.sealPending, !LockScreenDestination.sessionIsEligible else {
             cancelScan(); earlyMatch = nil; return
         }
         let target: (element: AXUIElement, kind: Kind, pid: pid_t)

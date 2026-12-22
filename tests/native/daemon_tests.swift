@@ -44,6 +44,9 @@ private final class PromptHUD: DaemonHUDSession {
         let daemon = Daemon(dependencies: deps)
         check(daemon.handle("PING", euid: getuid()) == "PONG", "PING")
         check(daemon.handle("WRONG", euid: getuid()) == "ERR unknown", "unknown")
+        for verb in ["VERIFY_SUDO", "VERIFY_AUTHZ system.preferences\tSettings"] {
+            check(daemon.handle(verb, euid: getuid()) == "ERR forbidden", "only root modules ask: \(verb)")
+        }
         for verb in ["VERIFY", "VERIFY_LOCK", "VERIFY_SUDO", "VERIFY_AUTHZ system.preferences\tSettings"] {
             check(daemon.handle(verb, euid: 0) == "OK", verb)
         }
@@ -186,7 +189,7 @@ private final class PromptHUD: DaemonHUDSession {
             check(Daemon(dependencies: adminDeps).handle(verb, euid: uid) == "FAIL" && prompts.seen.contains("TURN") && records.last?.outcome == "turn",
                   "administrator rights ask for a turn")
         }
-        check(Daemon(dependencies: adminDeps).handle("VERIFY_DIALOG keychain", euid: getuid()) == "OK", "a keychain dialog does not")
+        check(Daemon(dependencies: adminDeps).handle("VERIFY_DIALOG keychain", euid: getuid()) != "OK", "a keychain dialog too")
         // Two scans of someone else: the next one asks for the turn as well.
         var doubtRows = stranger
         var doubtDeps = quickDeps
@@ -265,6 +268,16 @@ private final class PromptHUD: DaemonHUDSession {
         doubtRows = [seen(0.45)] + stranger
         for _ in 0..<5 { _ = lucky.handle("VERIFY_DIALOG admin", euid: getuid()) }
         check(lucky.handle("VERIFY_DIALOG admin", euid: getuid()) == "FAIL paused", "a lucky frame still counts as someone else")
+        // Hovering around the bar is no pause, but the next match has to prove more, however late.
+        var hoverClock: TimeInterval = 30000
+        hidden.now = { hoverClock }
+        let hovering = Daemon(dependencies: hidden)
+        doubtRows = (0..<310).map { seen($0 % 2 == 0 ? 0.45 : 0.1) }
+        for _ in 0..<6 { check(hovering.handle("VERIFY_DIALOG admin", euid: getuid()) == "FAIL", "hovering never pauses") }
+        hoverClock += 100_000
+        doubtRows = [DaemonObservation](repeating: seen(0.8), count: 310)
+        prompts.seen = []
+        check(hovering.handle("VERIFY_DIALOG admin", euid: getuid()) == "FAIL" && prompts.seen.contains("TURN"), "hovering is remembered")
         // Exposure that only drifts does not hold the first match back.
         var warmup = CaptureWarmup(limit: 8, delta: 1.5)
         _ = warmup.consume(110)

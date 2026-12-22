@@ -117,6 +117,6 @@ final class EngineRequest: @unchecked Sendable {
               let guest,
               SecRequirementCreateWithString(requirementText as CFString, [], &requirement) == errSecSuccess,
               let requirement else { return false }
-        return SecCodeCheckValidity(guest, [], requirement) == errSecSuccess
+        return SecCodeCheckValidity(guest, [], requirement) == errSecSuccess && EngineLocation.installed(guest)
     }
 }

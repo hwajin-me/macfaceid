@@ -213,8 +213,11 @@ struct SettingsView: View {
             }
         } else if sealHelper.sealNeedsAttention {
             Section {
-                attentionRow(title: sealHelper.sealMessage, detail: nil) {
+                attentionRow(title: sealHelper.sealMessage, detail: sealHelper.sealChanges().joined(separator: "\n")) {
                     if sealHelper.sealPending { ProgressView().controlSize(.small) }
+                    if sealHelper.sealState == .outdated {
+                        Button(L("seal.restore")) { sealHelper.restoreSealed(); applyDaemon() }
+                    }
                     Button(L("seal.confirm")) { sealHelper.scheduleSeal(threshold: settings.threshold) }
                         .disabled(sealHelper.sealPending)
                 }

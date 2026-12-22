@@ -88,11 +88,11 @@ Privileged = `VERIFY_SUDO`, `VERIFY_AUTHZ`, `VERIFY_LOCK`, or a client with euid
    Missing/invalid → `ERR unsealed` without opening the camera.
 3. **Policy from the seal:** threshold = max(default 0.36, minThreshold); head turn on every
    scan if `liveness` is sealed true (missing key = true), else only when `limits` ask for it:
-   `stepUp` (an outline or glare around the face, or two strangers in a row; default on),
-   `adminTurn` (sudo, administrator rights and the smart card), `tokenLiveness`; `limits.attention` (default on)
+   `stepUp` (an outline or glare around the face, or two scans of someone else, or hovering around the bar, since the last match; default on),
+   `adminTurn` (sudo, administrator and keychain dialogs, the smart card), `tokenLiveness`; `limits.attention` (default on)
    needs a frontal face with open eyes; peer required if sealed true. Two consecutive matches at
    least 0.08 above the threshold, four below that. No adaptive score lift: looks learned from a
-   match only count once added to the enrollment and sealed.
+   match are used by the test only. `limits.confirmDialogs` and `limits.keychainWait` are kept by the app.
 4. **Camera:** never a virtual device (`transportType` 'virt' or non-physical device types are
    refused); if the seal names a camera, only that device.
 5. **Peer approval is verified by the engine**, not trusted from the app. The engine sends the
@@ -118,11 +118,13 @@ settings from the environment the app passes.
   slots, 3 s command read timeout, `ERR busy` when full; replies `OK`, `FAIL`, `CANCEL`,
   `ERR <reason>`, `PONG`. Verbs: `PING`, `VERIFY`, `VERIFY_LOCK`, `VERIFY_SUDO`,
   `VERIFY_AUTHZ [<right>\t<client>]`. Deadlines: AUTHZ and SUDO 8 s, LOCK 4.5 s, each extended to 35 s from a sealed peer step. No chooser: the scan starts at once.
+  `VERIFY_SUDO` and `VERIFY_AUTHZ` are answered to euid 0 only, `VERIFY_DIALOG` and `VERIFY_TOKEN` to the user only.
+  Clients accept the engine only from `/Applications/Mugshot.app` (root-owned, same signature as theirs), so an older release cannot answer.
   Client disconnect cancels the scan. Engine stdout lines for the app: `PEER_* <nonce>` only.
 - `faceid verify [--lock|--authorization|--sudo]` — client; prints the reply; exit 0 OK, 3 CANCEL, 1 otherwise.
 - `faceid enroll --json [--guided] [--append] [--keep-analysis]` — JSON event stream on stdout
   exactly as consumed by `menubar/EnrollmentStream.swift` (read it; keep every event name and field).
 - `faceid library [replace|…]` — as consumed by `menubar/FaceLibraryView.swift` / `FaceArchive.swift`.
-- `faceid face-data [forget ID|add-learned|clear-images|clear-history|erase]` prints what Settings › Face
+- `faceid face-data [forget ID|clear-images|clear-history|erase]` prints what Settings › Face
   shows as JSON, after the change if one is named.
 - `faceid adaptive-reset`, `faceid selftest`, `faceid diag [seconds]`, `faceid benchmark`.

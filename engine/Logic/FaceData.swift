@@ -1,17 +1,13 @@
 import Foundation
 
 /// `faceid face-data`: everything Settings › Face shows and manages, in one JSON answer.
-/// Like `library`, it only touches files of the user who runs it. Adding learned looks changes the
-/// enrollment: privileged checks refuse it until an administrator confirms the new seal.
+/// Like `library`, it only touches files of the user who runs it.
 enum FaceDataCommand {
-    static let learnedGroup = "Learned"
-
     static func run(_ args: [String]) -> Int32 {
         do {
             switch args.first ?? "show" {
             case "show": break
             case "forget" where args.count == 2: try Robustness.forget(args[1], enrolled: vectors(Library.read()))
-            case "add-learned": try addLearned()
             case "clear-history": try ScanHistory.clear()
             case "clear-images": try clearImages()
             case "erase": try erase()
@@ -28,9 +24,6 @@ enum FaceDataCommand {
     private static func vectors(_ rows: [[String: Any]]) -> [[Float]] {
         rows.compactMap { ($0["vector"] as? [NSNumber])?.map(\.floatValue) ?? $0["vector"] as? [Float] }
     }
-    private static func originals(_ rows: [[String: Any]]) -> [[String: Any]] {
-        rows.filter { $0["group"] as? String != learnedGroup }
-    }
     private static func size(_ name: String) -> Int {
         (try? FileManager.default.attributesOfItem(atPath: LogicStorage.path(name).path)[.size] as? NSNumber)?.intValue ?? 0
     }
@@ -44,30 +37,15 @@ enum FaceDataCommand {
         let consistency = enrolled.map { Double(Cosine.similarity($0, mean)) }
         return [
             "vectors": enrolled.count,
-            "enrollments": Set(originals(rows).compactMap { $0["group"] as? String }).count,
-            "added": rows.count - originals(rows).count,
+            "enrollments": Set(rows.compactMap { $0["group"] as? String }).count,
             "images": rows.filter { $0["face"] != nil }.count,
             "consistency": consistency.isEmpty ? 0 : consistency.reduce(0, +) / Double(consistency.count),
             "bytes": size("embeddings.npy") + size("samples.json"),
             "learned": Robustness.summary(enrolled),
-            "promotable": Robustness.promotable(enrolled, original: vectors(originals(rows))).count,
             "history": ScanHistory.read(),
         ]
     }
 
-    /// Added looks are capped at the newest 12; the enrolled faces stay as they are.
-    static func addLearned() throws {
-        try LogicStorage.locked("library.lock") {
-            // Without the descriptions, looks added before would pass for enrolled faces.
-            guard Library.describable else { throw CocoaError(.fileReadCorruptFile) }
-            let rows = try Library.read(), base = originals(rows)
-            let learned = Robustness.promotable(vectors(rows), original: vectors(base))
-            guard !learned.isEmpty else { throw CocoaError(.fileReadNoSuchFile) }
-            let earlier = rows.filter { $0["group"] as? String == learnedGroup }
-            let added: [[String: Any]] = learned.map { ["id": UUID().uuidString.lowercased(), "group": learnedGroup, "vector": $0] }
-            try Library.write(base + (earlier + added).suffix(12))
-        }
-    }
     static func clearImages() throws {
         try LogicStorage.locked("library.lock") {
             let kept = try Library.read().map { row in

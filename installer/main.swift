@@ -130,6 +130,8 @@ case "seal":
     if let name = sealUser { uid = getpwnam(name)?.pointee.pw_uid }
     else { uid = PackageScripts.consoleUser()?.uid }
     guard let uid else { fputs("no enrollment user\n", stderr); exit(1) }
+    // From preferences the user's own programs can write: say what is about to be sealed.
+    print("head turn on every scan: \(PackageScripts.liveness(uid) ? "yes" : "no"), paired Mac required: \(PackageScripts.peerRequired(uid) ? "yes" : "no"), threshold: \(sealThreshold ?? PackageScripts.threshold(uid))")
     let report = InstallReport()
     SystemInstaller.seal(uid: uid, threshold: sealThreshold ?? PackageScripts.threshold(uid), liveness: PackageScripts.liveness(uid), peerRequired: PackageScripts.peerRequired(uid), peerKey: sealPeerKey, requesterKey: sealRequesterKey, camera: sealCamera, report: report)
     print(report.text)

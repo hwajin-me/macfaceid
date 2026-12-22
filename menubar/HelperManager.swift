@@ -60,6 +60,61 @@ final class HelperManager: ObservableObject {
         return entries[String(getuid())] as? [String: Any]
     }
 
+    /// The limits an administrator confirmed; the defaults without a readable seal.
+    static var sealedLimits: SealLimits { SealLimits(sealEntry()?[SealLimits.key]) ?? SealLimits() }
+
+    /// What sealing these settings changes for this account, in words. Shown with the banner and in
+    /// the administrator dialog: a program running as the user can change both the preferences and
+    /// the face file, so nobody should confirm without seeing it.
+    func sealChanges(threshold: Double = Settings.shared.threshold) -> [String] {
+        guard let entry = Self.sealEntry() else { return [] }
+        let settings = Settings.shared
+        let old = SealLimits(entry[SealLimits.key]) ?? SealLimits(), new = settings.limits
+        var lines: [String] = []
+        func add<V: Equatable>(_ title: String, _ from: V, _ to: V, _ text: (V) -> String) {
+            if from != to { lines.append(L(title) + ": " + text(from) + " → " + text(to)) }
+        }
+        let onOff: (Bool) -> String = { L($0 ? "ui.on" : "ui.off") }
+        if let digest = try? enrollmentHash(), entry["sha256"] as? String != digest { lines.append(L("seal.change.faces")) }
+        add("face.turn.title", Settings.HeadTurn(always: entry["liveness"] as? Bool ?? true, doubt: old.stepUp), settings.headTurn) {
+            L("face.turn.\($0.rawValue)")
+        }
+        add("face.admin.title", old.adminTurn, new.adminTurn, onOff)
+        add("face.attention.title", old.attention, new.attention, onOff)
+        add("security.failures.title", old.failures, new.failures) {
+            $0 == 0 ? L("security.failures.never") : String(format: L("security.failures.count"), $0)
+        }
+        add("security.pause.title", old.pauseMinutes, new.pauseMinutes) { SecurityOptions.duration($0 * 60) }
+        let sealed = Self.sealedThreshold(entry["minThreshold"] as? Double ?? Self.privilegedFloor)
+        let wanted = Self.sealedThreshold(threshold)
+        if abs(sealed - wanted) > 0.005 { add("set.behavior.sensitivity", sealed, wanted) { String(format: "%.2f", $0) } }
+        if entry["camera"] as? String != Cameras.sealedID(index: settings.cameraIndex) { lines.append(L("seal.change.camera")) }
+        add("seal.change.peer", entry["peerRequired"] as? Bool ?? false, UserDefaults.standard.bool(forKey: "peer.required"), onOff)
+        add("security.token.idle.title", old.tokenIdle, new.tokenIdle) { SecurityOptions.duration($0) }
+        add("security.token.liveness.title", old.tokenLiveness, new.tokenLiveness, onOff)
+        add("security.confirm.title", old.confirmDialogs, new.confirmDialogs, onOff)
+        add("security.keychain.title", old.keychainWait, new.keychainWait) { SecurityOptions.duration($0) }
+        return lines
+    }
+
+    /// Back to the settings an administrator confirmed last.
+    func restoreSealed() {
+        guard let entry = Self.sealEntry(), let limits = SealLimits(entry[SealLimits.key]) else { return }
+        let settings = Settings.shared
+        settings.limits = limits
+        settings.dialogConfirm = limits.confirmDialogs
+        settings.keychainGrace = Double(limits.keychainWait)
+        settings.parallax = entry["liveness"] as? Bool ?? true
+        if let threshold = entry["minThreshold"] as? Double { settings.threshold = threshold }
+        if let camera = entry["camera"] as? String {
+            settings.cameraIndex = Cameras.list().first { $0.uniqueID == camera }?.id ?? settings.cameraIndex
+        } else {
+            settings.cameraIndex = -1
+        }
+        MainActor.assumeIsolated { PeerApproval.shared.required = entry["peerRequired"] as? Bool ?? false }
+        refreshSealState()
+    }
+
     func refreshSealState() {
         guard Thread.isMainThread else { DispatchQueue.main.async { self.refreshSealState() }; return }
         let ownKey = MainActor.assumeIsolated { PeerApproval.shared.ownPublicKey }
@@ -162,6 +217,9 @@ final class HelperManager: ObservableObject {
         sealInFlight = true
         let liveness = Settings.shared.parallax, limits = Settings.shared.limits.dictionary
         let peerRequired = UserDefaults.standard.bool(forKey: "peer.required")
+        // All of it read once, here: what the dialog names is what gets sealed.
+        let camera = Cameras.sealedID(index: Settings.shared.cameraIndex) ?? ""
+        let reason = ([L("seal.reason")] + sealChanges(threshold: threshold)).joined(separator: "\n")
         let generation = UUID(); sealGeneration = generation
         sealState = .pending
         NotificationCenter.default.post(name: Self.sealChanged, object: nil)
@@ -193,7 +251,7 @@ final class HelperManager: ObservableObject {
                     DispatchQueue.main.async { finish(false, error.localizedDescription) }; return
                 }
                 let status = "us.myong.mugshot.seal".withCString { name in
-                    L("seal.reason").withCString { prompt in
+                    reason.withCString { prompt in
                         kAuthorizationEnvironmentPrompt.withCString { key in
                             var item = AuthorizationItem(name: name, valueLength: 0, value: nil, flags: 0)
                             var env = AuthorizationItem(name: key, valueLength: strlen(prompt), value: UnsafeMutableRawPointer(mutating: prompt), flags: 0)
@@ -215,7 +273,7 @@ final class HelperManager: ObservableObject {
                 }
                 let data = withUnsafeBytes(of: &form) { Data($0) }
                 DispatchQueue.main.async {
-                    self.call({ $0.sealEnrollment(authorization: data, threshold: threshold, liveness: liveness, peerRequired: peerRequired, peerKey: peerKey, requesterKey: PeerApproval.shared.ownPublicKey, camera: Cameras.sealedID(index: Settings.shared.cameraIndex) ?? "", limits: limits, expectedSHA256: expected, reply: $1) }) { ok, message in
+                    self.call({ $0.sealEnrollment(authorization: data, threshold: threshold, liveness: liveness, peerRequired: peerRequired, peerKey: peerKey, requesterKey: PeerApproval.shared.ownPublicKey, camera: camera, limits: limits, expectedSHA256: expected, reply: $1) }) { ok, message in
                         AuthorizationFree(auth, [.destroyRights])
                         finish(ok, message)
                     }

@@ -205,20 +205,6 @@ enum Robustness {
         try LogicStorage.atomic(data, to: LogicStorage.path("adaptive.json"))
         cacheStamp = nil
     }
-    /// Learned looks that may join the enrollment: close to the faces the user enrolled, one by
-    /// one. `original` leaves out looks added this way before, so repeated additions cannot walk
-    /// the enrollment towards someone else.
-    static func promotable(_ enrolled: [[Float]], original: [[Float]]) -> [[Float]] {
-        guard original.count >= 3 else { return [] }
-        lock.lock()
-        defer { lock.unlock() }
-        let bar = max(Config.defaultCosineThreshold, Config.cosineThreshold) + Float(Config.adaptiveMargin)
-        return read(enrolled).compactMap { ($0["vector"] as? [NSNumber])?.map(\.floatValue) }
-            .filter { look in
-                // Already as good as enrolled: nothing to gain.
-                corroborated(look, enrolled: original) >= bar && Cosine.best(look, enrolled) < 0.98
-            }
-    }
     static func reset() throws {
         lock.lock()
         defer { lock.unlock() }

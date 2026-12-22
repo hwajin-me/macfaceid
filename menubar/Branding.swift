@@ -266,9 +266,12 @@ final class Settings: ObservableObject {
     /// Fill (never submit) the password field of Apple's other system prompts on a match.
     @Published var autofillSystem: Bool { didSet { d.set(autofillSystem, forKey: "faceid.autofillSystem") } }
     /// Fill administrator and keychain dialogs, but leave Return to the user.
-    @Published var dialogConfirm: Bool { didSet { d.set(dialogConfirm, forKey: "faceid.dialogConfirm") } }
+    @Published var dialogConfirm: Bool { didSet { d.set(dialogConfirm, forKey: "faceid.dialogConfirm"); limits.confirmDialogs = dialogConfirm } }
     /// Seconds a keychain dialog stays readable before it is filled (0: at once).
-    @Published var keychainGrace: Double { didSet { d.set(keychainGrace, forKey: "faceid.keychainGrace") } }
+    @Published var keychainGrace: Double { didSet {
+        d.set(keychainGrace, forKey: "faceid.keychainGrace")
+        limits.keychainWait = Self.keychainWait(keychainGrace)
+    } }
     /// Scan by itself when the lid opens on a locked screen.
     @Published var scanOnLidOpen: Bool { didSet { d.set(scanOnLidOpen, forKey: "faceid.scanOnLidOpen") } }
     /// Sealed for the engine (HelperManager): these are only the wanted values.
@@ -281,6 +284,9 @@ final class Settings: ObservableObject {
     /// l'iPhone appairé, que macOS expose comme caméra et place parfois en premier).
     @Published var cameraIndex: Int { didSet { d.set(cameraIndex, forKey: "faceid.camera") } }
 
+    private static func keychainWait(_ seconds: Double) -> Int {
+        seconds.isFinite ? Int(min(max(seconds, 0), Double(SealLimits.keychainRange.upperBound))) : 0
+    }
     private init() {
         let savedTimeout = d.object(forKey: "faceid.timeout") as? Double ?? 8
         timeout = savedTimeout.isFinite ? min(15, max(3, savedTimeout)) : 8
@@ -301,7 +307,10 @@ final class Settings: ObservableObject {
         dialogConfirm = d.bool(forKey: "faceid.dialogConfirm")
         keychainGrace = d.object(forKey: "faceid.keychainGrace") as? Double ?? 0
         scanOnLidOpen = d.object(forKey: "faceid.scanOnLidOpen") as? Bool ?? true
-        limits = SealLimits(d.dictionary(forKey: "faceid.limits")) ?? SealLimits()
+        var wanted = SealLimits(d.dictionary(forKey: "faceid.limits")) ?? SealLimits()
+        wanted.confirmDialogs = d.bool(forKey: "faceid.dialogConfirm")
+        wanted.keychainWait = Self.keychainWait(d.double(forKey: "faceid.keychainGrace"))
+        limits = wanted
         lockScreenShortcut = d.data(forKey: "faceid.lockScreenShortcut")
             .flatMap { try? JSONDecoder().decode(LockScreenShortcut.self, from: $0) } ?? .defaultShortcut
         lockHUDDisplay = d.string(forKey: "faceid.lockHUDDisplay") ?? FusionDisplay.automatic

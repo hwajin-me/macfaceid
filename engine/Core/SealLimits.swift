@@ -14,14 +14,19 @@ struct SealLimits: Equatable {
     /// A head turn is asked only when something looks wrong: a screen or print outline, glare, or
     /// scans that just saw someone else. Without it such a scan goes on as if nothing was seen.
     var stepUp = true
-    /// Administrator rights, sudo and the smart card always need the head turn: it shows the request is wanted,
+    /// Administrator rights, sudo, keychain dialogs and the smart card always need the head turn: it shows the request is wanted,
     /// where a glance at the screen would also approve one another program made.
     var adminTurn = false
     /// The face must be towards the camera with the eyes open, as Face ID requires attention.
     var attention = true
 
+    /// Kept by the app, sealed so that a program running as the user cannot switch them off:
+    /// leave Return to the user in filled dialogs, seconds a keychain dialog stays readable.
+    var confirmDialogs = false
+    var keychainWait = 0
+
     static let key = "limits"
-    static let idleRange = 3...60, failureRange = 0...20, pauseRange = 1...60
+    static let idleRange = 3...60, failureRange = 0...20, pauseRange = 1...60, keychainRange = 0...10
 
     init() {}
     /// A seal without the entry (older versions) has the defaults; a malformed one is refused.
@@ -37,13 +42,15 @@ struct SealLimits: Equatable {
             return (0...1).contains(v) ? v == 1 : nil
         }
         guard let step = flag("stepUp", true), let look = flag("attention", true),
-              let admin = flag("adminTurn", false) else { return nil }
+              let admin = flag("adminTurn", false), let confirm = flag("confirmDialogs", false),
+              case let wait = d["keychainWait"] ?? 0, Self.keychainRange.contains(wait) else { return nil }
         (tokenLiveness, tokenIdle, failures, pauseMinutes) = (live == 1, idle, count, pause)
         (stepUp, attention, adminTurn) = (step, look, admin)
+        (confirmDialogs, keychainWait) = (confirm, wait)
     }
     var dictionary: [String: Int] {
         ["tokenLiveness": tokenLiveness ? 1 : 0, "tokenIdle": tokenIdle, "failures": failures,
          "pauseMinutes": pauseMinutes, "stepUp": stepUp ? 1 : 0, "attention": attention ? 1 : 0,
-         "adminTurn": adminTurn ? 1 : 0]
+         "adminTurn": adminTurn ? 1 : 0, "confirmDialogs": confirmDialogs ? 1 : 0, "keychainWait": keychainWait]
     }
 }

@@ -6,13 +6,16 @@ struct SecurityOptions: View {
     /// The smart card exists in this build or is paired.
     let token: Bool
 
+    /// Sealed as well (SealLimits), so nothing running as the user can switch them off.
+    private func seal() { HelperManager.shared.scheduleSeal(threshold: settings.threshold) }
+
     var body: some View {
         Section {
-            Toggle(isOn: $settings.dialogConfirm) {
+            Toggle(isOn: $settings.dialogConfirm.onChange(seal)) {
                 SettingLabel(title: L("security.confirm.title"), detail: L("security.confirm.desc"))
             }
             if settings.dialogKeychain {
-                seconds(L("security.keychain.title"), L("security.keychain.desc"), $settings.keychainGrace)
+                seconds(L("security.keychain.title"), L("security.keychain.desc"), $settings.keychainGrace.onChange(seal))
             }
             if settings.dialogMode == "together" || settings.dialogKeychain {
                 seconds(L("dialog.grace.title"), L("dialog.grace.desc"), $settings.dialogGrace)

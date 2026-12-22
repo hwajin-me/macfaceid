@@ -98,11 +98,13 @@ struct FailureLimit {
     private var last: TimeInterval = 0
     private var until: TimeInterval = 0
     func paused(_ now: TimeInterval) -> Bool { now < until }
-    /// Someone else was just seen, more than once: the next match has to prove more.
-    func doubtful(_ now: TimeInterval) -> Bool { doubts >= 2 && now - last <= Self.window }
+    /// Someone else was seen, more than once since the last match: the next one has to prove more.
+    var doubtful: Bool { doubts >= 2 }
+    /// Not clearly someone else, but close to the bar for a whole scan: no pause, only doubt.
+    mutating func hovered() { doubts += 1 }
     mutating func matched() { self = FailureLimit() }
     mutating func failed(_ now: TimeInterval, _ limits: SealLimits) {
-        if now - last > Self.window { (count, doubts) = (0, 0) }
+        if now - last > Self.window { count = 0 }
         (count, doubts, last) = (count + 1, doubts + 1, now)
         if limits.failures > 0 && count >= limits.failures {
             until = now + TimeInterval(limits.pauseMinutes * 60)
@@ -165,6 +167,8 @@ final class Daemon {
         // Only this user's own app asks on behalf of a dialog; root never does.
         // Likewise the token extension (ctktoken/), once per signature, under the sealed policy.
         if (verb == "VERIFY_DIALOG" || verb == "VERIFY_TOKEN") && euid != getuid() { return "ERR forbidden" }
+        // And only the root modules ask for sudo and administrator rights.
+        if (verb == "VERIFY_SUDO" || verb == "VERIFY_AUTHZ") && euid != 0 { return "ERR forbidden" }
         let dialogKind = verb != "VERIFY_DIALOG" || parts.count < 2 ? "admin"
             : parts[1].hasPrefix("keychain") ? "keychain" : parts[1].hasPrefix("system") ? "system" : "admin"
         if verb == "PING" && euid != 0 { return "PONG" }
@@ -193,7 +197,7 @@ final class Daemon {
             }
             policy.liveness = policy.liveness || policy.limits.tokenLiveness
         }
-        if policy.limits.adminTurn && (["VERIFY_SUDO", "VERIFY_AUTHZ", "VERIFY_TOKEN"].contains(verb) || (verb == "VERIFY_DIALOG" && dialogKind == "admin")) {
+        if policy.limits.adminTurn && (["VERIFY_SUDO", "VERIFY_AUTHZ", "VERIFY_TOKEN"].contains(verb) || (verb == "VERIFY_DIALOG" && dialogKind != "system")) {
             policy.liveness = true
         }
         // Turning the pause off also ends one that is running.
@@ -201,7 +205,7 @@ final class Daemon {
             Log.log("refusé: too many failed scans (\(verb))")
             return "FAIL paused"
         }
-        if privileged && policy.limits.stepUp && holderLock.withLock({ limit.doubtful(dependencies.now()) }) {
+        if privileged && policy.limits.stepUp && holderLock.withLock({ limit.doubtful }) {
             policy.liveness = true
         }
         let budget = RequestBudget(
@@ -344,6 +348,8 @@ final class Daemon {
                 let stranger = strangerFrames >= 8 && strangerFrames > ownerFrames * 2
                 if !matched && (spoofed || stranger || still) {
                     holderLock.withLock { limit.failed(dependencies.now(), policy.limits) }
+                } else if !matched && strangerFrames >= 8 {
+                    holderLock.withLock { limit.hovered() }
                 }
             }
         }

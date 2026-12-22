@@ -105,6 +105,8 @@ enum EnginePeer {
                 "identifier \"faceid\" and \(leaf)" as CFString, [], &requirement) == errSecSuccess,
             let requirement
         else { return false }
+        // A signed development copy talks to its own engine, wherever both are.
         return SecCodeCheckValidity(guest, [], requirement) == errSecSuccess
+            && (!Config.paths.isProtectedInstall() || EngineLocation.installed(guest))
     }
 }

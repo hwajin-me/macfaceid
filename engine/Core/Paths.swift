@@ -18,11 +18,15 @@ struct Paths {
         }
         return URL(fileURLWithPath: String(cString: dir), isDirectory: true)
     }
-    static var currentExecutable: URL {
-        // The kernel's path of this image, not argv[0] (which a caller chooses freely).
-        (Bundle.main.executableURL ?? URL(fileURLWithPath: CommandLine.arguments[0]))
-            .standardizedFileURL.resolvingSymlinksInPath()
-    }
+    static let currentExecutable: URL = {
+        // The kernel's path of this image, not argv[0] or anything resolved later: whoever starts
+        // the engine through a symbolic link could point it at the installed copy afterwards.
+        var buffer = [CChar](repeating: 0, count: 4 * Int(MAXPATHLEN))
+        guard proc_pidpath(getpid(), &buffer, UInt32(buffer.count)) > 0 else {
+            return URL(fileURLWithPath: "/nonexistent")
+        }
+        return URL(fileURLWithPath: String(cString: buffer))
+    }()
     let executable: URL
     let home: URL
     init(

@@ -55,7 +55,7 @@ swiftc -O -swift-version 5 -target "$MUGSHOT_SWIFT_TARGET" -o "$HOST/Contents/Ma
   "$HERE/ctktoken/host/"*.swift "$HERE/ctktoken/TokenKey.swift" -framework CryptoTokenKit -framework Security
 swiftc -O -swift-version 5 -target "$MUGSHOT_SWIFT_TARGET" -parse-as-library -module-name MugshotToken \
   -application-extension -Xlinker -e -Xlinker _NSExtensionMain -o "$EXT/Contents/MacOS/MugshotToken" \
-  "$HERE/ctktoken/extension/"*.swift "$HERE/ctktoken/TokenKey.swift" "$HERE/menubar/EngineRequest.swift" \
+  "$HERE/ctktoken/extension/"*.swift "$HERE/ctktoken/TokenKey.swift" "$HERE/menubar/EngineRequest.swift" "$HERE/engine/Core/EngineLocation.swift" \
   -framework CryptoTokenKit -framework OpenDirectory -framework Security
 
 entitlements() { # <bundle id> <file> : identity and key group, on top of what the file has
