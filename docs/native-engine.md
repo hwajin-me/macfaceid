@@ -89,7 +89,7 @@ Privileged = `VERIFY_SUDO`, `VERIFY_AUTHZ`, `VERIFY_LOCK`, or a client with euid
 3. **Policy from the seal:** threshold = max(default 0.36, minThreshold); head turn on every
    scan if `liveness` is sealed true (missing key = true), else only when `limits` ask for it:
    `stepUp` (an outline or glare around the face, or two strangers in a row; default on),
-   `adminTurn` (sudo and administrator rights), `tokenLiveness`; `limits.attention` (default on)
+   `adminTurn` (sudo, administrator rights and the smart card), `tokenLiveness`; `limits.attention` (default on)
    needs a frontal face with open eyes; peer required if sealed true. Two consecutive matches at
    least 0.08 above the threshold, four below that. No adaptive score lift: looks learned from a
    match only count once added to the enrollment and sealed.

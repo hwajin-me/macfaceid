@@ -6412,17 +6412,17 @@
       "ru": "Вести историю сканирований"
     },
     "face.history.desc": {
-      "en": "The last 50: what asked, when and how it ended. Never a picture.",
-      "ko": "최근 50개의 요청 종류, 시각, 결과를 보관합니다. 사진은 저장하지 않습니다.",
-      "ja": "直近50件の要求元、日時、結果を保存します。画像は保存しません。",
-      "zh-Hans": "最近 50 次：请求方、时间和结果。绝不保存图像。",
-      "de": "Die letzten 50: wer gefragt hat, wann und mit welchem Ergebnis. Nie ein Bild.",
-      "fr": "Les 50 dernières : qui a demandé, quand et le résultat. Jamais d’image.",
-      "es": "Los últimos 50: qué lo pidió, cuándo y cómo acabó. Nunca una imagen.",
-      "it": "Le ultime 50: chi ha chiesto, quando e com’è finita. Mai un’immagine.",
-      "pt-BR": "Os últimos 50: o que pediu, quando e o resultado. Nunca uma imagem.",
-      "nl": "De laatste 50: wat erom vroeg, wanneer en het resultaat. Nooit een beeld.",
-      "ru": "Последние 50: кто запросил, когда и чем закончилось. Без изображений."
+      "en": "Keeps the last 50 and shows the newest 10: what asked, when and how it ended. Never a picture.",
+      "ko": "최근 50개를 보관하고 최신 10개를 표시합니다. 요청 종류, 시각, 결과만 남기며 사진은 저장하지 않습니다.",
+      "ja": "直近50件を保存し、最新10件を表示します。要求元、日時、結果のみで、画像は保存しません。",
+      "zh-Hans": "保留最近 50 次并显示最新 10 次：请求方、时间和结果。绝不保存图像。",
+      "de": "Behält die letzten 50 und zeigt die neuesten 10: wer gefragt hat, wann und mit welchem Ergebnis. Nie ein Bild.",
+      "fr": "Garde les 50 dernières et affiche les 10 plus récentes : qui a demandé, quand et le résultat. Jamais d’image.",
+      "es": "Guarda los últimos 50 y muestra los 10 más recientes: qué lo pidió, cuándo y cómo acabó. Nunca una imagen.",
+      "it": "Conserva le ultime 50 e mostra le 10 più recenti: chi ha chiesto, quando e com’è finita. Mai un’immagine.",
+      "pt-BR": "Guarda os últimos 50 e mostra os 10 mais recentes: o que pediu, quando e o resultado. Nunca uma imagem.",
+      "nl": "Bewaart de laatste 50 en toont de nieuwste 10: wat erom vroeg, wanneer en het resultaat. Nooit een beeld.",
+      "ru": "Хранит последние 50 и показывает 10 новейших: кто запросил, когда и чем закончилось. Без изображений."
     },
     "face.history.none": {
       "en": "No scans yet.",
@@ -6724,17 +6724,17 @@
       "ru": "Всегда для прав администратора"
     },
     "face.admin.desc": {
-      "en": "sudo and administrator dialogs wait for a head turn, so a request another program made is not approved by a glance.",
-      "ko": "sudo와 관리자 대화상자는 고개를 돌려야 승인됩니다. 다른 프로그램이 띄운 요청이 화면을 보는 것만으로 승인되지 않습니다.",
-      "ja": "sudoと管理者ダイアログは頭の動きを待ちます。ほかのプログラムの要求が、画面を見ただけで承認されるのを防ぎます。",
-      "zh-Hans": "sudo 和管理员对话框会等待转头，避免其他程序发起的请求因看一眼屏幕而被批准。",
-      "de": "sudo und Administratordialoge warten auf eine Kopfdrehung, damit ein Blick keine Anfrage eines anderen Programms genehmigt.",
-      "fr": "sudo et les dialogues d’administrateur attendent une rotation de la tête : un simple regard n’approuve pas la demande d’un autre programme.",
-      "es": "sudo y los diálogos de administrador esperan un giro de cabeza, para que una mirada no apruebe lo que pidió otro programa.",
-      "it": "sudo e le finestre di amministratore attendono una rotazione della testa, così uno sguardo non approva la richiesta di un altro programma.",
-      "pt-BR": "sudo e os diálogos de administrador esperam um movimento da cabeça, para que um olhar não aprove o pedido de outro programa.",
-      "nl": "sudo en beheerdersvensters wachten op een hoofddraai, zodat een blik geen verzoek van een ander programma goedkeurt.",
-      "ru": "sudo и диалоги администратора ждут поворота головы, чтобы взгляд не одобрил запрос другой программы."
+      "en": "sudo, administrator dialogs and the smart card wait for a head turn, so a request another program made is not approved by a glance.",
+      "ko": "sudo, 관리자 대화상자, 스마트카드는 고개를 돌려야 승인됩니다. 다른 프로그램이 띄운 요청이 화면을 보는 것만으로 승인되지 않습니다.",
+      "ja": "sudo、管理者ダイアログ、スマートカードは頭の動きを待ちます。ほかのプログラムの要求が、画面を見ただけで承認されるのを防ぎます。",
+      "zh-Hans": "sudo、管理员对话框和智能卡会等待转头，避免其他程序发起的请求因看一眼屏幕而被批准。",
+      "de": "sudo, Administratordialoge und die Smartcard warten auf eine Kopfdrehung, damit ein Blick keine Anfrage eines anderen Programms genehmigt.",
+      "fr": "sudo, les dialogues d’administrateur et la carte à puce attendent une rotation de la tête : un simple regard n’approuve pas la demande d’un autre programme.",
+      "es": "sudo, los diálogos de administrador y la tarjeta inteligente esperan un giro de cabeza, para que una mirada no apruebe lo que pidió otro programa.",
+      "it": "sudo, le finestre di amministratore e la smart card attendono una rotazione della testa, così uno sguardo non approva la richiesta di un altro programma.",
+      "pt-BR": "sudo, os diálogos de administrador e o cartão inteligente esperam um movimento da cabeça, para que um olhar não aprove o pedido de outro programa.",
+      "nl": "sudo, beheerdersvensters en de smartcard wachten op een hoofddraai, zodat een blik geen verzoek van een ander programma goedkeurt.",
+      "ru": "sudo, диалоги администратора и смарт-карта ждут поворота головы, чтобы взгляд не одобрил запрос другой программы."
     },
     "face.scan.crowd": {
       "en": "Too far away, or several people",

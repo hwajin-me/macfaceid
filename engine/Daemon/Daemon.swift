@@ -338,9 +338,9 @@ final class Daemon {
         defer {
             if privileged {
                 if matched { holderLock.withLock { limit.matched() } }
-                // Asked to turn because of a frame or glare, and never did: a picture, unless
+                // Asked to turn because of an outline, and never did: a picture, unless
                 // someone gave up first.
-                let still = turning && spoof.suspicious && ownerFrames >= 2 && !abandoned()
+                let still = turning && spoof.framed && ownerFrames >= 2 && !abandoned()
                 let stranger = strangerFrames >= 8 && strangerFrames > ownerFrames * 2
                 if !matched && (spoofed || stranger || still) {
                     holderLock.withLock { limit.failed(dependencies.now(), policy.limits) }

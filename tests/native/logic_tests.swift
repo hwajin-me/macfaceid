@@ -79,12 +79,16 @@ import Foundation
                 "version": 1, "identity": Robustness.identity(all), "templates": [["bucket": "normal", "vector": other]],
             ]), to: LogicStorage.path("adaptive.json"))
             check(Robustness.promotable(all, original: enrolled).isEmpty, "a stranger's look cannot be added")
+            try LogicStorage.atomic(Data("{".utf8), to: LogicStorage.path("samples.json"))
+            check(try Library.read().count == 5 && !Library.describable, "damaged descriptions keep the vectors")
+            check((try? FaceDataCommand.addLearned()) == nil, "but nothing is added on top of them")
             ScanHistory.add(ScanRecord(verb: "VERIFY_SUDO", dialog: nil, ok: false, reason: "mismatch best=0.120 frames=9", seconds: 1.234))
             for _ in 0..<60 { ScanHistory.add(ScanRecord(verb: "VERIFY_LOCK", dialog: nil, ok: true, reason: "score=0.700", seconds: 0.4)) }
             check(ScanHistory.read().count == ScanHistory.limit, "history is bounded")
             try FaceDataCommand.erase()
             info = try FaceDataCommand.summary()
             check(info["vectors"] as? Int == 0 && (info["history"] as? [Any])?.isEmpty == true, "everything erased")
+            check(!FileManager.default.fileExists(atPath: LogicStorage.path("adaptive.json").path), "learning included")
         }
         // The face in front, not whoever stands behind; two of a size are ambiguous.
         do {

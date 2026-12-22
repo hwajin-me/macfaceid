@@ -14,7 +14,7 @@ struct SealLimits: Equatable {
     /// A head turn is asked only when something looks wrong: a screen or print outline, glare, or
     /// scans that just saw someone else. Without it such a scan goes on as if nothing was seen.
     var stepUp = true
-    /// Administrator rights and sudo always need the head turn: it shows the request is wanted,
+    /// Administrator rights, sudo and the smart card always need the head turn: it shows the request is wanted,
     /// where a glance at the screen would also approve one another program made.
     var adminTurn = false
     /// The face must be towards the camera with the eyes open, as Face ID requires attention.

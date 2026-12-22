@@ -58,6 +58,8 @@ enum FaceDataCommand {
     /// Added looks are capped at the newest 12; the enrolled faces stay as they are.
     static func addLearned() throws {
         try LogicStorage.locked("library.lock") {
+            // Without the descriptions, looks added before would pass for enrolled faces.
+            guard Library.describable else { throw CocoaError(.fileReadCorruptFile) }
             let rows = try Library.read(), base = originals(rows)
             let learned = Robustness.promotable(vectors(rows), original: vectors(base))
             guard !learned.isEmpty else { throw CocoaError(.fileReadNoSuchFile) }

@@ -9,7 +9,7 @@ Check authentication and privacy claims against the [threat model](SECURITY.md).
 |------|------|
 | `engine/` | Swift engine: daemon, enrollment, Core ML YuNet + SFace |
 | `menubar/` | Swift/SwiftUI menu bar app |
-| `helpers/` | Native helpers: notch HUD, gaze check |
+| `helpers/` | Native helpers: notch HUD |
 | `pam/` | The `pam_faceid` PAM module (C) |
 | `authplugin/` | Authorization plug-in for administrator dialogs (C) |
 | `ctktoken/` | Smart-card extension (CryptoTokenKit) |

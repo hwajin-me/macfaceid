@@ -41,7 +41,7 @@ The [README](../README.md) covers installation and first setup.
   glare over it, makes the scan ask for a slight head turn; so do two scans in a row of someone
   else. An outline that moves with the face, or broad glare on three frames, refuses the scan.
   **Settings › Face › Security** can ask for the turn every time (most resistant), or only for
-  administrator rights and sudo. A webcam sees a flat image: a photo or video that shows no
+  administrator rights, sudo and the smart card. A webcam sees a flat image: a photo or video that shows no
   outline and no glare can pass the default, and a good replay is not reliably stopped by any
   setting. Face ID stays a convenience, with Touch ID and the password unchanged.
 - **Failures:** if the engine, the app or the notch display stops, macOS shows its own prompt at
@@ -195,7 +195,7 @@ Recognition runs on your Mac using OpenCV’s **YuNet** face detector and **SFac
 recognition model. Enrolled embeddings and local engine data live in
 `~/Library/Application Support/faceid`. Face images are optional and off by default. **Face → Face library**
 requires macOS authentication. **Face → Learning & Data** lists what is stored, what was
-learned and the last 50 scans (what asked, when, the result; never an image), and erases any of
+learned and the newest 10 of the last 50 scans (what asked, when, the result; never an image), and erases any of
 it. Learned looks only help the test until you add them to your faces, which an administrator
 confirms. The library shows individual vectors, eye crops, aligned model
 inputs, lighting and relative motion from new guided enrollments when saved.

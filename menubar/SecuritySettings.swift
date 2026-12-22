@@ -29,10 +29,11 @@ struct SecurityOptions: View {
                     SettingLabel(title: L("security.token.idle.title"), detail: L("security.token.idle.desc"))
                 }
                 // With the check on everywhere the smart card has it already.
-                Toggle(isOn: settings.parallax ? .constant(true) : settings.sealed(\.tokenLiveness)) {
+                let covered = settings.parallax || settings.limits.adminTurn
+                Toggle(isOn: covered ? .constant(true) : settings.sealed(\.tokenLiveness)) {
                     SettingLabel(title: L("security.token.liveness.title"), detail: L("security.token.liveness.desc"))
                 }
-                .disabled(settings.parallax)
+                .disabled(covered)
             } header: {
                 Text(L("token.title"))
             } footer: {

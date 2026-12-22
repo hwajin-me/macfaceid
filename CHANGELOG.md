@@ -9,8 +9,8 @@ All notable changes to this project are documented here. The format is based on
 ### Added
 - Settings › Face holds everything about the face in one place: enrolled faces and library, camera, sensitivity and model self-test, security, and what was learned and stored, with a history of the last 50 scans and a way to erase each.
 - Learned looks can be listed, forgotten one by one, or added to your faces once an administrator confirms.
-- "Require attention": the face must be turned to the camera with the eyes open.
-- "Always for administrator rights": sudo and administrator dialogs can require a head turn on their own.
+- "Require attention": the face must be towards the camera with the eyes open.
+- "Always for administrator rights": sudo, administrator dialogs and the smart card can require a head turn on their own.
 - Two failed scans in a row make the next one ask for a head turn.
 
 ### Changed

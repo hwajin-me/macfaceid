@@ -6,6 +6,11 @@ import Vision
 
 enum Library {
     static func key(_ vector: [Float]) -> String { LogicStorage.hash(LogicStorage.vectorBytes([vector])) }
+    /// The descriptions are absent (an old enrollment) or readable, not damaged.
+    static var describable: Bool {
+        guard let data = try? Data(contentsOf: LogicStorage.path("samples.json")) else { return true }
+        return (try? JSONSerialization.jsonObject(with: data)) is [[String: Any]]
+    }
     static func read() throws -> [[String: Any]] {
         let path = LogicStorage.path("embeddings.npy")
         guard FileManager.default.fileExists(atPath: path.path) else { return [] }

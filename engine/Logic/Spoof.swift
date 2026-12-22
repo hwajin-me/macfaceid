@@ -255,6 +255,9 @@ enum Spoof {
         /// One look is enough to ask for more proof (a head turn) until the scan ends: a frame that
         /// hides its edges for a moment is no reason to stop asking. Refusing takes `verdict`.
         private(set) var suspicious = false
+        /// An outline was around the face. Glare alone is common on real skin, so it never counts
+        /// against the owner.
+        private(set) var framed = false
 
         /// Why the scan must be refused, if it must.
         var verdict: String? {
@@ -264,8 +267,8 @@ enum Spoof {
         }
 
         mutating func add(_ reading: SpoofReading) {
-            suspicious = suspicious || (reading.glare ?? 0) >= Spoof.glareLimit
-                || reading.rectangles.contains { Spoof.frames($0, face: reading.face) }
+            framed = framed || reading.rectangles.contains { Spoof.frames($0, face: reading.face) }
+            suspicious = framed || suspicious || (reading.glare ?? 0) >= Spoof.glareLimit
             // Consecutive frames only: a passing reflection does not add up over a scan.
             if let glare = reading.glare { glareFrames = glare >= Spoof.glareRefusal ? glareFrames + 1 : 0 }
             switch reading.scene {

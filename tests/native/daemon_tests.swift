@@ -226,7 +226,39 @@ private final class PromptHUD: DaemonHUDSession {
             doubtRows = [DaemonObservation](repeating: seen(0.8), count: 5)
             check(picture.handle("VERIFY_DIALOG admin", euid: getuid()) == expected, "pictures and the pause")
         }
+        // Running out of time counts as a picture; giving up first, or glare alone, does not.
+        final class EndlessCapture: DaemonCapture {
+            let row: DaemonObservation
+            init(_ row: DaemonObservation) { self.row = row }
+            func next() throws -> DaemonObservation? { Thread.sleep(forTimeInterval: 0.033); return row }
+            func close() {}
+        }
+        var once = SealLimits()
+        once.failures = 1
+        hidden.snapshot = { DaemonPolicy(enrolled: [[1]], liveness: false, limits: once) }
+        var glaring = seen(0.8)
+        glaring.spoof?.glare = 0.2
+        let started = Date()
+        for (row, leaves, counted) in [(seen(0.8, framed: true), false, true), (seen(0.8, framed: true), true, false), (glaring, false, false)] {
+            hidden.capture = { _, _ in EndlessCapture(row) }
+            let clocked = Daemon(dependencies: hidden)
+            let begin = Date()
+            check(clocked.handle("VERIFY_LOCK", euid: 0, disconnected: { leaves && Date().timeIntervalSince(begin) > 1 }) == "FAIL", "no turn")
+            check((clocked.handle("VERIFY_LOCK", euid: 0, disconnected: { true }) == "FAIL paused") == counted, "what counts as a picture")
+        }
+        check(Date().timeIntervalSince(started) > 9, "the clock ended two of them")
+        // A pause ends, the doubt does not.
+        var later: TimeInterval = 30000
+        hidden.now = { later }
+        hidden.capture = doubtDeps.capture
         hidden.snapshot = doubtDeps.snapshot
+        let patientDaemon = Daemon(dependencies: hidden)
+        doubtRows = stranger
+        for _ in 0..<5 { _ = patientDaemon.handle("VERIFY_DIALOG admin", euid: getuid()) }
+        later += 121
+        doubtRows = [DaemonObservation](repeating: seen(0.8), count: 310)
+        prompts.seen = []
+        check(patientDaemon.handle("VERIFY_DIALOG admin", euid: getuid()) == "FAIL" && prompts.seen.contains("TURN"), "doubt outlives the pause")
         // One lucky frame does not hide the others from the count.
         hidden.now = { 20000 }
         let lucky = Daemon(dependencies: hidden)

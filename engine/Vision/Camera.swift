@@ -10,7 +10,7 @@ final class Camera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
     // capture queue does no pixel work for frames nobody reads.
     private var latest: CVPixelBuffer?
     private var closed = false
-    private var delivered = false
+    private var delivered: TimeInterval = 0
     private let queue = DispatchQueue(label: "faceid.camera")
     let device: AVCaptureDevice
     var isVirtual: Bool {
@@ -49,11 +49,12 @@ final class Camera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
     }
     private var key: String?
     /// Stops the camera and keeps its session for the next scan, if it worked in this one: a
-    /// session that failed or delivered nothing is built anew.
+    /// session that failed or stopped delivering is built anew.
     func park() {
-        let healthy = session.isRunning && condition.withLock { delivered }
+        let last = condition.withLock { delivered }
+        let healthy = session.isRunning && ProcessInfo.processInfo.systemUptime - last < 0.5
         stop()
-        condition.withLock { (latest, delivered) = (nil, false) }
+        condition.withLock { (latest, delivered) = (nil, 0) }
         if healthy, let key { Self.idleLock.withLock { Self.idle = (key, self) } }
     }
     init(index: Int? = Config.cameraIndex, uniqueID: String? = nil, privileged: Bool = false) throws {
@@ -207,7 +208,7 @@ final class Camera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
         guard let buffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
         condition.lock()
         // A frame still on its way when the camera stopped belongs to no scan.
-        if !closed { (latest, delivered) = (buffer, true) }
+        if !closed { (latest, delivered) = (buffer, ProcessInfo.processInfo.systemUptime) }
         condition.signal()
         condition.unlock()
     }
