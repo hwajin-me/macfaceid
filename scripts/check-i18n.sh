@@ -11,7 +11,7 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 STRINGS="$HERE/i18n/en.lproj/Localizable.strings"
 STATUS=0
 
-[ -f "$STRINGS" ] || { echo "traductions absentes : lancer scripts/make_i18n.py" >&2; exit 1; }
+[ -f "$STRINGS" ] || { echo "traductions absentes : lancer swift scripts/make-i18n.swift" >&2; exit 1; }
 
 defined="$(sed -n 's/^"\([^"]*\)" = .*/\1/p' "$STRINGS" | sort)"
 
@@ -29,7 +29,7 @@ else
 fi
 
 echo "== Codes d'erreur du moteur sans traduction =="
-codes="$(grep -ohE 'msg="[a-z-]+"' "$HERE"/faceid/*.py | sed 's/msg="//; s/"//' | sort -u)"
+codes="$(grep -rohE 'msg: "[a-z-]+"' "$HERE"/engine | sed 's/msg: "//; s/"//' | sort -u || true)"
 for code in $codes; do
   if ! echo "$defined" | grep -qx "err.$code"; then
     echo "  MANQUE  err.$code"

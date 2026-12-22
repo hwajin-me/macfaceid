@@ -6,6 +6,7 @@ enum MugshotGlyph: String {
     case terminal = "terminal"
     case preferences = "slider.horizontal.3"
     case camera = "camera"
+    case admin = "lock.shield"
 
     func menuImage() -> NSImage? {
         let image = NSImage(systemSymbolName: rawValue, accessibilityDescription: nil)

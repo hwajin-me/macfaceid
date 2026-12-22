@@ -16,7 +16,7 @@ runners on November 2, 2026. CI still checks every bundled Mach-O against the ma
 
 The build machine needs the existing Developer ID Application and Installer
 certificates, the `faceid-notary` notarytool profile, the Sparkle signing key and
-the python.org Python 3.12 framework. No secret belongs in the repository.
+Xcode command-line tools (swiftc, coremlc). No secret belongs in the repository.
 
 ```bash
 MARKETING_VERSION=1.2.0 BUILD_VERSION=9 bash scripts/build-release.sh
@@ -84,3 +84,22 @@ bash scripts/release.sh 1.2.0 9 --reuse --publish
 Publication requires a clean checkout and the exact source commit on remote `main`.
 It publishes the release, commits the generated appcast and pushes that feed.
 Never replace artifacts in an existing public release. Ship a new version instead.
+
+## Homebrew cask
+
+`scripts/release.sh` writes `dist/mugshot.rb` for every release with
+`scripts/make-cask.sh`, which refuses a package that is not Developer ID Installer
+signed, stapled and accepted by Gatekeeper. With `--publish` it clones the tap
+(`RELEASE_TAP`, default `hwajin-me/homebrew-tap`), writes `Casks/mugshot.rb` and pushes it.
+Users then run `brew install --cask hwajin-me/tap/mugshot`.
+
+Releases go to `RELEASE_REPO` (default `hwajin-me/macfaceid`); its CI must have passed on
+the exact commit. Without `SUFeedURL` in the app there is no Sparkle feed: the appcast step
+is skipped and updates come through Homebrew (`brew upgrade --cask mugshot`) or a new package.
+
+Check the cask's syntax without a notarized package:
+
+```bash
+MAKE_CASK_DRY_RUN=1 bash scripts/make-cask.sh 1.4.3 dist/Mugshot.pkg /tmp/mugshot.rb
+brew style /tmp/mugshot.rb
+```

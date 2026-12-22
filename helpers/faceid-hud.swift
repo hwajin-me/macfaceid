@@ -23,6 +23,14 @@ private func CGSessionCopyCurrentDictionary() -> CFDictionary?
 private let requestedLockMode = CommandLine.arguments.contains("--lock")
 private let standbyMode = requestedLockMode && CommandLine.arguments.contains("--standby")
 private let hoverMode = standbyMode && CommandLine.arguments.contains("--hover")
+// What asked for authentication ("System Settings: unlock", "sudo"), shown as the HUD title so a
+// scan is never approved without saying what for. Printable, single line, bounded.
+private let requestContext: String = {
+    let args = CommandLine.arguments
+    guard let i = args.firstIndex(of: "--context"), i + 1 < args.count else { return "Mugshot" }
+    let text = String(args[i + 1].unicodeScalars.filter { !CharacterSet.controlCharacters.contains($0) }.prefix(64))
+    return text.trimmingCharacters(in: .whitespaces).isEmpty ? "Mugshot" : text
+}()
 private let sessionIsLocked: Bool = {
     guard let values = CGSessionCopyCurrentDictionary() as? [String: Any] else { return false }
     return values["CGSSessionScreenIsLocked"] as? Bool ?? false
@@ -87,8 +95,35 @@ final class LockScreenSpaceBridge {
     deinit { dlclose(library) }
 }
 
-let isFR = (ProcessInfo.processInfo.environment["FACEID_LANG"] ?? Locale.preferredLanguages.first ?? "en").hasPrefix("fr")
-func T(_ en: String, _ fr: String) -> String { isFR ? fr : en }
+let hudLanguage: String = {
+    let raw = (ProcessInfo.processInfo.environment["FACEID_LANG"] ?? Locale.preferredLanguages.first ?? "en")
+        .replacingOccurrences(of: "_", with: "-").lowercased()
+    if raw.hasPrefix("pt-br") { return "pt-BR" }
+    if raw.hasPrefix("zh-hans") || raw == "zh" || raw.hasPrefix("zh-cn") || raw.hasPrefix("zh-sg") { return "zh-Hans" }
+    let base = String(raw.split(separator: "-").first ?? "en")
+    return ["en", "fr", "es", "de", "it", "nl", "ja", "ko", "ru"].contains(base) ? base : "en"
+}()
+let hudTranslations: [String: [String: String]] = [
+    "Use password": ["es": "Usar contraseña", "de": "Passwort verwenden", "it": "Usa password", "pt-BR": "Usar senha", "nl": "Gebruik wachtwoord", "ja": "パスワードを使用", "zh-Hans": "使用密码", "ko": "암호 사용", "ru": "Использовать пароль"],
+    "Unlock with Mugshot": ["es": "Desbloquear con Mugshot", "de": "Mit Mugshot entsperren", "it": "Sblocca con Mugshot", "pt-BR": "Desbloquear com Mugshot", "nl": "Ontgrendel met Mugshot", "ja": "Mugshotでロック解除", "zh-Hans": "使用 Mugshot 解锁", "ko": "Mugshot으로 잠금 해제", "ru": "Разблокировать с Mugshot"],
+    "Looking for your face": ["es": "Buscando tu rostro", "de": "Gesicht wird gesucht", "it": "Ricerca del volto", "pt-BR": "Procurando seu rosto", "nl": "Gezicht zoeken", "ja": "顔を探しています", "zh-Hans": "正在查找你的面孔", "ko": "얼굴을 찾는 중", "ru": "Поиск лица"],
+    "Approve on your other Mac": ["es": "Aprueba en tu otro Mac", "de": "Auf dem anderen Mac bestätigen", "it": "Approva sull’altro Mac", "pt-BR": "Aprove no seu outro Mac", "nl": "Keur goed op je andere Mac", "ja": "もう一方のMacで承認してください", "zh-Hans": "请在另一台 Mac 上批准", "ko": "다른 Mac에서 승인하세요", "ru": "Подтвердите на другом Mac"],
+    "Check other Mac": ["es": "Revisa el otro Mac", "de": "Anderen Mac prüfen", "it": "Controlla l’altro Mac", "pt-BR": "Verifique o outro Mac", "nl": "Controleer de andere Mac", "ja": "もう一方のMacを確認", "zh-Hans": "查看另一台 Mac", "ko": "다른 Mac 확인", "ru": "Проверьте другой Mac"],
+    "Face matched": ["es": "Rostro reconocido", "de": "Gesicht erkannt", "it": "Volto riconosciuto", "pt-BR": "Rosto reconhecido", "nl": "Gezicht herkend", "ja": "顔が一致しました", "zh-Hans": "面容匹配", "ko": "얼굴 일치", "ru": "Лицо распознано"],
+    "Recognized": ["es": "Reconocido", "de": "Erkannt", "it": "Riconosciuto", "pt-BR": "Reconhecido", "nl": "Herkend", "ja": "認識しました", "zh-Hans": "已识别", "ko": "인식됨", "ru": "Распознано"],
+    "Password": ["es": "Contraseña", "de": "Passwort", "it": "Password", "pt-BR": "Senha", "nl": "Wachtwoord", "ja": "パスワード", "zh-Hans": "密码", "ko": "암호", "ru": "Пароль"],
+    "Scan failed": ["es": "Error al escanear", "de": "Scan fehlgeschlagen", "it": "Scansione non riuscita", "pt-BR": "Falha na leitura", "nl": "Scannen mislukt", "ja": "スキャン失敗", "zh-Hans": "扫描失败", "ko": "스캔 실패", "ru": "Ошибка сканирования"],
+    "Use even lighting": ["es": "Usa luz uniforme", "de": "Gleichmäßig beleuchten", "it": "Usa luce uniforme", "pt-BR": "Use iluminação uniforme", "nl": "Zorg voor gelijkmatig licht", "ja": "均一な明るさにしてください", "zh-Hans": "请使用均匀的光线", "ko": "조명을 고르게 해주세요", "ru": "Обеспечьте ровное освещение"],
+    "Turn your head slightly left or right": ["es": "Gira la cabeza ligeramente a la izquierda o a la derecha", "de": "Drehen Sie den Kopf leicht nach links oder rechts", "it": "Gira leggermente la testa a sinistra o a destra", "pt-BR": "Vire a cabeça levemente para a esquerda ou direita", "nl": "Draai uw hoofd iets naar links of rechts", "ja": "顔を少し左か右に向けてください", "zh-Hans": "请将头稍微向左或向右转", "ko": "고개를 왼쪽이나 오른쪽으로 살짝 돌리세요", "ru": "Слегка поверните голову влево или вправо"],
+    "Look at camera": ["es": "Mira a la cámara", "de": "In die Kamera sehen", "it": "Guarda la fotocamera", "pt-BR": "Olhe para a câmera", "nl": "Kijk naar de camera", "ja": "カメラを見てください", "zh-Hans": "请看向摄像头", "ko": "카메라를 바라보세요", "ru": "Посмотрите в камеру"],
+    "No match": ["es": "Sin coincidencia", "de": "Keine Übereinstimmung", "it": "Nessuna corrispondenza", "pt-BR": "Sem correspondência", "nl": "Geen overeenkomst", "ja": "一致しません", "zh-Hans": "面容不匹配", "ko": "일치하지 않음", "ru": "Нет совпадения"],
+    "Check gaze": ["es": "Revisa tu mirada", "de": "Blickrichtung prüfen", "it": "Controlla lo sguardo", "pt-BR": "Verifique o olhar", "nl": "Controleer je blik", "ja": "視線を確認", "zh-Hans": "请调整视线", "ko": "시선을 확인하세요", "ru": "Проверьте направление взгляда"],
+    "Check lighting": ["es": "Revisa la iluminación", "de": "Beleuchtung prüfen", "it": "Controlla la luce", "pt-BR": "Verifique a iluminação", "nl": "Controleer de verlichting", "ja": "明るさを確認", "zh-Hans": "请检查光线", "ko": "조명을 확인하세요", "ru": "Проверьте освещение"]
+]
+func T(_ en: String, _ fr: String) -> String {
+    if hudLanguage == "fr" { return fr }
+    return hudTranslations[en]?[hudLanguage] ?? en
+}
 
 // ---------- couleurs et proportions de la variante Fusion ----------
 let GREEN = NSColor(calibratedRed: 0.525, green: 0.910, blue: 0.541, alpha: 1)
@@ -96,10 +131,24 @@ let AMBER = NSColor(calibratedRed: 0.898, green: 0.737, blue: 0.510, alpha: 1)
 let ICON: CGFloat = 64
 let previewMode = CommandLine.arguments.contains("--preview")
 
-let exeDir = URL(fileURLWithPath: CommandLine.arguments[0])
-    .resolvingSymlinksInPath().deletingLastPathComponent()
-let iconPath = exeDir.deletingLastPathComponent()
-    .appendingPathComponent("assets/faceid-icon.png").path
+// Each HUD process reads the latest local choices without restarting recognition.
+private let preferences = UserDefaults(suiteName: "us.myong.mugshot")
+private func option(_ flag: String, key: String) -> String? {
+    let args = CommandLine.arguments
+    if previewMode, let index = args.firstIndex(of: flag), index + 1 < args.count {
+        return args[index + 1]
+    }
+    return preferences?.string(forKey: key)
+}
+private let notchScale: CGFloat = {
+    switch option("--size", key: "faceid.notchSize") {
+    case "compact": return 0.84
+    case "large": return 1.18
+    default: return 1
+    }
+}()
+private let notchStyle = option("--style", key: "faceid.notchStyle") ?? "fusion"
+private let motion = option("--motion", key: "faceid.notchMotion")
 
 /// Les dimensions sont en points. L'encoche vient des zones sûres du véritable
 /// écran, pas d'une largeur supposée ni de visibleFrame (qui dépend du Dock).
@@ -115,7 +164,7 @@ struct IslandGeometry {
         if safeTop > 0, let left = leftArea, let right = rightArea,
            right.minX > left.maxX {
             notch = CGRect(x: left.maxX, y: frame.maxY - safeTop,
-                           width: right.minX - left.maxX, height: safeTop)
+                           width: right.minX - left.maxX, height: safeTop + 2)
         } else {
             notch = nil
         }
@@ -128,13 +177,13 @@ struct IslandGeometry {
                   rightArea: screen.auxiliaryTopRightArea)
     }
 
-    var width: CGFloat { max(296, (notch?.width ?? 0) + 56) }
+    var width: CGFloat { max(296 * notchScale, (notch?.width ?? 0) + 32) }
     var attachmentHeight: CGFloat { notch?.height ?? 0 }
-    var canvasSize: CGSize { CGSize(width: width + 36, height: attachmentHeight + 126) }
+    var canvasSize: CGSize { CGSize(width: width + 36, height: attachmentHeight + 112 * notchScale + 14) }
     var centerX: CGFloat { canvasSize.width / 2 }
     var windowFrame: CGRect {
         let center = notch?.midX ?? visibleFrame.midX
-        let top = notch != nil ? screenFrame.maxY : visibleFrame.maxY - 6
+        let top = notch != nil ? screenFrame.maxY + 2 : visibleFrame.maxY
         return CGRect(x: center - canvasSize.width / 2,
                       y: top - canvasSize.height,
                       width: canvasSize.width, height: canvasSize.height)
@@ -179,6 +228,8 @@ struct IslandGeometry {
 }
 
 final class IslandWindow: NSWindow {
+    // AppKit normally constrains a window to the visible area below the menu bar.
+    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
 }
@@ -265,6 +316,7 @@ final class HUD: NSObject, NSApplicationDelegate {
     var iconBox: CALayer!
     var faceLayer: CALayer!
     var scanLine: CALayer!
+    var eyes = [CAShapeLayer]()
     var circle: CAShapeLayer!
     var mark: CAShapeLayer!
     var label: CATextLayer!
@@ -272,12 +324,12 @@ final class HUD: NSObject, NSApplicationDelegate {
     var statusDot: CALayer!
     var done = false
     var dismissing = false
-    var reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+    var reduceMotion = motion == "reduced" || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
     var commandBuffer = Data()
     var lockScreenSpace: LockScreenSpaceBridge?
     var standbyView: StandbyView?
     var screenScale: CGFloat = 0
-    private let standbyBodyHeight: CGFloat = 30
+    private let standbyBodyHeight: CGFloat = 30 * notchScale
 
     func applicationDidFinishLaunching(_ n: Notification) {
         if requestedLockMode {
@@ -300,7 +352,10 @@ final class HUD: NSObject, NSApplicationDelegate {
             listenStdin()
         }
         if !standbyMode || previewMode {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 20) { [weak self] in self?.quit() }
+            // Safety net only: outlive the engine's own scan budget (FACEID_TIMEOUT).
+            let budget = Double(ProcessInfo.processInfo.environment["FACEID_TIMEOUT"] ?? "") ?? 8
+            let lifetime = max(20, min(budget, 120) + 12)
+            DispatchQueue.main.asyncAfter(deadline: .now() + lifetime) { [weak self] in self?.quit() }
         }
     }
 
@@ -312,7 +367,7 @@ final class HUD: NSObject, NSApplicationDelegate {
                       width: width, height: height)
     }
 
-    private func standbyWidth(_ geometry: IslandGeometry) -> CGFloat { max(198, geometry.closedWidth + 32) }
+    private func standbyWidth(_ geometry: IslandGeometry) -> CGFloat { max(198 * notchScale, geometry.closedWidth + 32) }
 
     private func present(on screen: NSScreen) {
         geometry = IslandGeometry(screen: screen)
@@ -327,6 +382,7 @@ final class HUD: NSObject, NSApplicationDelegate {
         window.hasShadow = false
         window.collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary]
         configureContents(on: screen)
+        window.setFrame(frame(for: geometry), display: false)
         window.orderFrontRegardless()
         standbyView?.resetHover()
 
@@ -391,6 +447,7 @@ final class HUD: NSObject, NSApplicationDelegate {
         clickView.setAccessibilityElement(true)
         clickView.setAccessibilityRole(.button)
         clickView.setAccessibilityLabel("Face ID")
+        clickView.setAccessibilityValue("\(requestContext == "Mugshot" ? "Face ID" : requestContext). \(T("Looking for your face", "Recherche du visage"))")
         clickView.setAccessibilityHelp(T("Use password", "Utiliser le mot de passe"))
         clickView.wantsLayer = true
         window.contentView = clickView
@@ -424,9 +481,10 @@ final class HUD: NSObject, NSApplicationDelegate {
         text.string = title
         text.alignmentMode = .center
         text.foregroundColor = GREEN.cgColor
-        text.fontSize = 12
+        let fontSize = max(11, 12 * notchScale)
+        text.fontSize = fontSize
         text.contentsScale = screenScale
-        text.frame = CGRect(x: target.minX, y: target.midY - 8, width: target.width, height: 16)
+        text.frame = CGRect(x: target.minX, y: target.midY - fontSize * 2 / 3, width: target.width, height: fontSize * 4 / 3)
         view.layer?.addSublayer(text)
     }
 
@@ -443,6 +501,7 @@ final class HUD: NSObject, NSApplicationDelegate {
         root = CALayer()
         root.frame = host.bounds
         root.contentsScale = scale
+        root.speed = motion == "quick" && !reduceMotion ? 1.45 : 1
         host.addSublayer(root)
 
         pill = CAShapeLayer()
@@ -463,8 +522,12 @@ final class HUD: NSObject, NSApplicationDelegate {
         content.frame = root.bounds
         content.opacity = 0
         root.addSublayer(content)
-        let left = geometry.centerX - geometry.width / 2 + 24
+        let left = geometry.centerX - 148 + 24
         let top = geometry.canvasSize.height - geometry.attachmentHeight
+        // Scale around the lower edge of the physical notch, keeping it unobstructed.
+        content.anchorPoint = CGPoint(x: 0.5, y: top / root.bounds.height)
+        content.position = CGPoint(x: geometry.centerX, y: top)
+        content.setAffineTransform(CGAffineTransform(scaleX: notchScale, y: notchScale))
         iconBox = CALayer()
         iconBox.frame = CGRect(x: left, y: top - 24 - ICON, width: ICON, height: ICON)
         content.addSublayer(iconBox)
@@ -473,19 +536,48 @@ final class HUD: NSObject, NSApplicationDelegate {
         faceLayer.frame = iconBox.bounds
         faceLayer.contentsGravity = .resizeAspect
         faceLayer.contentsScale = scale
-        if let image = NSImage(contentsOfFile: iconPath) {
-            faceLayer.contents = image.cgImage(forProposedRect: nil, context: nil, hints: nil)
-        } else if let image = NSImage(systemSymbolName: "faceid", accessibilityDescription: "Face ID") {
-            // Le glyphe du bundle reste prioritaire ; ce repli permet aussi de
-            // prévisualiser un helper compilé seul dans un dossier temporaire.
-            let tinted = NSImage(size: image.size)
-            tinted.lockFocus()
-            image.draw(at: .zero, from: .zero, operation: .sourceOver, fraction: 1)
-            GREEN.setFill()
-            NSRect(origin: .zero, size: image.size).fill(using: .sourceAtop)
-            tinted.unlockFocus()
-            faceLayer.contents = tinted.cgImage(forProposedRect: nil, context: nil, hints: nil)
+        // A vector glyph stays sharp on both Retina and external displays.
+        func line(_ path: CGPath, width: CGFloat = 2.6) -> CAShapeLayer {
+            let layer = CAShapeLayer()
+            layer.frame = faceLayer.bounds
+            layer.contentsScale = scale
+            layer.path = path
+            layer.fillColor = nil
+            layer.strokeColor = GREEN.cgColor
+            layer.lineWidth = width
+            layer.lineCap = .round
+            layer.lineJoin = .round
+            faceLayer.addSublayer(layer)
+            return layer
         }
+        let corners = CGMutablePath()
+        for x in [CGFloat(1), -1] {
+            for y in [CGFloat(1), -1] {
+                func point(_ a: CGFloat, _ b: CGFloat) -> CGPoint {
+                    CGPoint(x: 32 + x * a, y: 32 + y * b)
+                }
+                corners.move(to: point(12, 23))
+                corners.addLine(to: point(16, 23))
+                corners.addQuadCurve(to: point(23, 16), control: point(23, 23))
+                corners.addLine(to: point(23, 12))
+            }
+        }
+        _ = line(corners)
+        eyes = [22, 42].map { x in
+            let eye = line(CGPath(roundedRect: CGRect(x: -1, y: -3, width: 2, height: 6),
+                                  cornerWidth: 1, cornerHeight: 1, transform: nil), width: 1.2)
+            eye.bounds = CGRect(x: -2, y: -4, width: 4, height: 8)
+            eye.position = CGPoint(x: x, y: 39)
+            eye.fillColor = GREEN.cgColor
+            return eye
+        }
+        let expression = CGMutablePath()
+        expression.move(to: CGPoint(x: 33, y: 38))
+        expression.addLine(to: CGPoint(x: 33, y: 31))
+        expression.addQuadCurve(to: CGPoint(x: 30, y: 29), control: CGPoint(x: 33, y: 29))
+        expression.move(to: CGPoint(x: 23, y: 23))
+        expression.addQuadCurve(to: CGPoint(x: 41, y: 23), control: CGPoint(x: 32, y: 15))
+        _ = line(expression, width: 2.3)
         iconBox.addSublayer(faceLayer)
 
         let gradient = CAGradientLayer()
@@ -523,8 +615,8 @@ final class HUD: NSObject, NSApplicationDelegate {
         iconBox.addSublayer(mark)
 
         let textX = left + ICON + 20
-        let textWidth = geometry.centerX + geometry.width / 2 - 24 - textX
-        label = textLayer("Face ID", size: 18, weight: .semibold,
+        let textWidth = geometry.centerX + 148 - 24 - textX
+        label = textLayer(requestContext == "Mugshot" ? "Face ID" : requestContext, size: 18, weight: .semibold,
                           frame: CGRect(x: textX, y: top - 36 - 24, width: textWidth, height: 24),
                           color: .white, scale: scale)
         subtitle = textLayer(T("Looking for your face", "Recherche du visage"),
@@ -537,6 +629,17 @@ final class HUD: NSObject, NSApplicationDelegate {
         statusDot.backgroundColor = GREEN.cgColor
         statusDot.cornerRadius = 2
         content.addSublayer(statusDot)
+        if notchStyle == "glow" {
+            pill.strokeColor = GREEN.withAlphaComponent(0.8).cgColor
+            pill.lineWidth = 1.5
+            pill.shadowColor = GREEN.cgColor
+            pill.shadowOpacity = 0.85
+            pill.shadowRadius = 16
+            pill.shadowOffset = .zero
+            iconBox.shadowColor = GREEN.cgColor
+            iconBox.shadowOpacity = 0.65
+            iconBox.shadowRadius = 8
+        }
         CATransaction.commit()
     }
 
@@ -587,11 +690,11 @@ final class HUD: NSObject, NSApplicationDelegate {
 
     // ---------- animations ancrées à l'encoche ----------
     func appear() {
-        morph(width: geometry.width, bodyHeight: 112, duration: 0.62)
+        morph(width: geometry.width, bodyHeight: 112 * notchScale, duration: 0.32)
         fade(pill, to: 1, duration: 0.18)
         let resting = content.position
         moveContent(to: resting, from: CGPoint(x: resting.x, y: resting.y + 9))
-        fade(content, to: 1, duration: reduceMotion ? 0.12 : 0.24, delay: reduceMotion ? 0 : 0.12)
+        fade(content, to: 1, duration: reduceMotion ? 0.12 : 0.16, delay: reduceMotion ? 0 : 0.04)
     }
 
     /// Un ressort presque amorti donne un déploiement souple. Le bord supérieur
@@ -611,7 +714,7 @@ final class HUD: NSObject, NSApplicationDelegate {
 
         let animation = CAKeyframeAnimation(keyPath: "path")
         var paths: [CGPath] = [from]
-        let samples = 36
+        let samples = 60
         for sample in 1...samples {
             let t = Double(sample) / Double(samples)
             let time = t * 0.62
@@ -653,7 +756,13 @@ final class HUD: NSObject, NSApplicationDelegate {
         let scan = CABasicAnimation(keyPath: "position.y")
         scan.fromValue = 10
         scan.toValue = ICON - 10
-        scan.duration = 1.55
+        scan.duration = 0.78
+        let blink = CAKeyframeAnimation(keyPath: "transform.scale.y")
+        blink.values = [1, 1, 0.12, 1, 1]
+        blink.keyTimes = [0, 0.42, 0.46, 0.50, 1]
+        blink.duration = 2.4
+        blink.repeatCount = .infinity
+        eyes.forEach { $0.add(blink, forKey: "blink") }
         scan.autoreverses = true
         scan.repeatCount = .infinity
         scan.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
@@ -669,6 +778,7 @@ final class HUD: NSObject, NSApplicationDelegate {
     }
 
     func stopScanning() {
+        eyes.forEach { $0.removeAllAnimations() }
         scanLine.removeAllAnimations()
         scanLine.opacity = 0
         faceLayer.removeAnimation(forKey: "pulse")
@@ -679,23 +789,32 @@ final class HUD: NSObject, NSApplicationDelegate {
         guard !done else { return }
         done = true
         stopScanning()
-        setText(T("Recognized", "Reconnu"), detail: T("Access granted", "Accès autorisé"), color: GREEN)
+        let waiting = !lockScreenMode && ProcessInfo.processInfo.environment["FACEID_PEER_REQUIRED"] == "1"
+        let detail = waiting ? T("Check other Mac", "Vérifiez l’autre Mac") : T("Face matched", "Visage reconnu")
+        setText(T("Recognized", "Reconnu"), detail: detail, color: GREEN)
         fade(faceLayer, to: 0, duration: 0.18)
         fade(circle, to: 1, duration: 0.12)
         fade(mark, to: 1, duration: 0.12)
-        stroke(circle, duration: 0.34)
-        stroke(mark, duration: 0.25, delay: 0.16)
+        if !reduceMotion {
+            let bounce = CAKeyframeAnimation(keyPath: "transform.scale")
+            bounce.values = [0.84, 1.09, 0.98, 1]
+            bounce.keyTimes = [0, 0.5, 0.8, 1]
+            bounce.duration = 0.34
+            iconBox.add(bounce, forKey: "confirmed")
+        }
+        stroke(circle, duration: 0.26)
+        stroke(mark, duration: 0.20, delay: 0.10)
         compact()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.15) { [weak self] in self?.dismiss() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.72) { [weak self] in self?.dismiss() }
     }
 
-    func showPassword(_ detail: String) {
+    func showPassword(_ detail: String, color: NSColor = AMBER) {
         stopScanning()
-        setText(T("Password", "Mot de passe"), detail: detail, color: AMBER)
+        setText(T("Password", "Mot de passe"), detail: detail, color: color)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         mark.path = lockPath()
-        mark.strokeColor = AMBER.cgColor
+        mark.strokeColor = color.cgColor
         mark.lineWidth = 2.4
         CATransaction.commit()
         fade(faceLayer, to: 0, duration: 0.16)
@@ -703,10 +822,10 @@ final class HUD: NSObject, NSApplicationDelegate {
         stroke(mark, duration: 0.28)
     }
 
-    func failed() {
+    func failed(_ detail: String = T("Scan failed", "Échec du scan"), color: NSColor = .systemOrange) {
         guard !done else { return }
         done = true
-        showPassword(T("Face not recognized", "Visage non reconnu"))
+        showPassword(detail, color: color)
         if !reduceMotion {
             let shake = CAKeyframeAnimation(keyPath: "transform.translation.x")
             shake.values = [0, -3, 3, -2, 2, 0]
@@ -721,16 +840,16 @@ final class HUD: NSObject, NSApplicationDelegate {
         CATransaction.setDisableActions(true)
         label.string = title
         subtitle.string = detail
-        subtitle.foregroundColor = color.withAlphaComponent(0.68).cgColor
+        subtitle.foregroundColor = color.withAlphaComponent(0.94).cgColor
         statusDot.backgroundColor = color.cgColor
         CATransaction.commit()
         clickView?.setAccessibilityValue("\(title). \(detail)")
     }
 
     func compact() {
-        morph(width: max(geometry.closedWidth + 56, geometry.width - 28),
-              bodyHeight: 90, duration: 0.46)
-        let center = CGPoint(x: root.bounds.midX, y: root.bounds.midY + 11)
+        morph(width: max(geometry.closedWidth + 20, geometry.width - 20 * notchScale),
+              bodyHeight: 94 * notchScale, duration: 0.32)
+        let center = CGPoint(x: root.bounds.midX, y: root.bounds.maxY - geometry.attachmentHeight + 9 * notchScale)
         moveContent(to: center)
     }
 
@@ -751,6 +870,14 @@ final class HUD: NSObject, NSApplicationDelegate {
 
     func fade(_ layer: CALayer, to value: Float, duration: CFTimeInterval,
               delay: CFTimeInterval = 0) {
+        if reduceMotion {
+            layer.removeAnimation(forKey: "fade")
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            layer.opacity = value
+            CATransaction.commit()
+            return
+        }
         let initial = layer.presentation()?.opacity ?? layer.opacity
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -770,7 +897,7 @@ final class HUD: NSObject, NSApplicationDelegate {
         dismissing = true
         stopScanning()
         fade(content, to: 0, duration: reduceMotion ? 0.12 : 0.16)
-        moveContent(to: CGPoint(x: root.bounds.midX, y: root.bounds.midY + 20))
+        moveContent(to: CGPoint(x: root.bounds.midX, y: root.bounds.maxY - geometry.attachmentHeight + 20 * notchScale))
         let duration: CFTimeInterval = reduceMotion ? 0.12 : 0.36
         morph(width: geometry.closedWidth, bodyHeight: geometry.closedBodyHeight, duration: duration)
         if geometry.notch == nil { fade(pill, to: 0, duration: duration) }
@@ -786,7 +913,7 @@ final class HUD: NSObject, NSApplicationDelegate {
         guard !done else { return }
         done = true
         FileHandle.standardOutput.write(Data("CANCEL\n".utf8))
-        showPassword(T("Continue without Face ID", "Continuer sans Face ID"))
+        stopScanning()
         dismiss()
     }
 
@@ -798,6 +925,17 @@ final class HUD: NSObject, NSApplicationDelegate {
         }
         switch line.trimmingCharacters(in: .whitespacesAndNewlines).uppercased() {
         case "SUCCESS", "OK": succeed()
+        case "LIGHT" where !done:
+            setText(requestContext, detail: T("Use even lighting", "Éclairage uniforme"), color: AMBER)
+        case "TURN" where !done:
+            setText(requestContext, detail: T("Turn your head slightly left or right", "Tournez légèrement la tête à gauche ou à droite"), color: .white)
+        case "LOOK" where !done:
+            setText(requestContext, detail: T("Look at camera", "Regardez la caméra"), color: .systemCyan)
+        case "PEER" where !done:
+            setText(requestContext, detail: T("Approve on your other Mac", "Approuvez sur votre autre Mac"), color: .systemCyan)
+        case "MISMATCH": failed(T("No match", "Visage inconnu"), color: .systemRed)
+        case "ATTENTION": failed(T("Check gaze", "Vérifiez le regard"), color: .systemCyan)
+        case "DARK": failed(T("Check lighting", "Vérifiez la lumière"), color: AMBER)
         case "FAIL": failed()
         case "QUIT": quit()
         default: break
@@ -836,6 +974,9 @@ struct FusionApplication {
     static func main() {
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
+        // The capsule is always a black pill: resolve system colours for a dark surface
+        // even when the Mac runs in Light Mode.
+        app.appearance = NSAppearance(named: .darkAqua)
         let hud = HUD()
         app.delegate = hud
         withExtendedLifetime(hud) { app.run() }

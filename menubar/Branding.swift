@@ -2,6 +2,7 @@
 import SwiftUI
 import AppKit
 import AVFoundation
+import Security
 
 /// Texte localisé (Localizable.strings, repli anglais).
 func L(_ key: String) -> String {
@@ -26,10 +27,16 @@ enum Paths {
     }
     static var bundled: Bool { faceidBinary != nil }
 
+    #if DEBUG
     // Mode DÉVELOPPEMENT : racine du projet (Info.plist ou fallback).
     static let root = Bundle.main.infoDictionary?["FaceIDProjectRoot"] as? String
-        ?? (NSHomeDirectory() as NSString).appendingPathComponent("Dev/macos-faceid")
-    static var python: String { "\(root)/.venv/bin/python" }
+        ?? FileManager.default.currentDirectoryPath
+    #else
+    // Une build de distribution ne cherche jamais de code hors de son bundle : ni le
+    // dossier courant ni un chemin écrit dans l'Info.plist.
+    static let root = Bundle.main.resourceURL?.path ?? Bundle.main.bundlePath
+    #endif
+
 
     private static func res(_ s: String) -> String {
         bundleRes!.appendingPathComponent(s).path
@@ -45,6 +52,8 @@ enum Paths {
     static var i18nDir: String { bundled ? res("i18n") : "\(root)/i18n" }
 
     static func script(_ n: String) -> String { "\(scriptsDir)/\(n)" }
+    /// Signed installer/manager CLI (replaces the former shell installers).
+    static var mugshotctl: String { Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/mugshotctl").path }
     static var supportDir: String {
         NSString(string: "~/Library/Application Support/faceid").expandingTildeInPath
     }
@@ -71,7 +80,32 @@ enum Cameras {
     struct Device: Identifiable {
         let id: Int          // index passé au moteur via FACEID_CAMERA
         let name: String
+        let uniqueID: String
         let isContinuity: Bool
+    }
+
+    /// The camera sealed for sudo, the lock screen and administrator prompts. Automatic seals none
+    /// when a built-in camera exists (the engine then uses it). A Mac whose only camera is one
+    /// external webcam (Mac mini, Studio) seals that one, otherwise privileged checks never get a
+    /// camera and always fall back to the password. Automatic never lists Continuity devices, so it
+    /// cannot wake a paired iPhone.
+    static func sealedID(index: Int) -> String? {
+        if index >= 0 { return list().first { $0.id == index }?.uniqueID }
+        let devices = fixedDevices()
+        if devices.contains(where: { $0.deviceType == .builtInWideAngleCamera }) { return nil }
+        return devices.count == 1 ? devices[0].uniqueID : nil
+    }
+    /// Built-in and wired cameras only (no Continuity, no iPhone or iPad).
+    static func fixedDevices() -> [AVCaptureDevice] {
+        AVCaptureDevice.DiscoverySession(deviceTypes: [.builtInWideAngleCamera, .external],
+                                         mediaType: .video, position: .unspecified).devices
+            .filter { !$0.modelID.contains("iPhone") && !$0.modelID.contains("iPad") }
+    }
+    /// Automatic cannot pick for privileged checks: no built-in camera and several external ones.
+    static func needsExplicitChoice(index: Int) -> Bool {
+        guard index < 0 else { return false }
+        let devices = fixedDevices()
+        return !devices.contains(where: { $0.deviceType == .builtInWideAngleCamera }) && devices.count > 1
     }
 
     /// Même énumération que helpers/camera-list, pour que les index concordent.
@@ -83,7 +117,7 @@ enum Cameras {
         return session.devices.enumerated().map { index, device in
             var continuity = device.modelID.contains("iPhone") || device.modelID.contains("iPad")
             if #available(macOS 14.0, *), device.deviceType == .continuityCamera { continuity = true }
-            return Device(id: index, name: device.localizedName, isContinuity: continuity)
+            return Device(id: index, name: device.localizedName, uniqueID: device.uniqueID, isContinuity: continuity)
         }
     }
 }
@@ -92,9 +126,26 @@ enum Brand {
     static let green = Color(red: 0.525, green: 0.910, blue: 0.541)
     static let greenNS = NSColor(red: 0.525, green: 0.910, blue: 0.541, alpha: 1)
     static let ink = Color(red: 0.06, green: 0.06, blue: 0.07)
-    static let statusGreen = Color(red: 0.10, green: 0.40, blue: 0.20)
-    static let paper = Color(red: 0.982, green: 0.985, blue: 0.983)
-    static let mint = Color(red: 0.92, green: 0.968, blue: 0.939)
+    // Surfaces and accents resolve per appearance so semantic (.primary/.secondary)
+    // text keeps its contrast in both Light and Dark mode.
+    static let statusGreen = adaptive(light: NSColor(red: 0.10, green: 0.40, blue: 0.20, alpha: 1),
+                                      dark: greenNS)
+    static let paper = adaptive(light: NSColor(red: 0.982, green: 0.985, blue: 0.983, alpha: 1),
+                                dark: NSColor(red: 0.085, green: 0.095, blue: 0.09, alpha: 1))
+    static let paperTop = adaptive(light: .white,
+                                   dark: NSColor(red: 0.13, green: 0.145, blue: 0.137, alpha: 1))
+    static let mint = adaptive(light: NSColor(red: 0.92, green: 0.968, blue: 0.939, alpha: 1),
+                               dark: NSColor(red: 0.16, green: 0.25, blue: 0.19, alpha: 1))
+    static let mist = adaptive(light: NSColor(red: 0.87, green: 0.95, blue: 0.92, alpha: 0.48),
+                               dark: NSColor(red: 0.20, green: 0.36, blue: 0.27, alpha: 0.30))
+    static let cardFill = adaptive(light: NSColor(white: 1, alpha: 0.65),
+                                   dark: NSColor(white: 1, alpha: 0.07))
+
+    static func adaptive(light: NSColor, dark: NSColor) -> Color {
+        Color(nsColor: NSColor(name: nil) { appearance in
+            appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? dark : light
+        })
+    }
 
     static var actionFill: LinearGradient {
         LinearGradient(colors: [
@@ -105,10 +156,10 @@ enum Brand {
 
     static var surface: some View {
         ZStack {
-            LinearGradient(colors: [.white, paper], startPoint: .top, endPoint: .bottom)
+            LinearGradient(colors: [paperTop, paper], startPoint: .top, endPoint: .bottom)
             RadialGradient(colors: [mint, mint.opacity(0)], center: .init(x: 0.38, y: 0.03),
                            startRadius: 10, endRadius: 305)
-            RadialGradient(colors: [Color(red: 0.87, green: 0.95, blue: 0.92).opacity(0.48), .clear],
+            RadialGradient(colors: [mist, .clear],
                            center: .topTrailing, startRadius: 0, endRadius: 260)
             if let grain {
                 Image(decorative: grain, scale: 2)
@@ -150,12 +201,13 @@ struct MugshotPrimaryButton: ButtonStyle {
             .padding(.horizontal, 16)
             .frame(minHeight: 31)
             .padding(.vertical, 2)
-            .background(Brand.actionFill.opacity(isEnabled ? 1 : 0.4), in: RoundedRectangle(cornerRadius: 8))
+            .background(Brand.actionFill, in: RoundedRectangle(cornerRadius: 8))
             .overlay {
                 RoundedRectangle(cornerRadius: 8)
                     .strokeBorder(Brand.statusGreen.opacity(configuration.isPressed ? 0.22 : 0.09))
                     .allowsHitTesting(false)
             }
+            .opacity(isEnabled ? 1 : 0.45)
             .scaleEffect(configuration.isPressed && !reduceMotion ? 0.985 : 1)
             .animation(reduceMotion ? nil : .spring(response: 0.23, dampingFraction: 0.72),
                        value: configuration.isPressed)
@@ -167,14 +219,42 @@ final class Settings: ObservableObject {
     static let shared = Settings()
     private let d = UserDefaults.standard
 
+    /// Stored dialog order; a 1.4.3 pre-release toggle set to off carries over.
+    static var dialogModeStored: String {
+        let d = UserDefaults.standard
+        if let mode = d.string(forKey: "faceid.dialogMode"), ["together", "face-first", "off"].contains(mode) { return mode }
+        return d.object(forKey: "faceid.dialogAdmin") as? Bool == false ? "face-first" : "together"
+    }
+
+    @Published var timeout: Double { didSet { d.set(timeout, forKey: "faceid.timeout") } }
     @Published var threshold: Double { didSet { d.set(threshold, forKey: "faceid.threshold") } }
+    // Liveness (lighting + head-turn parallax) is on unless the user turned it off:
+    // without it a printed photo or a screen can pass an RGB-only match.
+    @Published var parallax = UserDefaults.standard.object(forKey: "faceid.parallax") as? Bool ?? true {
+        didSet { d.set(parallax, forKey: "faceid.parallax") }
+    }
+    // No longer shown or sent to the engine: Face ID now replaces the password prompt
+    // without a chooser. Kept only because Preferences-v1.json (iCloud Drive) requires the
+    // field, so older Mugshot versions on other Macs can still decode it.
     @Published var modal: Bool { didSet { d.set(modal, forKey: "faceid.modal") } }
+    @Published var gaze: Bool { didSet { d.set(gaze, forKey: "faceid.gaze") } }
     @Published var hud: Bool { didSet { d.set(hud, forKey: "faceid.hud") } }
     @Published var screenUnlockEnabled: Bool {
         didSet { d.set(screenUnlockEnabled, forKey: "faceid.screenUnlock") }
     }
     @Published var scanOnHover: Bool { didSet { d.set(scanOnHover, forKey: "faceid.scanOnHover") } }
     @Published var scanOnLockInput: Bool { didSet { d.set(scanOnLockInput, forKey: "faceid.scanOnLockInput") } }
+    /// Face ID inside Apple's administrator and login-keychain dialogs (SecurityDialogFace).
+    /// Administrator and other authorization dialogs: "together" (Face ID while the dialog is open),
+    /// "face-first" (scan before the dialog) or "off".
+    @Published var dialogMode: String { didSet { d.set(dialogMode, forKey: "faceid.dialogMode") } }
+    /// sudo: "together", "face-first", "touchid-first" or "off".
+    @Published var sudoMode: String { didSet { d.set(sudoMode, forKey: "faceid.sudoMode") } }
+    @Published var dialogKeychain: Bool { didSet { d.set(dialogKeychain, forKey: "faceid.dialogKeychain") } }
+    /// Seconds left to Touch ID and typing before Face ID fills a dialog (0: at once).
+    @Published var dialogGrace: Double { didSet { d.set(dialogGrace, forKey: "faceid.dialogGrace") } }
+    /// Fill (never submit) the password field of Apple's other system prompts on a match.
+    @Published var autofillSystem: Bool { didSet { d.set(autofillSystem, forKey: "faceid.autofillSystem") } }
     @Published var lockScreenShortcut: LockScreenShortcut {
         didSet { d.set(try? JSONEncoder().encode(lockScreenShortcut), forKey: "faceid.lockScreenShortcut") }
     }
@@ -184,12 +264,20 @@ final class Settings: ObservableObject {
     @Published var cameraIndex: Int { didSet { d.set(cameraIndex, forKey: "faceid.camera") } }
 
     private init() {
+        let savedTimeout = d.object(forKey: "faceid.timeout") as? Double ?? 8
+        timeout = savedTimeout.isFinite ? min(15, max(3, savedTimeout)) : 8
         threshold = d.object(forKey: "faceid.threshold") as? Double ?? 0.36
-        modal = d.object(forKey: "faceid.modal") as? Bool ?? false
+        modal = d.object(forKey: "faceid.modal") as? Bool ?? true
+        gaze = d.bool(forKey: "faceid.gaze")
         hud = d.object(forKey: "faceid.hud") as? Bool ?? true
         screenUnlockEnabled = d.object(forKey: "faceid.screenUnlock") as? Bool ?? false
         scanOnHover = d.object(forKey: "faceid.scanOnHover") as? Bool ?? false
         scanOnLockInput = d.bool(forKey: "faceid.scanOnLockInput")
+        dialogMode = Self.dialogModeStored
+        sudoMode = d.string(forKey: "faceid.sudoMode") ?? "together"
+        dialogKeychain = d.object(forKey: "faceid.dialogKeychain") as? Bool ?? true
+        dialogGrace = d.object(forKey: "faceid.dialogGrace") as? Double ?? 3
+        autofillSystem = d.object(forKey: "faceid.autofillSystem") as? Bool ?? true
         lockScreenShortcut = d.data(forKey: "faceid.lockScreenShortcut")
             .flatMap { try? JSONDecoder().decode(LockScreenShortcut.self, from: $0) } ?? .defaultShortcut
         lockHUDDisplay = d.string(forKey: "faceid.lockHUDDisplay") ?? FusionDisplay.automatic
@@ -197,11 +285,17 @@ final class Settings: ObservableObject {
     }
 
     var env: [String: String] {
-        var e = ["FACEID_THRESHOLD": String(format: "%.2f", threshold),
-                 "FACEID_MODAL": modal ? "1" : "0",
+        var e = ["FACEID_TIMEOUT": String(timeout),
+                 "FACEID_THRESHOLD": String(format: "%.2f", threshold),
+                 "FACEID_GAZE": gaze ? "1" : "0",
+                 "FACEID_PARALLAX": parallax ? "1" : "0",
                  "FACEID_HUD": hud ? "1" : "0",
                  FusionDisplay.preferenceKey: lockHUDDisplay]
         if cameraIndex >= 0 { e["FACEID_CAMERA"] = String(cameraIndex) }
+        // The app scans administrator dialogs itself: the plug-in's sequential scan steps aside.
+        if SecurityDialogFace.adminActive { e["FACEID_DIALOG_FACE"] = "1" }
+        e["FACEID_DIALOG_MODE"] = dialogMode
+        e["FACEID_SUDO_MODE"] = sudoMode
         return e
     }
 }
@@ -215,23 +309,60 @@ enum Status {
         else { return false }
         return s.contains("pam_faceid")
     }
+    /// Administrator prompts routed through the Face ID plug-in (read-only check).
+    static var adminActive: Bool {
+        var raw: CFDictionary?
+        guard AuthorizationRightGet("system.privilege.admin", &raw) == errAuthorizationSuccess,
+              let rule = (raw as? [String: Any])?["rule"] else { return false }
+        let face = "us.myong.mugshot.authorization.face"
+        return (rule as? [String])?.contains(face) == true || rule as? String == face
+    }
+    /// The root safety guard is installed whenever a component is.
+    static var guardActive: Bool {
+        FileManager.default.fileExists(atPath: "/Library/LaunchDaemons/us.myong.mugshot.guard.plist")
+    }
+}
+
+/// Même règle que `Paths.isProtectedInstall` du moteur : sudo, l'écran verrouillé et les
+/// invites administrateur ne font confiance qu'à un bundle dont le code et les
+/// ressources appartiennent à root et ne sont modifiables par personne d'autre.
+/// Une copie glissée depuis l'image disque appartient à l'utilisateur : le moteur y
+/// répond alors « ERR untrusted-install » à toute vérification privilégiée.
+enum InstallIntegrity {
+    static func isProtected(bundle: URL = Bundle.main.bundleURL) -> Bool {
+        // Le moteur part de son exécutable résolu ; on suit le même chemin.
+        let app = bundle.standardizedFileURL.resolvingSymlinksInPath()
+        let contents = app.appendingPathComponent("Contents")
+        let resources = contents.appendingPathComponent("Resources")
+        let engine = resources.appendingPathComponent("faceid/faceid")
+        let trees = ["helpers", "models", "i18n"].map { resources.appendingPathComponent($0) }
+        func protected(_ path: String) -> Bool {
+            var s = stat()
+            return lstat(path, &s) == 0 && s.st_uid == 0 && s.st_mode & 0o022 == 0
+                && s.st_mode & S_IFMT != S_IFLNK
+        }
+        let required = [app, contents, resources, engine.deletingLastPathComponent(), engine] + trees
+        guard required.allSatisfy({ protected($0.path) }) else { return false }
+        for tree in trees {
+            var failed = false
+            guard let entries = FileManager.default.enumerator(
+                at: tree, includingPropertiesForKeys: nil, options: [],
+                errorHandler: { _, _ in failed = true; return false }) else { return false }
+            for case let entry as URL in entries where !protected(entry.path) { return false }
+            if failed { return false }
+        }
+        return true
+    }
 }
 
 enum Run {
     /// (exécutable, arguments) pour une sous-commande faceid, selon le mode.
-    /// Bundle : binaire embarqué `faceid <sub>`. Dev : `python -m faceid.<module>`.
     static func faceidCmd(_ sub: [String]) -> (String, [String]) {
-        if let bin = Paths.faceidBinary { return (bin, sub) }
-        let cmd = sub.first ?? "daemon"
-        let rest = Array(sub.dropFirst())
-        let mod: String
-        switch cmd {
-        case "verify":   mod = "faceid.verify_client"
-        case "enroll":   mod = "faceid.enroll"
-        case "selftest": mod = "faceid.selftest"
-        default:         mod = "faceid.daemon"
-        }
-        return (Paths.python, ["-m", mod] + rest)
+        #if DEBUG
+        (Paths.faceidBinary ?? Paths.root + "/build/faceid", sub)
+        #else
+        (Paths.faceidBinary ?? Bundle.main.bundleURL.appendingPathComponent("Contents/Resources/faceid/faceid").path, sub)
+        #endif
     }
 
     /// Lance une sous-commande faceid en bloquant, retourne (code, sortie).

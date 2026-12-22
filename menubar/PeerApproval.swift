@@ -1,0 +1,709 @@
+import AppKit
+import CloudKit
+import CryptoKit
+import LocalAuthentication
+import Network
+import Security
+import SwiftUI
+
+/// This Mac's approver identity, the key other Macs pin in their seal. One Ed25519 key
+/// per Mac and account, kept in this Mac's Keychain (never synced) and reused across
+/// launches: a new key per process broke every pairing at the next relaunch.
+enum PeerSigningKey {
+    private static let service = "us.myong.mugshot.peer-signing"
+    private static let account = "signing-key"
+    private static var legacyQuery: [String: Any] {
+        [kSecClass as String: kSecClassGenericPassword,
+         kSecAttrService as String: service,
+         kSecAttrAccount as String: account]
+    }
+    private static var dataProtectionQuery: [String: Any] {
+        var query = legacyQuery
+        query[kSecUseDataProtectionKeychain as String] = true
+        return query
+    }
+
+    static func load() -> Curve25519.Signing.PrivateKey? {
+        for base in [dataProtectionQuery, legacyQuery] {
+            var query = base
+            query[kSecReturnData as String] = true
+            query[kSecMatchLimit as String] = kSecMatchLimitOne
+            // Read at the lock screen too: never put a Keychain dialog behind loginwindow.
+            let context = LAContext()
+            context.interactionNotAllowed = true
+            query[kSecUseAuthenticationContext as String] = context
+            var result: CFTypeRef?
+            if SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess,
+               let data = result as? Data,
+               let key = try? Curve25519.Signing.PrivateKey(rawRepresentation: data) { return key }
+        }
+        return nil
+    }
+
+    static func loadOrCreate() -> Curve25519.Signing.PrivateKey {
+        if let key = load() { return key }
+        let key = Curve25519.Signing.PrivateKey()
+        store(key)
+        return key
+    }
+
+    /// A new identity (iCloud account change): Macs paired with the old one must pair again.
+    static func rotate() -> Curve25519.Signing.PrivateKey {
+        delete()
+        return loadOrCreate()
+    }
+
+    @discardableResult
+    private static func store(_ key: Curve25519.Signing.PrivateKey) -> Bool {
+        // A failed read can mean a temporarily locked keychain. Never destroy the
+        // persisted identity here; explicit account rotation owns deletion.
+        var query = dataProtectionQuery
+        query[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        query[kSecAttrSynchronizable as String] = false
+        query[kSecValueData as String] = key.rawRepresentation
+        var status = SecItemAdd(query as CFDictionary, nil)
+        // Ad hoc development builds have no application identifier (same fallback as
+        // LoginPasswordStore): the login keychain stays local to this account.
+        if status == errSecMissingEntitlement {
+            var fallback = legacyQuery
+            fallback[kSecValueData as String] = key.rawRepresentation
+            status = SecItemAdd(fallback as CFDictionary, nil)
+        }
+        return status == errSecSuccess
+    }
+
+    @discardableResult
+    static func delete() -> Bool {
+        [SecItemDelete(dataProtectionQuery as CFDictionary), SecItemDelete(legacyQuery as CFDictionary)].allSatisfy {
+            $0 == errSecSuccess || $0 == errSecItemNotFound || $0 == errSecMissingEntitlement
+        }
+    }
+}
+
+// Peers approve sudo or a local lock-screen fallback. Passwords remain local.
+@MainActor final class PeerApproval: ObservableObject {
+    static let shared = PeerApproval()
+    static let containerID = "iCloud.us.myong.mugshot"
+    static let port: NWEndpoint.Port = 47681
+    static var provisioned: Bool {
+        guard let task = SecTaskCreateFromSelf(nil),
+              let ids = SecTaskCopyValueForEntitlement(task,
+                  "com.apple.developer.icloud-container-identifiers" as CFString, nil) as? [String],
+              let services = SecTaskCopyValueForEntitlement(task,
+                  "com.apple.developer.icloud-services" as CFString, nil) as? [String] else { return false }
+        return ids.contains(containerID) && services.contains("CloudKit")
+    }
+    private let defaults = UserDefaults.standard
+    private var key = PeerSigningKey.loadOrCreate()
+    private var account: CKRecord.ID?
+    private var listener: NWListener?
+    private var started = false
+    private var connection: NWConnection?
+    private var generation = UUID()
+    private var expires = ContinuousClock.now
+    /// An incoming peer must prove a paired key quickly; until then it holds the single
+    /// connection slot only for `handshakeLimit`, not the full approval lifetime.
+    private var authenticated = false
+    // Covers the CloudKit identity lookup on both Macs; an unauthenticated peer still
+    // loses the slot quickly.
+    private static let handshakeLimit: TimeInterval = 8
+    private var completion: ((Bool) -> Void)?
+    /// Called once the outgoing connection to the other Mac is up: the engine waits only 8 s for
+    /// this before macOS shows its own prompt, so an offline Mac cannot hold the prompt.
+    private var onStarted: (() -> Void)?
+    private var engineNonce = Data()
+    private(set) var engineProof: String?
+    /// The approver key pinned in this account's root seal.
+    nonisolated static var sealedPeerKey: String? { HelperManager.sealEntry()?["peerKey"] as? String }
+    /// The seal makes the engine wait for a paired Mac on sudo, administrator prompts
+    /// and the lock screen, whatever the local toggles say.
+    nonisolated static var sealRequiresPeer: Bool {
+        guard let entry = HelperManager.sealEntry() else { return false }
+        return entry["peerRequired"] as? Bool == true && entry["peerKey"] is String
+    }
+    /// Locked side: the engine asks for a paired Mac (PEER_UNLOCK) only when the seal requires
+    /// it, so only the seal lets this Mac request an unlock approval. `faceid.peerUnlock`
+    /// (`unlockEnabled`) is the approver-side switch and never starts anything here.
+    private var unlockAllowed: Bool {
+        Self.sealRequiresPeer && LockScreenDestination.sessionIsEligible
+    }
+    @Published private(set) var pairedKey = PeerApproval.sealedPeerKey
+    @Published private(set) var pairing = false
+    private var pairingCandidate: (key: Data, host: String)?
+    private var statusLabel: NSTextField?
+    /// This Mac's approver key, for pairing by hand (`mugshotctl seal --peer-key`).
+    var ownPublicKey: String { publicKey.base64EncodedString() }
+    private var purpose: PeerProof.Purpose = .sudo
+    private var incomingRequest = false
+    private var replay = PeerReplayCache()
+    private var requestTimes: [TimeInterval] = []
+    private var approvalTimes: [TimeInterval] = []
+    private var context: LAContext?
+    private var statusPanel: NSPanel?
+    @Published var status = L("ui.off")
+    @Published var enabled = UserDefaults.standard.bool(forKey: "peer.enabled") {
+        didSet { defaults.set(enabled, forKey: "peer.enabled"); configure() }
+    }
+    @Published var unlockEnabled = UserDefaults.standard.bool(forKey: "faceid.peerUnlock") {
+        didSet { defaults.set(unlockEnabled, forKey: "faceid.peerUnlock"); finish(false) }
+    }
+    @Published var required = UserDefaults.standard.bool(forKey: "peer.required") {
+        didSet { defaults.set(required, forKey: "peer.required"); finish(false) }
+    }
+    @Published var address = UserDefaults.standard.string(forKey: "peer.address") ?? "" {
+        didSet { defaults.set(address, forKey: "peer.address"); finish(false) }
+    }
+    @objc private func addressDefaultsChanged() {
+        let configured = defaults.string(forKey: "peer.address") ?? ""
+        if address != configured { address = configured }
+    }
+
+    private static func label(_ purpose: PeerProof.Purpose) -> String {
+        switch purpose {
+        case .sudo: return "sudo"
+        case .unlock: return L("ui.screen-unlock")
+        case .authorization: return L("ui.admin-request")
+        case .pair: return L("peer.purpose.pair")
+        }
+    }
+
+    /// Outgoing requests are needed whenever a peer is required (sealed or set here), even with
+    /// "Allow requests from my Macs" off; that switch only governs the incoming listener.
+    private var active: Bool { enabled || required || Self.sealRequiresPeer }
+
+    private var available: Bool {
+        active && Self.provisioned && (LockScreenDestination.peerSessionActive || unlockAllowed) &&
+            NSScreen.screens.contains { screen in
+                guard let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber else { return false }
+                return CGDisplayIsAsleep(number.uint32Value) == 0
+            }
+    }
+    private var cloud: CKContainer { CKContainer(identifier: Self.containerID) }
+    private var publicKey: Data { key.publicKey.rawRepresentation }
+    private func recordID(_ bytes: Data) -> CKRecord.ID {
+        CKRecord.ID(recordName: SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined())
+    }
+
+    func start() {
+        addressDefaultsChanged()
+        NotificationCenter.default.addObserver(self, selector: #selector(addressDefaultsChanged),
+                                               name: UserDefaults.didChangeNotification, object: defaults)
+        let ws = NSWorkspace.shared.notificationCenter
+        for name in [NSWorkspace.willSleepNotification, NSWorkspace.screensDidSleepNotification,
+                     NSWorkspace.sessionDidResignActiveNotification] {
+            ws.addObserver(self, selector: #selector(suspend), name: name, object: nil)
+        }
+        for name in [NSWorkspace.didWakeNotification, NSWorkspace.screensDidWakeNotification,
+                     NSWorkspace.sessionDidBecomeActiveNotification] {
+            ws.addObserver(self, selector: #selector(configure), name: name, object: nil)
+        }
+        let dist = DistributedNotificationCenter.default()
+        dist.addObserver(self, selector: #selector(suspend), name: .init("com.apple.screenIsLocked"), object: nil)
+        dist.addObserver(self, selector: #selector(configure), name: .init("com.apple.screenIsUnlocked"), object: nil)
+        NotificationCenter.default.addObserver(forName: .CKAccountChanged, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.suspend()
+                self?.key = PeerSigningKey.rotate()
+                self?.enabled = false
+            }
+        }
+        configure()
+    }
+
+    @objc func suspend() {
+        generation = UUID()
+        listener?.cancel()
+        listener = nil
+        finish(false)
+        account = nil
+        status = enabled ? L("ui.paused") : L("ui.off")
+    }
+
+    @objc func configure() {
+        suspend()
+        guard active else { return }
+        guard Self.provisioned else { status = L("ui.profile-required"); return }
+        guard available else { status = L("ui.waiting-session"); return }
+        let token = generation
+        status = L("ui.checking-cloud")
+        Task { @MainActor [self] in
+            do {
+                let container = cloud
+                guard try await container.accountStatus() == .available else { throw Failure.unavailable }
+                let user = try await container.userRecordID()
+                guard token == generation, available else { return }
+                let db = container.privateCloudDatabase
+                // The record ID derives from the persistent key: look it up first and
+                // write only when it is missing, instead of a new save on every launch.
+                let id = recordID(publicKey)
+                do {
+                    let existing = try await db.record(for: id)
+                    guard existing.recordType == "MugshotPeer",
+                          existing["signingKey"] as? Data == publicKey else { throw Failure.unavailable }
+                } catch let error as CKError where error.code == .unknownItem {
+                    let record = CKRecord(recordType: "MugshotPeer", recordID: id)
+                    record["signingKey"] = publicKey as NSData
+                    do { _ = try await db.save(record) }
+                    catch let error as CKError where error.code == .serverRecordChanged {
+                        let existing = try await db.record(for: id)
+                        guard existing["signingKey"] as? Data == publicKey else { throw Failure.unavailable }
+                    }
+                }
+                guard token == generation, available, try await container.userRecordID() == user,
+                      token == generation else { return }
+                account = user
+                guard self.enabled else { status = L("ui.ready-local"); return }   // outgoing only
+                let server = try NWListener(using: Self.parameters(), on: Self.port)
+                server.newConnectionHandler = { [weak self] c in
+                    MainActor.assumeIsolated {
+                        guard let self, token == self.generation else { c.cancel(); return }
+                        self.begin(c, incoming: true)
+                    }
+                }
+                server.stateUpdateHandler = { [weak self] state in
+                    MainActor.assumeIsolated {
+                        guard let self, token == self.generation else { return }
+                        switch state {
+                        case .ready: self.status = L("ui.ready-local")
+                        case .failed: self.suspend(); self.status = L("ui.listener-unavailable")
+                        default: break
+                        }
+                    }
+                }
+                listener = server
+                server.start(queue: .main)
+            } catch {
+                if token == generation { suspend(); status = L("ui.check-cloud-profile") }
+            }
+        }
+    }
+
+    private enum Failure: Error { case unavailable, pinMismatch }
+    private static func parameters() -> NWParameters {
+        let p = NWParameters.tcp
+        p.includePeerToPeer = false
+        p.prohibitExpensivePaths = true
+        p.prohibitedInterfaceTypes = [.cellular, .loopback, .other]
+        (p.defaultProtocolStack.internetProtocol as? NWProtocolIP.Options)?.version = .v4
+        return p
+    }
+
+    private func trusted(_ bytes: Data) async throws {
+        guard let expected = account, bytes.count == 32, bytes != publicKey else { throw Failure.unavailable }
+        let container = cloud
+        guard try await container.accountStatus() == .available,
+              try await container.userRecordID() == expected else { throw Failure.unavailable }
+        let peer = try await container.privateCloudDatabase.record(for: recordID(bytes))
+        guard peer.recordType == "MugshotPeer", peer["signingKey"] as? Data == bytes,
+              try await container.userRecordID() == expected else { throw Failure.unavailable }
+    }
+
+    private func check(_ c: NWConnection) throws -> String {
+        guard connection === c, ContinuousClock.now < expires, available, account != nil,
+              (incomingRequest || purpose != .unlock) ? LockScreenDestination.peerSessionActive : unlockAllowed,
+              let path = c.currentPath, path.status == .satisfied,
+              case let .hostPort(.ipv4(remote), _) = path.remoteEndpoint,
+              case let .hostPort(.ipv4(local), _) = path.localEndpoint,
+              let ip = LocalSubnet.ipv4(remote.debugDescription),
+              let here = LocalSubnet.ipv4(local.debugDescription) else { throw Failure.unavailable }
+        let nets = LocalSubnet.interfaces()
+        guard path.availableInterfaces.contains(where: { iface in
+            guard [.wifi, .wiredEthernet].contains(iface.type), path.usesInterfaceType(iface.type),
+                  let net = nets[iface.name] else { return false }
+            return net.address == here && net.accepts(ip)
+        }) else { throw Failure.unavailable }
+        return remote.debugDescription
+    }
+
+    func abortRequest() {
+        if completion != nil { finish(false) }
+    }
+
+    /// Locking the screen suspends the peer stack (no listener, no CloudKit identity).
+    /// A request made from the lock screen restarts it and waits at most `seconds`.
+    private func whenConnected(within seconds: Double, _ body: @escaping (Bool) -> Void) {
+        if account != nil { body(true); return }
+        guard active, connection == nil else { body(false); return }
+        configure()
+        let token = generation
+        let deadline = ContinuousClock.now + .milliseconds(Int(seconds * 1000))
+        Task { @MainActor in
+            while ContinuousClock.now < deadline {
+                try? await Task.sleep(nanoseconds: 250_000_000)
+                guard token == self.generation else { body(false); return }
+                if self.account != nil { body(true); return }
+            }
+            body(false)
+        }
+    }
+
+    /// The engine grants ~35 s for this step (VERIFY_LOCK included): at most 5 s to
+    /// restart the peer stack, then PeerProof.lifetime (30 s) for the approval itself.
+    private static let reconnectBudget: Double = 5
+
+    func request(nonce: Data, purpose requestedPurpose: PeerProof.Purpose = .sudo,
+                 onStarted: (() -> Void)? = nil, _ reply: @escaping (Bool) -> Void) {
+        addressDefaultsChanged()
+        // A sealed requirement is enough: the engine only asks when the seal demands a
+        // peer, so a local toggle turned off must not silently deny it.
+        guard nonce.count == 32, requestedPurpose != .pair,
+              requestedPurpose == .unlock ? (unlockAllowed && Self.sealedPeerKey != nil)
+                : ((required || Self.sealRequiresPeer) && LockScreenDestination.peerSessionActive),
+              connection == nil else { reply(false); return }
+        whenConnected(within: Self.reconnectBudget) { [weak self] ready in
+            guard let self, ready, self.available, self.account != nil, self.connection == nil,
+                  let ip = LocalSubnet.ipv4(self.address), let target = IPv4Address(self.address),
+                  LocalSubnet.interfaces().values.contains(where: { $0.accepts(ip) }) else { reply(false); return }
+            self.engineNonce = nonce
+            self.engineProof = nil
+            self.purpose = requestedPurpose
+            self.onStarted = onStarted
+            self.completion = reply
+            self.begin(NWConnection(host: .ipv4(target), port: Self.port, using: Self.parameters()), incoming: false)
+        }
+    }
+
+    /// Settings › Pair: proves the approving Mac's key over the same handshake, then
+    /// seals it. Turning on "Require another Mac" stays disabled until this succeeds.
+    func pair() {
+        addressDefaultsChanged()
+        guard !pairing, enabled, connection == nil else { return }
+        pairing = true
+        status = L("ui.checking-peer")
+        whenConnected(within: 10) { [weak self] ready in
+            guard let self else { return }
+            guard ready, self.available, self.account != nil, self.connection == nil,
+                  let ip = LocalSubnet.ipv4(self.address), let target = IPv4Address(self.address),
+                  LocalSubnet.interfaces().values.contains(where: { $0.accepts(ip) }) else {
+                self.pairing = false
+                self.status = L("peer.pair.unreachable")
+                return
+            }
+            self.engineNonce = PeerProof.challenge()
+            self.engineProof = nil
+            self.pairingCandidate = nil
+            self.purpose = .pair
+            self.completion = { [weak self] ok in
+                guard let self else { return }
+                let candidate = self.pairingCandidate
+                self.pairingCandidate = nil
+                guard ok, let candidate else {
+                    self.pairing = false
+                    if self.status != L("peer.pin.mismatch") { self.status = L("peer.pair.failed") }
+                    return
+                }
+                // Not from inside finish(): the alert runs a nested event loop.
+                DispatchQueue.main.async { self.confirmPairing(candidate.key, host: candidate.host) }
+            }
+            self.begin(NWConnection(host: .ipv4(target), port: Self.port, using: Self.parameters()), incoming: false)
+        }
+    }
+
+    private func confirmPairing(_ peer: Data, host: String) {
+        let alert = NSAlert()
+        alert.messageText = String(format: L("peer.trust.title"), host)
+        alert.informativeText = String(format: L("peer.trust.body"), Self.fingerprint(peer.base64EncodedString()))
+        alert.addButton(withTitle: L("peer.trust.confirm"))
+        alert.addButton(withTitle: L("ui.cancel-action"))
+        guard alert.runModal() == .alertFirstButtonReturn else { pairing = false; status = L("ui.closed"); return }
+        HelperManager.shared.sealEnrollment(threshold: Settings.shared.threshold, peerKey: peer.base64EncodedString()) { [weak self] ok, message in
+            guard let self else { return }
+            self.pairing = false
+            self.refreshPairing()
+            self.status = ok && self.pairedKey == peer.base64EncodedString() ? L("peer.paired") : message
+        }
+    }
+
+    /// Reseals with an empty key; the requirement is turned off first because the
+    /// installer refuses a required peer without a key.
+    func forget() {
+        guard !pairing else { return }
+        pairing = true
+        required = false
+        HelperManager.shared.sealEnrollment(threshold: Settings.shared.threshold, peerKey: "") { [weak self] ok, message in
+            guard let self else { return }
+            self.pairing = false
+            self.refreshPairing()
+            self.status = ok && self.pairedKey == nil ? L("peer.forgotten") : message
+        }
+    }
+
+    func refreshPairing() {
+        let key = Self.sealedPeerKey
+        if pairedKey != key { pairedKey = key }
+    }
+
+    /// Short, comparable form of a key (both Macs show it).
+    static func fingerprint(_ base64: String) -> String {
+        let digest = SHA256.hash(data: Data(base64Encoded: base64) ?? Data(base64.utf8))
+        return digest.prefix(6).map { String(format: "%02X", $0) }.joined(separator: " ")
+    }
+
+    private func begin(_ c: NWConnection, incoming: Bool) {
+        guard connection == nil, available, account != nil,
+              !incoming || LockScreenDestination.peerSessionActive else { c.cancel(); return }
+        connection = c
+        authenticated = !incoming
+        incomingRequest = incoming
+        expires = .now + .seconds(PeerProof.lifetime)
+        status = L("ui.checking-peer")
+        started = false
+        // Show the request as soon as the connection starts: the code follows the
+        // approver's hello, but a silent wait looked like nothing was happening.
+        if !incoming { showPanel(String(format: L("ui.peer-contacting"), Self.label(purpose), address)) }
+        c.stateUpdateHandler = { [weak self, weak c] state in
+            MainActor.assumeIsolated {
+                guard let self, let c, self.connection === c else { return }
+                switch state {
+                case .ready where !self.started:
+                    self.started = true
+                    if !incoming { self.onStarted?(); self.onStarted = nil }
+                    Task { @MainActor in
+                        do {
+                            _ = try self.check(c)
+                            if incoming { try await self.respond(c) } else { try await self.ask(c) }
+                            _ = try self.check(c)
+                            self.finish(true)
+                        } catch {
+                            if self.connection === c {
+                                self.finish(false)
+                                if case Failure.pinMismatch = error { self.status = L("peer.pin.mismatch") }
+                            }
+                        }
+                    }
+                case .failed, .cancelled: self.finish(false)
+                default: break
+                }
+            }
+        }
+        c.pathUpdateHandler = { [weak self, weak c] _ in
+            MainActor.assumeIsolated {
+                guard let self, let c, self.connection === c, self.started else { return }
+                if (try? self.check(c)) == nil { self.finish(false) }
+            }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + PeerProof.lifetime) { [weak self, weak c] in
+            if let self, let c, self.connection === c { self.finish(false) }
+        }
+        if incoming {
+            DispatchQueue.main.asyncAfter(deadline: .now() + Self.handshakeLimit) { [weak self, weak c] in
+                if let self, let c, self.connection === c, !self.authenticated { self.finish(false) }
+            }
+        }
+        c.start(queue: .main)
+    }
+
+    private func finish(_ approved: Bool) {
+        guard let c = connection else { return }
+        connection = nil
+        onStarted = nil
+        context?.invalidate()
+        context = nil
+        statusPanel?.orderOut(nil)
+        statusPanel = nil
+        statusLabel = nil
+        c.cancel()
+        status = approved ? L("ui.approved") : L("ui.closed")
+        let reply = completion
+        completion = nil
+        reply?(approved)
+    }
+
+    private func receive(_ count: Int, _ c: NWConnection) async throws -> Data {
+        var result = Data()
+        while result.count < count {
+            _ = try check(c)
+            let remaining = count - result.count
+            let chunk: Data = try await withCheckedThrowingContinuation { cont in
+                c.receive(minimumIncompleteLength: 1, maximumLength: remaining) { data, _, _, error in
+                    guard error == nil, let data, !data.isEmpty else {
+                        cont.resume(throwing: Failure.unavailable); return
+                    }
+                    cont.resume(returning: data)
+                }
+            }
+            result.append(chunk)
+        }
+        return result
+    }
+
+    private func send(_ data: Data, _ c: NWConnection) async throws {
+        _ = try check(c)
+        try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
+            c.send(content: data, completion: .contentProcessed { error in
+                if let error { cont.resume(throwing: error) } else { cont.resume() }
+            })
+        }
+    }
+
+    @MainActor private func ask(_ c: NWConnection) async throws {
+        let requestedAddress = address
+        let random = engineNonce
+        guard random.count == 32 else { throw Failure.unavailable }
+        try await send(random, c)
+        let hello = try await receive(64, c)
+        let peer = Data(hello.suffix(32))
+        // Pairing is how a new key gets pinned; every other request must match the seal.
+        if purpose != .pair, let pinned = Self.sealedPeerKey, pinned != peer.base64EncodedString() {
+            throw Failure.pinMismatch
+        }
+        try await trusted(peer)
+        let host = try check(c)
+        guard host == requestedAddress, address == requestedAddress,
+              defaults.string(forKey: "peer.address") == requestedAddress else { throw Failure.unavailable }
+        let nonce = PeerProof.boundNonce(random, salt: Data(hello.prefix(32)))
+        let packet = try PeerProof.request(nonce, to: peer, from: key, purpose: purpose, name: Host.current().localizedName ?? "Mac")
+        showPanel(String(format: L("ui.peer-code"), Self.label(purpose), host, PeerProof.code(packet)))
+        try await send(packet, c)
+        let signature = try await receive(PeerProof.responseSize, c)
+        guard PeerProof.valid(signature, packet: packet, recipient: peer, purpose: purpose, deviceID: publicKey),
+              replay.consume(packet) else { throw Failure.unavailable }
+        try await trusted(peer)
+        _ = try check(c)
+        try await send(Data([1]), c)
+        _ = try check(c)
+        guard address == requestedAddress, defaults.string(forKey: "peer.address") == requestedAddress else {
+            throw Failure.unavailable
+        }
+        if purpose == .pair {
+            pairingCandidate = (peer, host)   // sealed only after the user confirms (pair())
+        } else {
+            engineProof = [Data(hello.prefix(32)), packet, signature].map { $0.base64EncodedString() }.joined(separator: " ")
+        }
+    }
+
+    /// One panel per outgoing request, created when the connection starts and updated
+    /// with the comparison code once the approver answered.
+    private func showPanel(_ message: String) {
+        if let statusLabel { statusLabel.stringValue = message; return }
+        let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 340, height: 94),
+                            styleMask: [.titled, .nonactivatingPanel], backing: .buffered, defer: false)
+        panel.title = L("ui.peer-waiting")
+        let label = NSTextField(labelWithString: message)
+        label.frame = NSRect(x: 20, y: 15, width: 300, height: 60)
+        label.font = .monospacedSystemFont(ofSize: 16, weight: .medium)
+        label.alignment = .center
+        label.maximumNumberOfLines = 3
+        panel.contentView?.addSubview(label)
+        panel.level = .floating
+        panel.hidesOnDeactivate = false
+        panel.center()
+        panel.orderFrontRegardless()
+        statusPanel = panel
+        statusLabel = label
+    }
+
+    @MainActor private func respond(_ c: NWConnection) async throws {
+        let random = try await receive(32, c)
+        let salt = PeerProof.challenge()
+        try await send(salt + publicKey, c)
+        let packet = try await receive(PeerProof.requestSize, c)
+        let nonce = PeerProof.boundNonce(random, salt: salt)
+        guard let sender = PeerProof.sender(of: packet, nonce: nonce, recipient: publicKey) else { throw Failure.unavailable }
+        try await trusted(sender)
+        authenticated = true
+        let host = try check(c)
+        let now = ProcessInfo.processInfo.systemUptime
+        approvalTimes.removeAll { now - $0 >= 300 }
+        guard approvalTimes.count < 5, approvalTimes.last.map({ now - $0 >= 10 }) ?? true else { throw Failure.unavailable }
+        approvalTimes.append(now)
+        let auth = LAContext()
+        context = auth
+        guard let requestedPurpose = PeerProof.purpose(of: packet), replay.consume(packet) else { throw Failure.unavailable }
+        // Approver side: answer another Mac's lock-screen request only when allowed here.
+        if requestedPurpose == .unlock, !unlockEnabled { throw Failure.unavailable }
+        let reason = String(format: L("ui.peer-reason"), Self.label(requestedPurpose), PeerProof.name(packet), host, PeerProof.code(packet))
+        guard try await auth.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason) else { throw Failure.unavailable }
+        try await trusted(sender)
+        _ = try check(c)
+        guard PeerProof.fresh(packet), requestedPurpose != .unlock || unlockEnabled else { throw Failure.unavailable }
+        try await send(PeerProof.approval(packet, by: key), c)
+        guard try await receive(1, c) == Data([1]) else { throw Failure.unavailable }
+    }
+}
+
+/// Approval by another Mac, as sections of the settings Form.
+struct PeerOptions: View {
+    @ObservedObject private var peer = PeerApproval.shared
+    let apply: () -> Void
+    @State private var copied = false
+    var body: some View {
+        Group {
+            Section {
+                Toggle(isOn: $peer.enabled) {
+                    SettingLabel(title: L("ui.allow-approval-requests-from-my-macs"),
+                                 detail: PeerApproval.provisioned ? peer.status : L("ui.requires-a-developer-id-build-with-cloudkit"))
+                }
+                .disabled(!PeerApproval.provisioned && !peer.enabled)
+            }
+            if peer.enabled || peer.required {
+                Section {
+                    // The engine treats a required peer without a sealed key as unsealed:
+                    // the requirement can only be turned on once a Mac is paired.
+                    Toggle(isOn: $peer.required.onChange(apply)) {
+                        SettingLabel(title: L("ui.require-another-mac-after-local-sudo-verification"),
+                                     detail: peer.pairedKey == nil
+                                        ? String(format: L("peer.required.needs-pair"), "sudo mugshotctl seal --peer-key <key>")
+                                        : nil)
+                            .textSelection(.enabled)
+                    }
+                    .disabled(peer.pairedKey == nil && !peer.required)
+                    // Approver side only: answers PEER_UNLOCK from a paired, locked Mac.
+                    Toggle(isOn: $peer.unlockEnabled.onChange(apply)) {
+                        SettingLabel(title: L("peer.unlock.approve"), detail: L("peer.unlock.approve.help"))
+                    }
+                    TextField(L("ui.approving-mac-s-local-ipv4-address"), text: $peer.address)
+                    if let paired = peer.pairedKey {
+                        LabeledContent {
+                            Button(L("peer.forget"), role: .destructive) { peer.forget() }.disabled(peer.pairing)
+                        } label: {
+                            Label(String(format: L("peer.paired.with"), PeerApproval.fingerprint(paired)),
+                                  systemImage: "checkmark.seal.fill")
+                                .foregroundStyle(Brand.statusGreen)
+                        }
+                    } else {
+                        HStack {
+                            Button(L("ui.retry-connection-setup")) { peer.configure() }
+                                .buttonStyle(.link)
+                            Spacer()
+                            if peer.pairing { ProgressView().controlSize(.small) }
+                            Button(L("peer.pair")) { peer.pair() }
+                                .disabled(peer.pairing || peer.address.isEmpty || !peer.enabled)
+                        }
+                    }
+                } footer: {
+                    Text(L("ui.the-approving-mac-must-be-awake-and-unlocked-both-macs-must-be-signed-in-to-the-same-icloud-account-"))
+                }
+                // Shown on the approving Mac: what the other Mac pairs with.
+                Section {
+                    LabeledContent {
+                        Button(copied ? L("peer.copied") : L("peer.copy-key")) {
+                            NSPasteboard.general.clearContents()
+                            NSPasteboard.general.setString(peer.ownPublicKey, forType: .string)
+                            copied = true
+                        }
+                    } label: {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(L("peer.own-key"))
+                            Text(peer.ownPublicKey)
+                                .font(.caption.monospaced())
+                                .foregroundStyle(.secondary)
+                                .textSelection(.enabled)
+                                .lineLimit(2)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Text(String(format: L("peer.own-key.fingerprint"), PeerApproval.fingerprint(peer.ownPublicKey)))
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    if peer.pairedKey != nil {
+                        Button(L("ui.retry-connection-setup")) { peer.configure() }
+                            .buttonStyle(.link)
+                    }
+                }
+            }
+        }
+        .onAppear { peer.refreshPairing() }
+        .onReceive(NotificationCenter.default.publisher(for: HelperManager.sealChanged)) { _ in peer.refreshPairing() }
+    }
+}

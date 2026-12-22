@@ -5,10 +5,213 @@ import Foundation
 import ServiceManagement
 import AppKit
 import Security
+import CryptoKit
+import Combine
 
-final class HelperManager {
+final class HelperManager: ObservableObject {
     static let shared = HelperManager()
-    private let plistName = "com.lorenzo.Mugshot.Helper.plist"
+    static let sealChanged = Notification.Name("MugshotSealChanged")
+    /// `unneeded`: no seal file matters because neither sudo/administrator prompts nor
+    /// lock-screen unlock are set up (or no face is enrolled). Neutral, not a warning.
+    enum SealState: Equatable { case sealed, unneeded, pending, paused, failed(String) }
+    @Published private(set) var sealState: SealState = .unneeded
+    private var sealWork: DispatchWorkItem?
+    private var sealGeneration = UUID()
+    private var sealInFlight = false
+    private var sealQueue: [(Double, String?, (Bool, String) -> Void)] = []
+    var sealPending: Bool { sealState == .pending }
+    /// Something privileged depends on the seal and it is not current.
+    var sealNeedsAttention: Bool { sealState != .sealed && sealState != .unneeded }
+    var sealMessage: String {
+        switch sealState {
+        case .sealed, .unneeded: return ""
+        case .pending: return L("seal.pending")
+        case .paused: return L("seal.paused")
+        case .failed(let message): return String(format: L("seal.error"), message)
+        }
+    }
+    /// sudo, administrator prompts or lock-screen unlock verify against the root seal.
+    var sealNeeded: Bool {
+        Status.enrolled && (Uninstaller.systemIntegrationInstalled || Settings.shared.screenUnlockEnabled)
+    }
+    static let sealPath = "/Library/Application Support/Mugshot/enrollment-seal.plist"
+    /// Threshold the engine applies to privileged checks: never below 0.36, and the
+    /// installer stores at least 0.30 (see SystemInstaller.seal).
+    static let privilegedFloor = 0.36
+    static func sealedThreshold(_ configured: Double) -> Double {
+        min(0.9, max(0.30, configured == 0 ? privilegedFloor : configured))
+    }
+    private func enrollmentHash() throws -> String {
+        let data = try Data(contentsOf: URL(fileURLWithPath: Paths.supportDir + "/embeddings.npy"))
+        return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    }
+    /// This user's entry in the root seal, or nil when there is no trustworthy seal.
+    static func sealEntry() -> [String: Any]? {
+        var info = stat()
+        guard lstat(sealPath, &info) == 0, info.st_uid == 0, info.st_mode & S_IFMT == S_IFREG,
+              info.st_mode & 0o022 == 0, info.st_size <= 1 << 20,
+              let data = FileManager.default.contents(atPath: sealPath),
+              let entries = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any]
+        else { return nil }
+        return entries[String(getuid())] as? [String: Any]
+    }
+
+    func refreshSealState() {
+        let needed = sealNeeded
+        var stale = false
+        var failure: String?
+        var info = stat()
+        if !Status.enrolled {
+            stale = true   // nothing to seal yet: only `unneeded` can follow
+        } else if lstat(Self.sealPath, &info) != 0 {
+            stale = true
+        } else if info.st_uid != 0 || info.st_mode & S_IFMT != S_IFREG || info.st_mode & 0o022 != 0 {
+            failure = L("seal.invalid")
+        } else if let entry = Self.sealEntry() {
+            let digest = try? enrollmentHash()
+            let configured = Self.sealedThreshold(UserDefaults.standard.double(forKey: "faceid.threshold"))
+            let camera = Cameras.sealedID(index: Settings.shared.cameraIndex)
+            stale = digest == nil || entry["sha256"] as? String != digest ||
+                entry["liveness"] as? Bool != Settings.shared.parallax ||
+                entry["camera"] as? String != camera ||
+                entry["peerRequired"] as? Bool != UserDefaults.standard.bool(forKey: "peer.required") ||
+                (entry["minThreshold"] as? Double).map { abs(configured - $0) > 0.005 } != false
+            // The engine treats a peer requirement without a paired key as unsealed.
+            if entry["peerRequired"] as? Bool == true && entry["peerKey"] as? String == nil {
+                failure = L("seal.peer.missing")
+            }
+        } else if FileManager.default.isReadableFile(atPath: Self.sealPath) {
+            stale = true   // readable seal without an entry for this account
+        } else {
+            failure = L("seal.invalid")
+        }
+        if sealInFlight { sealState = .pending }
+        else if let failure { sealState = needed ? .failed(failure) : .unneeded }
+        else if !stale { sealState = .sealed }
+        else { sealState = needed ? .paused : .unneeded }
+        NotificationCenter.default.post(name: Self.sealChanged, object: nil)
+    }
+
+    /// One line for the Test button: whether privileged checks would trust this seal.
+    var sealSummary: String {
+        if Paths.bundled && !InstallIntegrity.isProtected() { return L("test.seal.untrusted") }
+        return sealState == .sealed ? L("test.seal.sealed") : L("test.seal.unsealed")
+    }
+
+    func scheduleSeal(threshold: Double = UserDefaults.standard.double(forKey: "faceid.threshold")) {
+        refreshSealState()
+        sealWork?.cancel()
+        // Changing a setting with nothing privileged set up must not ask for a password.
+        guard sealNeeded else { return }
+        let work = DispatchWorkItem { self.sealEnrollment(threshold: threshold == 0 ? Self.privilegedFloor : threshold) { _, _ in } }
+        sealWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6, execute: work)
+    }
+
+    /// Maps the installer's report (English, for the CLI) to a localized sentence.
+    static func localizedSealFailure(_ report: String) -> String {
+        let table: [(String, String)] = [
+            ("peer approval requires a paired Mac", "seal.err.peer-missing"),
+            ("invalid peer key", "seal.err.peer-key"),
+            ("enrollment changed", "seal.err.changed"),
+            ("enrollment", "seal.err.enrollment"),
+            ("seal authorization denied", "seal.err.denied"),
+            ("invalid authorization", "seal.err.denied"),
+            ("missing caller", "seal.err.denied"),
+            ("prepare seal", "seal.err.prepare"),
+            ("invalid seal user or threshold", "seal.err.invalid"),
+            ("seal", "seal.err.write"),
+        ]
+        let failures = report.split(separator: "\n").filter { $0.hasPrefix("error: ") }
+        for line in failures {
+            if let key = table.first(where: { line.contains($0.0) })?.1 { return L(key) }
+        }
+        let detail = failures.map { String($0.dropFirst("error: ".count)) }.joined(separator: "\n")
+        return detail.isEmpty ? report : detail
+    }
+
+    func sealEnrollment(threshold: Double, peerKey: String? = nil, completion: @escaping (Bool, String) -> Void) {
+        if sealInFlight { sealQueue.append((threshold, peerKey, completion)); return }
+        sealWork?.cancel()
+        // An explicit seal reads every current setting: a debounced or queued request
+        // that finds the seal already current must not ask for the password again.
+        if peerKey == nil {
+            refreshSealState()
+            if sealState == .sealed {
+                completion(true, "")
+                if !sealQueue.isEmpty {
+                    let next = sealQueue.removeFirst()
+                    sealEnrollment(threshold: next.0, peerKey: next.1, completion: next.2)
+                }
+                return
+            }
+        }
+        sealInFlight = true
+        let liveness = Settings.shared.parallax
+        let peerRequired = UserDefaults.standard.bool(forKey: "peer.required")
+        let generation = UUID(); sealGeneration = generation
+        sealState = .pending
+        NotificationCenter.default.post(name: Self.sealChanged, object: nil)
+        let finish: (Bool, String) -> Void = { ok, report in
+            guard self.sealInFlight, self.sealGeneration == generation else { return }
+            let message = ok ? report : Self.localizedSealFailure(report)
+            self.sealInFlight = false
+            self.refreshSealState()
+            if !ok && message != L("seal.paused") { self.sealState = .failed(message) }
+            NotificationCenter.default.post(name: Self.sealChanged, object: nil)
+            completion(ok && self.sealState == .sealed, message)
+            if !self.sealQueue.isEmpty {
+                let next = self.sealQueue.removeFirst()
+                self.sealEnrollment(threshold: next.0, peerKey: next.1, completion: next.2)
+            }
+        }
+        withHelper({ done in self.call({ $0.prepareSeal(withReply: $1) }, done) }, needsApproval: L("seal.needs.helper")) { ok, message in
+            guard ok else { finish(false, message); return }
+            DispatchQueue.global(qos: .userInitiated).async {
+                var auth: AuthorizationRef?
+                guard AuthorizationCreate(nil, nil, [], &auth) == errAuthorizationSuccess, let auth else {
+                    DispatchQueue.main.async { finish(false, L("seal.auth.unavailable")) }; return
+                }
+
+                let expected: String
+                do { expected = try self.enrollmentHash() }
+                catch {
+                    AuthorizationFree(auth, [.destroyRights])
+                    DispatchQueue.main.async { finish(false, error.localizedDescription) }; return
+                }
+                let status = "us.myong.mugshot.seal".withCString { name in
+                    L("seal.reason").withCString { prompt in
+                        kAuthorizationEnvironmentPrompt.withCString { key in
+                            var item = AuthorizationItem(name: name, valueLength: 0, value: nil, flags: 0)
+                            var env = AuthorizationItem(name: key, valueLength: strlen(prompt), value: UnsafeMutableRawPointer(mutating: prompt), flags: 0)
+                            return withUnsafeMutablePointer(to: &item) { ip in
+                                withUnsafeMutablePointer(to: &env) { ep in
+                                    var rights = AuthorizationRights(count: 1, items: ip)
+                                    var environment = AuthorizationEnvironment(count: 1, items: ep)
+                                    return AuthorizationCopyRights(auth, &rights, &environment,
+                                        [.interactionAllowed, .extendRights, .preAuthorize], nil)
+                                }
+                            }
+                        }
+                    }
+                }
+                var form = AuthorizationExternalForm()
+                guard status == errAuthorizationSuccess, AuthorizationMakeExternalForm(auth, &form) == errAuthorizationSuccess else {
+                    AuthorizationFree(auth, [.destroyRights])
+                    DispatchQueue.main.async { finish(false, L("seal.paused")) }; return
+                }
+                let data = withUnsafeBytes(of: &form) { Data($0) }
+                DispatchQueue.main.async {
+                    self.call({ $0.sealEnrollment(authorization: data, threshold: threshold, liveness: liveness, peerRequired: peerRequired, peerKey: peerKey, camera: Cameras.sealedID(index: Settings.shared.cameraIndex) ?? "", expectedSHA256: expected, reply: $1) }) { ok, message in
+                        AuthorizationFree(auth, [.destroyRights])
+                        finish(ok, message)
+                    }
+                }
+            }
+        }
+    }
+
+    private let plistName = "us.myong.mugshot.Helper.plist"
     private var service: SMAppService { SMAppService.daemon(plistName: plistName) }
 
     var isEnabled: Bool { service.status == .enabled }
@@ -52,7 +255,7 @@ final class HelperManager {
                 case .requiresApproval:
                     openApproval()
                     return .needsApproval
-                default: return .failed("statut inattendu : \(service.status.rawValue)")
+                default: return .failed(String(format: L("helper.status.unexpected"), service.status.rawValue))
                 }
             } catch {
                 if service.status == .requiresApproval {
@@ -81,7 +284,7 @@ final class HelperManager {
                 openApproval()
                 return .needsApproval
             default:
-                return .failed("statut inattendu : \(service.status.rawValue)")
+                return .failed(String(format: L("helper.status.unexpected"), service.status.rawValue))
             }
         } catch {
             if service.status == .requiresApproval {
@@ -139,20 +342,89 @@ final class HelperManager {
                       _ done: @escaping (Bool, String) -> Void) {
         let c = newConnection()
         let proxy = c.remoteObjectProxyWithErrorHandler { err in
-            DispatchQueue.main.async { done(false, "Connexion au helper : \(err.localizedDescription)") }
+            DispatchQueue.main.async { c.invalidate(); done(false, String(format: L("helper.connection.error"), err.localizedDescription)) }
         } as? MugshotHelperProtocol
-        guard let proxy else { done(false, "Proxy XPC indisponible."); return }
+        guard let proxy else { done(false, L("helper.proxy.unavailable")); return }
         invoke(proxy) { ok, msg in
             DispatchQueue.main.async { c.invalidate(); done(ok, msg) }
         }
     }
 
     /// Active sudo via le daemon root. `done` appelé sur le main thread.
+    /// Asks an administrator to confirm (system prompt; blocking, call off the main thread) and
+    /// returns the external form the helper re-checks, plus the ref to free after the call.
+    private func adminConfirmation() -> (AuthorizationRef, Data)? {
+        var auth: AuthorizationRef?
+        guard AuthorizationCreate(nil, nil, [], &auth) == errAuthorizationSuccess, let auth else { return nil }
+        let status = "us.myong.mugshot.seal".withCString { name -> OSStatus in
+            var item = AuthorizationItem(name: name, valueLength: 0, value: nil, flags: 0)
+            return withUnsafeMutablePointer(to: &item) { ip in
+                var rights = AuthorizationRights(count: 1, items: ip)
+                return AuthorizationCopyRights(auth, &rights, nil, [.interactionAllowed, .extendRights, .preAuthorize], nil)
+            }
+        }
+        var form = AuthorizationExternalForm()
+        guard status == errAuthorizationSuccess, AuthorizationMakeExternalForm(auth, &form) == errAuthorizationSuccess else {
+            AuthorizationFree(auth, [.destroyRights]); return nil
+        }
+        return (auth, withUnsafeBytes(of: &form) { Data($0) })
+    }
     func enableSudo(_ done: @escaping (Bool, String) -> Void) {
-        call({ $0.enableSudo(withReply: $1) }, done)
+        // The seal right must exist before the system can prompt for it.
+        call({ $0.prepareSeal(withReply: $1) }) { ok, message in
+            guard ok else { done(false, message); return }
+            DispatchQueue.global(qos: .userInitiated).async {
+                guard let (auth, data) = self.adminConfirmation() else {
+                    DispatchQueue.main.async { done(false, L("seal.auth.unavailable")) }; return
+                }
+                DispatchQueue.main.async {
+                    self.call({ $0.enableSudo(authorization: data, withReply: $1) }) { ok, message in
+                        AuthorizationFree(auth, [.destroyRights])
+                        done(ok, message)
+                    }
+                }
+            }
+        }
+    }
+    /// Settings › System Components: install (after an administrator confirms) or remove one part.
+    func setComponent(_ component: Int, enabled: Bool, _ done: @escaping (Bool, String) -> Void) {
+        guard enabled else {
+            call({ $0.setComponent(component, enabled: false, authorization: Data(), withReply: $1) }, done)
+            return
+        }
+        call({ $0.prepareSeal(withReply: $1) }) { ok, message in
+            guard ok else { done(false, message); return }
+            DispatchQueue.global(qos: .userInitiated).async {
+                guard let (auth, data) = self.adminConfirmation() else {
+                    DispatchQueue.main.async { done(false, L("seal.auth.unavailable")) }; return
+                }
+                DispatchQueue.main.async {
+                    self.call({ $0.setComponent(component, enabled: true, authorization: data, withReply: $1) }) { ok, message in
+                        AuthorizationFree(auth, [.destroyRights])
+                        done(ok, message)
+                    }
+                }
+            }
+        }
     }
     func disableSudo(_ done: @escaping (Bool, String) -> Void) {
         call({ $0.disableSudo(withReply: $1) }, done)
+    }
+    /// Désinstallation : sudo, écran verrouillé, plugin d'autorisation, puis reçus du paquet.
+    func uninstallSystem(_ done: @escaping (Bool, String) -> Void) {
+        disableSudo { ok, message in
+            guard ok else { done(ok, message); return }
+            self.call({ $0.finishUninstall(withReply: $1) }) { finished, detail in
+                // A failed final step (e.g. rights still wrapped) must stop the uninstall.
+                done(finished, finished ? message : message + "\n" + detail)
+            }
+        }
+    }
+
+    /// Seulement l'étape finale (sceau, droit de scellement, reçus) : pour qui n'avait
+    /// activé que le déverrouillage de l'écran, sans sudo ni invites administrateur.
+    func finishUninstall(_ done: @escaping (Bool, String) -> Void) {
+        call({ $0.finishUninstall(withReply: $1) }, done)
     }
 
     /// Le helper a-t-il le droit d'écrire dans /etc/pam.d ? Ne modifie rien.
@@ -168,13 +440,14 @@ final class HelperManager {
     /// semblaient ne rien faire. Passer par ici garantit qu'on l'enregistre au besoin,
     /// et que l'appelant reçoit un motif exploitable au lieu d'une erreur de connexion.
     func withHelper(_ action: @escaping (@escaping (Bool, String) -> Void) -> Void,
+                    needsApproval: String = L("uninstall.needs.helper"),
                     _ done: @escaping (Bool, String) -> Void) {
         guard !isEnabled else { action(done); return }
         switch ensureRegistered() {
         case .enabled:
             action(done)
         case .needsApproval:
-            done(false, L("uninstall.needs.helper"))
+            done(false, needsApproval)
         case .failed(let message):
             done(false, message)
         }
@@ -186,12 +459,12 @@ final class HelperManager {
         let proxy = c.remoteObjectProxyWithErrorHandler { err in
             DispatchQueue.main.async {
                 c.invalidate()
-                done(false, "Connexion au helper : \(err.localizedDescription)")
+                done(false, String(format: L("helper.connection.error"), err.localizedDescription))
             }
         } as? MugshotHelperProtocol
         guard let proxy else {
             c.invalidate()
-            done(false, "Proxy XPC indisponible.")
+            done(false, L("helper.proxy.unavailable"))
             return
         }
         proxy.version { version in
@@ -199,8 +472,8 @@ final class HelperManager {
                 c.invalidate()
                 done(version == kMugshotHelperVersion,
                      version == kMugshotHelperVersion
-                        ? "helper v\(version) joignable"
-                        : "version helper incompatible : \(version)")
+                        ? String(format: L("helper.version.reachable"), version)
+                        : String(format: L("helper.version.incompatible"), version))
             }
         }
     }

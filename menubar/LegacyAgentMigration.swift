@@ -9,14 +9,23 @@ enum LegacyAgentMigration {
         let output: String
     }
 
+    static let legacyPlist = NSString(string: "~/Library/LaunchAgents/com.lorenzo.faceid.plist").expandingTildeInPath
+
     static func retire(
         service: String = "gui/\(getuid())/com.lorenzo.faceid",
-        run: ([String]) throws -> CommandResult = launchctl
+        plist: String = legacyPlist,
+        run: ([String]) throws -> CommandResult = launchctl,
+        exists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) }
     ) throws {
         // Persist this before stopping KeepAlive: bootout alone would leave the
         // conflicting Python engine free to return at the next login.
         let disabled = try run(["disable", service])
-        guard disabled.status == 0 else {
+        if disabled.status != 0 {
+            // Fatal only when a legacy job could actually compete: loaded now, or able to
+            // load at the next login. Without one there is nothing to retire, and refusing
+            // here kept the engine from ever starting.
+            let loaded = try run(["print", service]).status == 0
+            guard loaded || exists(plist) else { return }
             throw failure("disable", service: service, result: disabled)
         }
 

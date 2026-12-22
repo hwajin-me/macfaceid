@@ -18,7 +18,7 @@ swiftc -swift-version 5 -module-cache-path "$STAGE/cache" \
   menubar/LockScreenSetup.swift tests/lock_screen_setup.swift \
   -framework SwiftUI -framework AVFoundation -o "$STAGE/setup"
 "$STAGE/setup"
-python3 tests/test_package_setup.py
+bash tests/native/run-all.sh package_setup
 swiftc -swift-version 5 -module-cache-path "$STAGE/cache" \
   menubar/LoginPasswordStore.swift tests/keychain_readiness.swift \
   -framework Security -framework OpenDirectory -o "$STAGE/keychain"

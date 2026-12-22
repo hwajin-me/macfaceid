@@ -3,6 +3,7 @@
 // vraie attribution système (pas d'authtrampoline) → l'écriture /etc/pam.d passe.
 // N'accepte QUE les connexions d'un client signé comme nous (CodesignCheck).
 import Foundation
+import Security
 
 /// Chemin de l'exécutable du helper, fiable même lancé par launchd.
 func helperExecutablePath() -> String {
@@ -25,12 +26,14 @@ func resourcesDir() -> URL {
 final class HelperDelegate: NSObject, NSXPCListenerDelegate, MugshotHelperProtocol {
     // Auto-arrêt après inactivité : un process root ne doit pas traîner, ET ça permet
     // qu'un nouvel octroi TCC (Accès complet au disque) soit pris en compte au relancement.
-    private let idleQueue = DispatchQueue(label: "com.lorenzo.Mugshot.Helper.idle")
+    private let idleQueue = DispatchQueue(label: "us.myong.mugshot.Helper.idle")
     private var idleWork: DispatchWorkItem?
+    /// Operations in flight: the idle exit must never interrupt an install.
+    private var busy = 0
     private func resetIdle() {
         idleQueue.async {
             self.idleWork?.cancel()
-            let w = DispatchWorkItem { exit(0) }
+            let w = DispatchWorkItem { if self.busy == 0 { exit(0) } else { self.resetIdle() } }
             self.idleWork = w
             self.idleQueue.asyncAfter(deadline: .now() + 20, execute: w)
         }
@@ -41,6 +44,16 @@ final class HelperDelegate: NSObject, NSXPCListenerDelegate, MugshotHelperProtoc
             NSLog("MugshotHelper: connexion refusée (signature client invalide)")
             return false
         }
+        // The PID check above is racy (PID reuse). For signed builds the connection
+        // itself enforces the identity on the client's audit token for every message:
+        // the Mugshot app identifier, signed by the helper's own leaf certificate.
+        // A root helper without a certificate cannot bind the client identity: refuse rather than
+        // rely on the PID alone (installs refuse ad hoc builds anyway).
+        guard let leaf = SystemInstaller.ownLeafRequirement() else {
+            NSLog("MugshotHelper: connexion refusée (helper sans certificat)")
+            return false
+        }
+        c.setCodeSigningRequirement("identifier \"us.myong.mugshot\" and " + leaf)
         c.exportedInterface = NSXPCInterface(with: MugshotHelperProtocol.self)
         c.exportedObject = self
         c.resume()
@@ -48,26 +61,122 @@ final class HelperDelegate: NSObject, NSXPCListenerDelegate, MugshotHelperProtoc
         return true
     }
 
-    private func runScript(_ name: String, reply: @escaping (Bool, String) -> Void) {
-        let script = resourcesDir().appendingPathComponent("scripts/\(name)").path
-        guard FileManager.default.fileExists(atPath: script) else {
-            reply(false, "script introuvable : \(script)"); return
+    /// Same compiled installer as `mugshotctl` and the package: no shell script.
+    private func perform(_ body: (InstallerPaths, InstallReport) -> Void, reply: @escaping (Bool, String) -> Void) {
+        idleQueue.sync { busy += 1 }
+        defer {
+            idleQueue.sync { busy -= 1 }
+            resetIdle()
         }
-        let p = Process()
-        p.executableURL = URL(fileURLWithPath: "/bin/bash")
-        p.arguments = [script]
-        let pipe = Pipe(); p.standardOutput = pipe; p.standardError = pipe
-        do { try p.run() } catch { reply(false, "\(error)"); return }
-        p.waitUntilExit()
-        let out = String(data: pipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
-        reply(p.terminationStatus == 0, out.trimmingCharacters(in: .whitespacesAndNewlines))
+        let report = InstallReport()
+        body(InstallerPaths(resources: resourcesDir()), report)
+        reply(report.ok, report.text)
     }
 
-    func enableSudo(withReply reply: @escaping (Bool, String) -> Void) {
-        runScript("pam-install-root.sh", reply: reply)
+    /// sudo, screen lock and administrator prompts (authorization plugin).
+    func prepareSeal(withReply reply: @escaping (Bool, String) -> Void) {
+        perform({ _, report in
+            if SystemInstaller.prepareSealRight() != errAuthorizationSuccess { report.fail("cannot prepare seal authorization") }
+        }, reply: reply)
+    }
+
+    func sealEnrollment(authorization: Data, threshold: Double, liveness: Bool, peerRequired: Bool, peerKey: String?, camera: String?, expectedSHA256: String, reply: @escaping (Bool, String) -> Void) {
+        guard let uid = NSXPCConnection.current()?.effectiveUserIdentifier else { reply(false, "missing caller"); return }
+        perform({ _, report in
+            guard authorization.count == MemoryLayout<AuthorizationExternalForm>.size else { return report.fail("invalid authorization") }
+            var form = AuthorizationExternalForm()
+            _ = withUnsafeMutableBytes(of: &form) { authorization.copyBytes(to: $0) }
+            var auth: AuthorizationRef?
+            guard AuthorizationCreateFromExternalForm(&form, &auth) == errAuthorizationSuccess, let auth else {
+                return report.fail("invalid authorization")
+            }
+            defer { AuthorizationFree(auth, [.destroyRights]) }
+            guard SystemInstaller.prepareSealRight() == errAuthorizationSuccess else { return report.fail("cannot prepare seal right") }
+            let status = SystemInstaller.sealRight.withCString { name -> OSStatus in
+                var item = AuthorizationItem(name: name, valueLength: 0, value: nil, flags: 0)
+                return withUnsafeMutablePointer(to: &item) { pointer in
+                    var rights = AuthorizationRights(count: 1, items: pointer)
+                    return AuthorizationCopyRights(auth, &rights, nil, [.extendRights], nil)
+                }
+            }
+            guard status == errAuthorizationSuccess else { return report.fail("seal authorization denied") }
+            SystemInstaller.seal(uid: uid, threshold: threshold, liveness: liveness, peerRequired: peerRequired, peerKey: peerKey, camera: camera, expectedSHA256: expectedSHA256, report: report)
+        }, reply: reply)
+    }
+
+    /// The caller proved an administrator confirmed this change (the seal right is
+    /// authenticate-admin-nonshared). Turning Face ID on for sudo and admin prompts changes every
+    /// user's authentication, so it needs one; turning it off only restores the native prompts.
+    private func adminConfirmed(_ authorization: Data, report: InstallReport) -> Bool {
+        guard authorization.count == MemoryLayout<AuthorizationExternalForm>.size else {
+            report.fail("invalid authorization"); return false
+        }
+        var form = AuthorizationExternalForm()
+        _ = withUnsafeMutableBytes(of: &form) { authorization.copyBytes(to: $0) }
+        var auth: AuthorizationRef?
+        guard AuthorizationCreateFromExternalForm(&form, &auth) == errAuthorizationSuccess, let auth else {
+            report.fail("invalid authorization"); return false
+        }
+        defer { AuthorizationFree(auth, [.destroyRights]) }
+        guard SystemInstaller.prepareSealRight() == errAuthorizationSuccess else {
+            report.fail("cannot prepare seal right"); return false
+        }
+        let status = SystemInstaller.sealRight.withCString { name -> OSStatus in
+            var item = AuthorizationItem(name: name, valueLength: 0, value: nil, flags: 0)
+            return withUnsafeMutablePointer(to: &item) { pointer in
+                var rights = AuthorizationRights(count: 1, items: pointer)
+                return AuthorizationCopyRights(auth, &rights, nil, [.extendRights], nil)
+            }
+        }
+        guard status == errAuthorizationSuccess else { report.fail("administrator confirmation denied"); return false }
+        return true
+    }
+
+    func enableSudo(authorization: Data, withReply reply: @escaping (Bool, String) -> Void) {
+        perform({ paths, report in
+            guard self.adminConfirmed(authorization, report: report) else { return }
+            SystemInstaller.installSudo(paths, report: report)
+            if report.ok { SystemInstaller.installAuthorization(paths, report: report) }
+        }, reply: reply)
+    }
+    func setComponent(_ component: Int, enabled: Bool, authorization: Data, withReply reply: @escaping (Bool, String) -> Void) {
+        perform({ paths, report in
+            guard component == 1 || component == 2 else { return report.fail("unknown component") }
+            if enabled {
+                guard self.adminConfirmed(authorization, report: report) else { return }
+                if component == 1 { SystemInstaller.installSudo(paths, report: report) }
+                else { SystemInstaller.installAuthorization(paths, report: report) }
+            } else if component == 1 {
+                SystemInstaller.uninstallSudo(paths, report: report)
+            } else {
+                SystemInstaller.uninstallAuthorization(paths, report: report)
+            }
+        }, reply: reply)
     }
     func disableSudo(withReply reply: @escaping (Bool, String) -> Void) {
-        runScript("pam-uninstall-root.sh", reply: reply)
+        perform({ paths, report in
+            SystemInstaller.uninstallAuthorization(paths, report: report)
+            SystemInstaller.uninstallSudo(paths, report: report)
+        }, reply: reply)
+    }
+    func finishUninstall(withReply reply: @escaping (Bool, String) -> Void) {
+        perform({ paths, report in
+            guard SystemInstaller.wrappedRights(paths).isEmpty, !SystemInstaller.pamStillReferencesModule(paths) else {
+                return report.fail("administrator rights are still wrapped")
+            }
+            Guard.remove(paths)  // its binary lives in the state directory
+            try? FileManager.default.removeItem(atPath: paths.stateDir)
+            SystemInstaller.removeSealRight()
+            for receipt in ["us.myong.mugshot.app", "us.myong.mugshot.sudo"] {
+                let forget = Process()
+                forget.executableURL = URL(fileURLWithPath: "/usr/sbin/pkgutil")
+                forget.arguments = ["--forget", receipt]
+                forget.standardOutput = FileHandle.nullDevice
+                forget.standardError = FileHandle.nullDevice
+                if (try? forget.run()) != nil { forget.waitUntilExit() }
+            }
+            report.note("package receipts forgotten")
+        }, reply: reply)
     }
     func version(withReply reply: @escaping (String) -> Void) {
         reply(kMugshotHelperVersion)

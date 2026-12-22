@@ -30,7 +30,7 @@ struct CodesignCheck {
         // Les builds locaux ad-hoc n'ont aucun certificat à comparer. On limite
         // alors le client au binaire principal attendu, dans le même bundle .app
         // que ce helper, après validation cryptographique des deux Mach-O ci-dessus.
-        guard identifier(from: peerInfo) == "com.lorenzo.Mugshot",
+        guard identifier(from: peerInfo) == "us.myong.mugshot",
               let ownExecutable = executableURL(from: ownInfo),
               let peerExecutable = executableURL(from: peerInfo),
               ownExecutable.lastPathComponent == "MugshotHelper",

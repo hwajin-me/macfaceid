@@ -1,0 +1,41 @@
+import Foundation
+
+final class Log {
+    static let shared = Log()
+    private let lock = NSLock()
+    private let path: URL
+    init(path: URL = Config.paths.log) { self.path = path }
+    func write(_ message: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        let line = "[faceid] " + message
+        FileHandle.standardOutput.write(Data((line + "\n").utf8))
+        do {
+            try FileManager.default.createDirectory(
+                at: path.deletingLastPathComponent(), withIntermediateDirectories: true)
+            if let size = try FileManager.default.attributesOfItem(atPath: path.path)[.size] as? NSNumber,
+                size.intValue > 2 * 1024 * 1024
+            {
+                let backup = URL(fileURLWithPath: path.path + ".1")
+                if FileManager.default.fileExists(atPath: backup.path) {
+                    try FileManager.default.removeItem(at: backup)
+                }
+                try FileManager.default.moveItem(at: path, to: backup)
+            }
+        } catch {}
+        let formatter = DateFormatter()
+        formatter.dateFormat = "HH:mm:ss"
+        let data = Data((formatter.string(from: Date()) + " " + line + "\n").utf8)
+        if !FileManager.default.fileExists(atPath: path.path) {
+            FileManager.default.createFile(atPath: path.path, contents: nil)
+        }
+        if let h = try? FileHandle(forWritingTo: path) {
+            defer { try? h.close() }
+            do {
+                try h.seekToEnd()
+                try h.write(contentsOf: data)
+            } catch {}
+        }
+    }
+    static func log(_ message: String) { shared.write(message) }
+}

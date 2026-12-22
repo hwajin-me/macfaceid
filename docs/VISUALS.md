@@ -13,7 +13,6 @@ face recognition or demonstrate the security of an authentication attempt.
 | Enrollment | `menubar/Onboarding.swift` |
 | Main window | `menubar/SettingsView.swift` |
 | Lock-screen setup | `menubar/LockScreenSetup.swift` |
-| Authentication choices | `helpers/auth-modal.swift` |
 | English labels | `i18n/en.lproj/Localizable.strings` |
 
 The Fusion illustration follows the native 296 pt width, 64 pt glyph, 112 pt
@@ -38,11 +37,11 @@ not to this wallpaper. Mugshot is an independent project.
 From the repository root:
 
 ```bash
-python3 -m http.server 8768 --bind 127.0.0.1
+open docs/preview/index.html
 ```
 
-Open <http://127.0.0.1:8768/docs/preview/>. Scene buttons switch between Terminal,
-lock screen, enrollment, settings, setup and the choice panel. Replay or pause the
+The page opens from disk; no server is needed. Scene buttons switch between Terminal,
+lock screen, enrollment, settings and setup. Replay or pause the
 animation, scrub its time, choose the password fallback, or hide the camera notch.
 Reduced-motion preferences pause the initial animation; explicit replay is available.
 

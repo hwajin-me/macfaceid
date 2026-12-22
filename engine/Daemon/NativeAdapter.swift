@@ -1,0 +1,148 @@
+import Darwin
+import Foundation
+
+final class NativeDaemonCapture: DaemonCapture {
+    let camera: Camera
+    let engine: FaceEngine
+    let policy: DaemonPolicy
+    let privileged: Bool
+    private var previous: FrameSignature?
+    private var spoofFrame = 0
+    init(policy: DaemonPolicy, privileged: Bool) throws {
+        self.policy = policy
+        self.privileged = privileged
+        engine = try SharedFaceEngine.get(privileged: privileged)
+        camera = try Camera(
+            index: privileged ? nil : Config.cameraIndex, uniqueID: policy.camera, privileged: privileged)
+        camera.start()
+    }
+    func next() throws -> DaemonObservation? { try next(warmingUp: false) }
+    func next(warmingUp: Bool) throws -> DaemonObservation? {
+        guard let image = camera.read(timeout: 0.05) else { return nil }
+        // A real sensor never repeats a frame byte for byte: a frozen or replayed still stream is
+        // dropped (no observation), so the scan times out instead of matching it.
+        let signature = FrameSignature(image)
+        defer { previous = signature }
+        if let previous, previous == signature { return nil }
+        let brightness = signature.mean
+        if warmingUp { return DaemonObservation(score: -1, brightness: brightness) }
+        let faces = engine.detect(image, threshold: privileged ? 0.7 : Config.detectConfidence)
+        let requireSingle = policy.liveness || (!privileged && Config.gazeEnabled)
+        guard !requireSingle || faces.count == 1, let face = FaceEngine.largestFace(faces) else {
+            return DaemonObservation(
+                score: -1, brightness: brightness, singleFace: false, anyFace: !faces.isEmpty)
+        }
+        guard min(face.values[2], face.values[3]) >= (privileged ? 80 : Config.minFaceSize) else {
+            return DaemonObservation(score: -1, brightness: brightness, largeEnough: false)
+        }
+        let vector = engine.feature(image, face: face)
+        let bucket = Robustness.lightingBucket(brightness)
+        let score =
+            vector.count == 128
+            ? Robustness.match(vector, enrolled: policy.enrolled, bucket: bucket, adaptive: !privileged) : -1
+        return DaemonObservation(
+            score: score, brightness: brightness,
+            attentive: privileged || !Config.gazeEnabled ? true : Attention.attentive(image, face),
+            occluded: Robustness.occlusionReason(face) != nil,
+            parallax: policy.liveness ? Parallax.sample(image, face) : nil,
+            spoof: policy.liveness ? spoofReading(image, face) : nil,
+            learn: privileged
+                ? nil : { Robustness.learn(vector, enrolled: self.policy.enrolled, bucket: bucket) })
+    }
+    /// Glare every frame (about 2 ms); rectangles every third frame (Vision, about 10 ms).
+    private func spoofReading(_ image: BGRImage, _ face: FaceRow) -> SpoofReading {
+        spoofFrame += 1
+        let box = face.rect
+        return SpoofReading(glare: Spoof.glare(image, face: box, eyes: Array(face.landmarks.prefix(2))),
+                            rectangles: spoofFrame % 3 == 0 ? Spoof.rectangles(image, face: box) : [],
+                            face: box)
+    }
+    func close() { camera.stop() }
+}
+
+extension Daemon {
+    private static func protectedAssets() -> Bool {
+        guard Config.paths.isProtectedInstall() else { return false }
+        let roots = [Config.paths.helpersDirectory, Config.paths.modelsDirectory, Config.paths.i18nDirectory]
+        for root in roots {
+            guard let items = FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil) else {
+                return false
+            }
+            for case let path as URL in items {
+                var info = stat()
+                guard lstat(path.path, &info) == 0, info.st_uid == 0, info.st_mode & 0o022 == 0,
+                    info.st_mode & S_IFMT != S_IFLNK
+                else { return false }
+            }
+        }
+        return true
+    }
+    static func native() -> Daemon {
+        let gate = PeerGate()
+        return Daemon(
+            dependencies: DaemonDependencies(
+                protectedInstall: { protectedAssets() },
+                snapshot: {
+                    let s = try Seal().snapshot(required: true)
+                    return DaemonPolicy(
+                        enrolled: s.enrolled, threshold: max(0.36, s.threshold), liveness: s.liveness,
+                        peerRequired: s.peerRequired, peerKey: s.peerKey, camera: s.camera)
+                },
+                userPolicy: {
+                    let rows = try NPY.read(Data(contentsOf: Config.embeddingsPath))
+                    Log.log("\(rows.count) vecteurs enrôlés chargés.")
+                    guard rows.allSatisfy({ $0.count == 128 && $0.allSatisfy(\.isFinite) }) else {
+                        throw CoreError.invalid("enrollment")
+                    }
+                    return DaemonPolicy(
+                        enrolled: rows, threshold: Config.cosineThreshold, liveness: Config.parallaxEnabled,
+                        peerRequired: Config.flag("FACEID_PEER_REQUIRED", false))
+                },
+                capture: { try NativeDaemonCapture(policy: $0, privileged: $1) },
+                turn: Parallax.turn,
+                peer: { gate.approve(key: $0, purpose: $1, budget: $2) },
+                helperDirectory: Config.paths.helpersDirectory))
+    }
+}
+
+/// One warmed FaceEngine for the daemon's lifetime: loading the four Core ML models and their
+/// first predictions per request cost most of the 4.5 s lock-screen budget. A privileged request
+/// only uses an engine whose models were loaded while the install was protected (root-owned).
+enum SharedFaceEngine {
+    private static let lock = NSLock()
+    private static var engine: FaceEngine?
+    private static var loadedProtected = false
+    static func get(privileged: Bool) throws -> FaceEngine {
+        lock.lock()
+        defer { lock.unlock() }
+        if let engine, !privileged || loadedProtected { return engine }
+        let protected = Config.paths.isProtectedInstall()
+        let fresh = try FaceEngine(modelsDirectory: Config.paths.modelsDirectory)
+        try? fresh.warmUp()
+        engine = fresh
+        loadedProtected = protected
+        return fresh
+    }
+    /// Called once when the daemon starts listening, off the accept loop.
+    static func preload() {
+        DispatchQueue.global(qos: .userInitiated).async {
+            do { _ = try get(privileged: Config.paths.isProtectedInstall()) } catch {
+                Log.log("préchargement du moteur impossible: \(error)")
+            }
+        }
+    }
+}
+
+/// Every 97th byte of a frame (about 9,500 samples at 640x480): enough to tell a live sensor's
+/// noise from a repeated frame, and to estimate brightness, without touching every pixel.
+struct FrameSignature: Equatable {
+    let samples: [UInt8]
+    init(_ image: BGRImage) {
+        samples = image.pixels.withUnsafeBufferPointer { p in
+            Swift.stride(from: 0, to: p.count, by: 97).map { p[$0] }
+        }
+    }
+    var mean: Float {
+        samples.isEmpty ? 0 : Float(samples.reduce(0) { $0 + Int($1) }) / Float(samples.count)
+    }
+}

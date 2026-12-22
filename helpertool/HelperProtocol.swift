@@ -5,10 +5,16 @@ import Foundation
 
 @objc(MugshotHelperProtocol)
 public protocol MugshotHelperProtocol {
+    func prepareSeal(withReply reply: @escaping (Bool, String) -> Void)
+    func sealEnrollment(authorization: Data, threshold: Double, liveness: Bool, peerRequired: Bool, peerKey: String?, camera: String?, expectedSHA256: String, reply: @escaping (Bool, String) -> Void)
     /// Installe le module PAM + écrit /etc/pam.d/sudo_local (exécuté en root).
-    func enableSudo(withReply reply: @escaping (Bool, String) -> Void)
+    func enableSudo(authorization: Data, withReply reply: @escaping (Bool, String) -> Void)
     /// Retire l'intégration sudo (exécuté en root).
     func disableSudo(withReply reply: @escaping (Bool, String) -> Void)
+    /// One system component from Settings: 1 = sudo and the screen saver (PAM module), 2 =
+    /// administrator prompts (authorization plug-in). Installing needs an administrator's
+    /// confirmation (`authorization`); removing only restores the native prompts and needs none.
+    func setComponent(_ component: Int, enabled: Bool, authorization: Data, withReply reply: @escaping (Bool, String) -> Void)
     /// Version du helper, pour vérifier l'accord app/daemon.
     func version(withReply reply: @escaping (String) -> Void)
     /// Le helper peut-il écrire dans /etc/pam.d ? Sans Accès complet au disque, non.
@@ -18,8 +24,11 @@ public protocol MugshotHelperProtocol {
     /// survenu au milieu de l'installation, donc après avoir laissé croire que ça
     /// marchait. Ne modifie rien.
     func checkAccess(withReply reply: @escaping (Bool, String) -> Void)
+    /// Last step of an uninstall from the app: forget the package receipts and the
+    /// authorization backup once no right is wrapped any more. Never removes the app.
+    func finishUninstall(withReply reply: @escaping (Bool, String) -> Void)
 }
 
 /// Nom du service mach + label du daemon (partagé app/helper).
-public let kMugshotHelperMachService = "com.lorenzo.Mugshot.Helper"
-public let kMugshotHelperVersion = "2"
+public let kMugshotHelperMachService = "us.myong.mugshot.Helper"
+public let kMugshotHelperVersion = "11"

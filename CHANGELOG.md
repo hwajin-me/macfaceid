@@ -6,6 +6,63 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [1.4.3] - 2026-12-22
+
+### Changed
+- Anti-spoofing: with liveness on, a scan is refused when broad glare or cool sheen covers the face (screen, glossy print) or a rectangle tightly frames the face and moves with it (phone, tablet, printed photo). Deny-only, tied to the sealed liveness setting.
+- Homebrew: `brew install --cask hwajin-me/tap/mugshot` installs the notarized package; `scripts/make-cask.sh` writes the cask and `scripts/release.sh --publish` updates the tap. Releases go to this fork; the Sparkle feed is optional.
+- Settings › Terminal › Prompt order chooses how sudo asks (together with the password, Face ID first, Touch ID first, or off) and how administrator dialogs ask (Face ID while the dialog is open, Face ID before it, or off). sudo behaves the same in every local terminal app (Terminal, iTerm, Ghostty, Rex, tmux).
+- Administrator dialogs open at once while Face ID scans; Touch ID and typing keep working. On a match Mugshot types the stored login password into Apple's dialog, which still checks it. Keychain password dialogs are filled the same way (on by default, at least 3 s on screen first). When Touch ID can be used, administrator dialogs first wait a grace period (default 3 s) for Touch ID or typing; with nothing typed, Face ID scans and on a match types the password and presses Return. Anything you type wins.
+- Face ID autofill for Apple system password fields (Touch ID "Use Password", Privacy & Security, Touch ID, Lock Screen and Login Items settings, privacy and iCloud Keychain approvals): when the only password field of such a prompt is focused and empty, Face ID scans and, on a match, types the stored login password without pressing Return. Browsers, other apps and fields for other secrets are never filled. Each field is scanned once. On by default; Settings › Terminal.
+- Password typing stops at once if the screen unlocks or the dialog field loses focus, and never appends to what you already typed.
+- A match needs the best template and the enrolled average to agree: one outlier template no longer carries a match.
+- sudo in Terminal asks for Face ID and the password at the same time: the scan runs while the prompt is open, and whichever succeeds first wins. Return alone goes straight to Touch ID or the macOS password prompt.
+- Settings › Terminal › System Components installs or removes the sudo/screen-saver module and the administrator-prompt plug-in one by one; the safety guard follows automatically.
+- More administrator prompts offer Face ID: Finder changes in protected folders, privileged helpers, Login Items, VPN and content filters, Font Book, System keychain changes, accessibility and Screen Time settings, macOS installers.
+- The app restarts a crashed engine (1 to 30 s backoff); the engine exits with the app, so a relaunched app never finds an orphan holding the socket.
+- A root safety guard (`us.myong.mugshot.guard`) restores the signed PAM module or puts back the original macOS authorization rules within seconds when a component is missing, foreign or in an untrusted folder, so Touch ID and the password always keep working.
+- sudo only offers Face ID in a local console session with a terminal (no SSH or remote audit session).
+- Turning on Face ID for sudo and administrator prompts from the app now needs an administrator confirmation.
+- Automatic re-seals (package updates, `mugshotctl install`) can only tighten the sealed policy.
+- On a Mac whose only camera is one external webcam, Automatic seals that camera; with several external cameras Settings asks you to choose one.
+- The package refuses to replace a newer installed build.
+- The recognition models run on the CPU only (deterministic, matches the parity tests, faster start).
+- A paired-Mac request gives up after 8 s when the other Mac cannot be reached (it used to wait 32 s).
+
+- Face ID replaces the password or Touch ID step instead of adding one. The
+  Face ID / Touch ID / Password chooser is gone: when sudo, System Settings or an
+  administrator prompt asks, the scan starts at once and the notch HUD names
+  what is asking. If you are not recognized within a few seconds, or you cancel
+  in the HUD, macOS continues with its own password or Touch ID prompt.
+- The recognition engine is now native Swift with Core ML (YuNet detection and
+  SFace recognition converted once to Core ML). The app no longer bundles
+  Python or OpenCV. Existing enrollments keep
+  working: the stored embeddings and the root enrollment seal are unchanged.
+- Face ID is installed and managed like a system component: a signed
+  `mugshotctl` and a scriptless installer package add the authorization plugin
+  (System Settings and administrator prompts), the sudo and screensaver PAM
+  rules and a root helper, and remove them on uninstall.
+- Privileged checks (lock screen, sudo, authorization) use only the root-owned
+  enrollment seal: its threshold, liveness, sealed camera and paired Mac. Virtual
+  cameras are refused, and adaptive learning never applies to them.
+- Approval from another of your Macs is verified by the engine against the
+  paired Mac's sealed key. Pair a Mac from Settings before requiring it; the
+  lock screen and the HUD now wait for the approval ("Approve on your other Mac").
+
+### Fixed
+- Lock-screen unlock typed only the first 20 characters of longer login passwords.
+- Approval requests to another Mac failed when "Allow requests from my Macs" was off although a peer was required.
+- PAM profiles are replaced atomically; uninstall restores the screen-saver profile and /etc/pam.d/sudo byte for byte and removes a sudo_local that only held Mugshot.
+- The safety guard repairs a missing module immediately and unloads itself when it is removed.
+
+- A drag-installed or user-owned copy now says to reinstall with the package
+  instead of showing Face ID as ready while privileged checks fail.
+- Turning off sudo no longer removes the seal that lock-screen unlock needs.
+- Seal status is refreshed when the menu opens and is shown next to the test
+  result; a threshold changed but not sealed is reported.
+- Uninstall removes the seal and its authorization right for every setup.
+- The app icon and Face ID glyph render green on dark again.
+
 ## [1.4.2] - 2026-12-11
 
 ### Added

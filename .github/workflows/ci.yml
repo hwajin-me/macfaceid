@@ -23,39 +23,16 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: actions/setup-python@v7
-        with:
-          python-version: "3.12"
-
-      - name: Install Python dependencies
-        run: |
-          python -m venv .venv
-          ./.venv/bin/pip install --upgrade pip
-          # Depuis le lock, pas depuis les fourchettes : c'est la composition exacte
-          # du bundle qu'on teste et qu'on livre, pas ce que PyPI sert aujourd'hui.
-          # Vérifie aussi que les versions verrouillées respectent les fourchettes.
-          ./.venv/bin/pip install -r requirements-lock.txt -r requirements.txt
-
-      - name: Download models
-        run: bash scripts/download-models.sh
-
       - name: Generate assets (icons + translations)
         run: |
-          ./.venv/bin/python scripts/make_icon.py
-          ./.venv/bin/python scripts/make_appicon.py
-          ./.venv/bin/python scripts/make_i18n.py
+          swift scripts/make-icon.swift
+          swift scripts/make-appicon.swift
+          swift scripts/make-i18n.swift
 
-      - name: Recognition self-test
-        run: ./.venv/bin/python -m faceid.selftest
-
-      - name: Engine behaviour tests
-        run: ./.venv/bin/python tests/test_engine.py
-
-      - name: Guided enrollment and video stream tests
-        run: |
-          ./.venv/bin/python tests/test_enrollment.py
-          swiftc menubar/EnrollmentStream.swift tests/enrollment_stream.swift -o /tmp/enrollment-stream
-          /tmp/enrollment-stream
+      - name: Native engine and regression tests
+        env:
+          MUGSHOT_TEST_REAL_SIGNING: "1"
+        run: bash tests/native/run-all.sh
 
       - name: Translations are complete
         run: bash scripts/check-i18n.sh
@@ -65,9 +42,6 @@ jobs:
 
       - name: Legacy LaunchAgent migration regression tests
         run: bash scripts/check-legacy-agent-migration.sh
-
-      - name: Visual rebuild preserves signing identity
-        run: python3 tests/test_signing_identity.py
 
       - name: Build native helpers
         run: bash scripts/build-helpers.sh
@@ -82,14 +56,15 @@ jobs:
         run: |
           swiftc -O -swift-version 5 -target "$MUGSHOT_SWIFT_TARGET" -o /tmp/Mugshot \
             menubar/Branding.swift menubar/MugshotArtwork.swift menubar/Onboarding.swift menubar/EnrollmentStream.swift \
-            menubar/SettingsView.swift menubar/SetupFlow.swift \
+            menubar/FaceArchive.swift menubar/FaceLibraryView.swift menubar/SettingsView.swift menubar/SetupFlow.swift \
             menubar/SetupSheet.swift menubar/Uninstaller.swift \
             menubar/HelperManager.swift menubar/LoginPasswordStore.swift \
-            menubar/LockScreenUnlockCoordinator.swift \
+            menubar/LockScreenUnlockCoordinator.swift menubar/SecurityDialogFace.swift \
             menubar/LockScreenTriggerPolicy.swift menubar/LockScreenDisplaysView.swift helpers/FusionDisplay.swift \
             menubar/LockScreenSetup.swift \
             menubar/LegacyAgentMigration.swift \
-            helpertool/HelperProtocol.swift menubar/FaceIDApp.swift \
+            helpertool/HelperProtocol.swift menubar/RecognitionPolicy.swift menubar/RecognitionEnvironment.swift \
+            menubar/PreferenceSync.swift menubar/PeerProof.swift menubar/PeerApproval.swift menubar/FaceIDApp.swift \
             -framework AppKit -framework SwiftUI \
             -framework AVFoundation -framework ServiceManagement -framework Security \
             -framework ApplicationServices -framework OpenDirectory \
@@ -101,7 +76,10 @@ jobs:
           swiftc -O -swift-version 5 -target "$MUGSHOT_SWIFT_TARGET" -o /tmp/MugshotHelper \
             helpertool/main.swift helpertool/HelperProtocol.swift \
             helpertool/CodesignCheck.swift \
+            installer/PAMConfig.swift installer/AuthorizationRules.swift installer/SealEntry.swift installer/Guard.swift installer/SystemInstaller.swift \
             -framework Foundation -framework Security
+          bash scripts/build-system-components.sh "$RUNNER_TEMP/Components.app"
+          "$RUNNER_TEMP/Components.app/Contents/MacOS/mugshotctl" status
 
   bundle:
     # Assemble and run the frozen engine on every available stable hosted macOS.
@@ -119,27 +97,11 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: actions/setup-python@v7
-        with:
-          python-version: "3.12"
-
-      - name: Install Python dependencies
-        run: |
-          python -m venv .venv
-          ./.venv/bin/pip install --upgrade pip
-          # Depuis le lock, pas depuis les fourchettes : c'est la composition exacte
-          # du bundle qu'on teste et qu'on livre, pas ce que PyPI sert aujourd'hui.
-          # Vérifie aussi que les versions verrouillées respectent les fourchettes.
-          ./.venv/bin/pip install -r requirements-lock.txt -r requirements.txt
-
-      - name: Download models
-        run: bash scripts/download-models.sh
-
       - name: Build the standalone bundle
         run: bash scripts/build-standalone.sh
 
       - name: Bundle stays readable after Installer changes ownership
-        run: python3 scripts/bundle-permissions.py dist/Mugshot.app
+        run: swift scripts/bundle-permissions.swift dist/Mugshot.app
 
       - name: Legacy migration unloads a real launchd job
         run: bash scripts/check-legacy-agent-migration.sh --integration
@@ -189,14 +151,16 @@ jobs:
         run: |
           sudo installer -pkg dist/Mugshot.pkg -target /
           codesign --verify --deep --strict /Applications/Mugshot.app
-          python3 scripts/bundle-permissions.py /Applications/Mugshot.app
+          swift scripts/bundle-permissions.swift /Applications/Mugshot.app
           test "$(stat -f %u /Applications/Mugshot.app/Contents/_CodeSignature/CodeResources)" = 0
-          sudo bash /Applications/Mugshot.app/Contents/Resources/scripts/pam-uninstall-root.sh
+          /Applications/Mugshot.app/Contents/MacOS/mugshotctl status --json
+          sudo /Applications/Mugshot.app/Contents/MacOS/mugshotctl uninstall
+          test ! -e /Library/Security/SecurityAgentPlugins/MugshotAuth.bundle
 
       - name: Clean up
         if: always()
         run: |
-          if [ -f /Applications/Mugshot.app/Contents/Resources/scripts/pam-uninstall-root.sh ]; then
-            sudo bash /Applications/Mugshot.app/Contents/Resources/scripts/pam-uninstall-root.sh
+          if [ -x /Applications/Mugshot.app/Contents/MacOS/mugshotctl ]; then
+            sudo /Applications/Mugshot.app/Contents/MacOS/mugshotctl uninstall || true
           fi
           sudo rm -f /etc/pam.d/sudo_local /usr/local/lib/pam/pam_faceid.so

@@ -30,19 +30,19 @@ struct SetupSheet: View {
             ScrollView {
                 VStack(spacing: 0) {
                     ForEach(SetupFlow.Step.allCases) { step in
-                        row(step)
+                        row(step).accessibilityElement(children: .combine)
                         if step != SetupFlow.Step.allCases.last { Divider().padding(.leading, 38) }
                     }
                 }
                 .padding(.horizontal, 12)
             }
-            .background(.white.opacity(0.65), in: RoundedRectangle(cornerRadius: 14))
+            .background(Color(nsColor: .windowBackgroundColor), in: RoundedRectangle(cornerRadius: 14))
             .padding(.horizontal, 24)
 
             HStack {
-                if case .failed = flow.state(.rule) {
+                if SetupFlow.Step.allCases.contains(where: { if case .failed = flow.state($0) { return true }; return false }) {
                     Button(L("onb.retry")) { flow.reset(); flow.start() }
-                        .tint(Brand.green)
+                        .tint(Brand.statusGreen)
                 }
                 Spacer()
                 if flow.finished {
@@ -86,7 +86,7 @@ struct SetupSheet: View {
 
             // Le raccourci n'apparaît que sur l'étape en attente : proposer d'ouvrir
             // des Réglages qu'on n'a pas encore à toucher est un piège.
-            if case .active = state, step != .rule {
+            if step != .rule && (state == .active || { if case .failed = state { return true }; return false }()) {
                 Button(L("setup.open")) { flow.openSystemSettings(for: step) }
                     .controlSize(.small)
             }
@@ -103,7 +103,7 @@ struct SetupSheet: View {
             ProgressView().controlSize(.small)
         case .failed:
             Image(systemName: "exclamationmark.triangle.fill")
-                .font(.system(size: 18)).foregroundStyle(.orange)
+                .font(.system(size: 18)).foregroundStyle(mugshotWarning)
         case .pending:
             Image(systemName: "circle.dashed")
                 .font(.system(size: 18)).foregroundStyle(.tertiary)
@@ -129,75 +129,124 @@ struct LockScreenSetupSheet: View {
     @ObservedObject var flow: LockScreenSetupFlow
     var onClose: () -> Void
     @State private var password = ""
+    @State private var restarting = false
+    @State private var restartError = ""
+    @FocusState private var passwordFocused: Bool
+    @State private var cardHeight: CGFloat = 360
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
+        VStack(alignment: .leading, spacing: 15) {
+            // Long locales (de, ru) can outgrow the fixed width: the body scrolls past a bounded height
+            // while the buttons stay visible.
+            ScrollView {
+                card.onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { cardHeight = $0 }
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            .frame(height: min(cardHeight, 520))
+            buttons
+        }
+        .padding(26).frame(width: 430)
+        .disabled(restarting)
+        .interactiveDismissDisabled(restarting || flow.saving)
+        .background(Brand.surface.ignoresSafeArea())
+        .tint(Brand.statusGreen)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: flow.step)
+        .onAppear { flow.start() }
+        .onDisappear { if flow.step == .done { flow.stop() } else { flow.cancel() }; password = "" }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            flow.refresh()
+        }
+    }
+
+    private var card: some View {
         VStack(alignment: .leading, spacing: 15) {
             MugshotIcon(glyph: .session, size: 27)
                 .foregroundStyle(Brand.statusGreen)
                 .accessibilityHidden(true)
             Text(L("lock.setup.title")).font(.system(size: 23, weight: .bold))
                 .accessibilityAddTraits(.isHeader)
-            Text(L("lock.setup.intro")).font(.system(size: 12)).foregroundStyle(.secondary)
+            Text(L("lock.setup.intro")).font(.callout).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             VStack(alignment: .leading, spacing: 12) {
-                row(L("lock.setup.camera"), done: flow.step != .camera)
-                row(L("set.lockscreen.accessibility.short"), done: flow.step == .password || flow.step == .done)
-                row(L("set.lockscreen.password.placeholder"), done: flow.step == .done)
+                row(L("lock.setup.camera"), done: flow.step != .camera && flow.step != .reinstall)
+                row(L("lock.setup.accessibility"), done: [.password, .seal, .done].contains(flow.step))
+                row(L("set.lockscreen.password.placeholder"), done: flow.step == .seal || flow.step == .done)
+                row(L("lock.setup.seal"), done: flow.step == .done)
                 Divider()
                 content
+                if flow.saving { ProgressView(L("ui.saving")) }
+                if !restartError.isEmpty {
+                    Text(restartError).font(.caption).foregroundStyle(.red)
+                }
                 if !flow.message.isEmpty {
-                    Text(flow.message).font(.system(size: 12)).foregroundStyle(.orange)
+                    Text(flow.message).font(.callout).foregroundStyle(mugshotWarning)
                 }
             }
             .padding(14)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(.white.opacity(0.65), in: RoundedRectangle(cornerRadius: 14))
-            HStack {
-                if flow.step != .done {
-                    Button(L("lock.setup.later")) { flow.cancel(); password = ""; onClose() }
-                        .disabled(flow.saving)
-                }
-                Spacer()
-                if flow.step == .done {
-                    Button(L("onb.close"), action: onClose)
-                        .buttonStyle(MugshotPrimaryButton())
-                        .keyboardShortcut(.defaultAction)
-                }
-            }
+            .background(Color(nsColor: .windowBackgroundColor), in: RoundedRectangle(cornerRadius: 14))
         }
-        .padding(26).frame(width: 430)
-        .background(Brand.surface.ignoresSafeArea())
-        .tint(Brand.statusGreen)
-        .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: flow.step)
-        .onAppear { flow.start() }
-        .onDisappear { flow.stop(); password = "" }
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            flow.refresh()
+    }
+
+    private var buttons: some View {
+        HStack {
+            if flow.step != .done {
+                Button(L("lock.setup.later")) { flow.cancel(); password = ""; onClose() }.keyboardShortcut(.cancelAction)
+                    .disabled(flow.saving)
+            }
+            Spacer()
+            if flow.step == .done {
+                Button(L("onb.close"), action: onClose)
+                    .buttonStyle(MugshotPrimaryButton())
+                    .keyboardShortcut(.defaultAction)
+            }
         }
     }
 
     private func row(_ title: String, done: Bool) -> some View {
         Label(title, systemImage: done ? "checkmark.circle.fill" : "circle")
             .foregroundStyle(done ? Brand.statusGreen : Color.secondary)
+            .accessibilityValue(L(done ? "ui.done" : "ui.pending"))
     }
 
     @ViewBuilder private var content: some View {
         switch flow.step {
+        case .reinstall:
+            Button(L("ui.show-finder")) { NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL]) }
+        case .seal:
+            Button(L("onb.retry")) { flow.retrySeal() }
+                .buttonStyle(MugshotPrimaryButton()).disabled(flow.saving)
         case .camera:
             Button(L("set.behavior.camera.system")) {
                 if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Camera") {
                     NSWorkspace.shared.open(url)
                 }
             }
+            .buttonStyle(MugshotPrimaryButton())
         case .accessibility:
-            Text(L("lock.setup.waiting")).font(.system(size: 12))
-            Button(L("set.lockscreen.accessibility.short")) { LockScreenAccessibility.openSettings() }
-            Text(L("lock.setup.repair")).font(.system(size: 11)).foregroundStyle(.secondary)
-            Button(L("lock.setup.restart"), action: restart)
+            Text(L("lock.setup.waiting")).font(.callout).fixedSize(horizontal: false, vertical: true)
+            Button(L("set.lockscreen.accessibility")) { LockScreenAccessibility.openSettings() }
+                .buttonStyle(MugshotPrimaryButton())
+            // Troubleshooting stays folded: most people never need it.
+            DisclosureGroup(L("lock.setup.repair.title")) {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text(L("lock.setup.repair")).font(.subheadline).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    ViewThatFits(in: .horizontal) {
+                        HStack { restartControls }
+                        VStack(alignment: .leading) { restartControls }
+                    }
+                    Text(Bundle.main.bundlePath + "  ·  " + (Bundle.main.bundleIdentifier ?? "")).font(.caption).foregroundStyle(.secondary).textSelection(.enabled).lineLimit(2).truncationMode(.middle)
+                }
+                .padding(.top, 6)
+            }
         case .password:
-            Text(L("set.lockscreen.password.desc")).font(.system(size: 12)).foregroundStyle(.secondary)
+            Text(L("set.lockscreen.password.desc")).font(.callout).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
             SecureField(L("set.lockscreen.password.placeholder"), text: $password)
+                .focused($passwordFocused)
+                .onAppear { passwordFocused = true }
                 .onSubmit(save)
                 .disabled(flow.saving)
             Button(L("set.lockscreen.enable"), action: save)
@@ -207,23 +256,41 @@ struct LockScreenSetupSheet: View {
         }
     }
 
+    @ViewBuilder private var restartControls: some View {
+        Button(action: restart) {
+            Text(L("lock.setup.restart")).fixedSize(horizontal: false, vertical: true).layoutPriority(1)
+        }
+        if restarting { ProgressView().controlSize(.small) }
+        Button { NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL]) } label: {
+            Text(L("ui.show-finder")).fixedSize(horizontal: false, vertical: true).layoutPriority(1)
+        }
+    }
+
     private func save() {
         flow.save(password)
         password = ""
     }
 
     private func restart() {
-        // Pending state survives the restart. Arguments are separate shell parameters,
-        // so paths containing quotes or spaces cannot change the command.
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/bin/sh")
-        process.arguments = ["-c", "sleep 1; exec /usr/bin/open \"$1\" --args --setup",
-                             "mugshot-restart", Bundle.main.bundleURL.path]
-        do {
-            try process.run()
-            flow.stop()
-            AppController.suppressQuitWarning = true
-            NSApp.terminate(nil)
-        } catch { flow.refresh() }
+        guard !restarting else { return }
+        restarting = true
+        restartError = ""
+        flow.stop()
+        let configuration = NSWorkspace.OpenConfiguration()
+        configuration.createsNewApplicationInstance = true
+        configuration.arguments = ["--setup", "--resume-from", String(ProcessInfo.processInfo.processIdentifier)]
+        NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: configuration) { app, error in
+            DispatchQueue.main.async {
+                guard let controller = NSApp.delegate as? AppController,
+                      let app, !app.isTerminated,
+                      app.processIdentifier != ProcessInfo.processInfo.processIdentifier else {
+                    restarting = false
+                    restartError = error?.localizedDescription ?? L("ui.mugshot-could-not-restart-please-try-again")
+                    flow.start()
+                    return
+                }
+                controller.finishSetupRestart()
+            }
+        }
     }
 }

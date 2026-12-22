@@ -62,7 +62,7 @@ echo "== 5. What did the module report? =="
 # The module's os_log output lives in a volatile buffer that `log show` does not read
 # back reliably, so the daemon's own file is the record that survives. To watch the
 # module live instead, run this and trigger sudo from another terminal:
-#   log stream --predicate 'subsystem == "com.lorenzo.Mugshot"'
+#   log stream --predicate 'subsystem == "us.myong.mugshot"'
 DLOG="$SUPPORT/logs/daemon.log"
 if [ -f "$DLOG" ]; then
   tail -3 "$DLOG" | sed 's/^/        /'

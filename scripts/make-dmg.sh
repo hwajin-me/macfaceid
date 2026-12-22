@@ -14,7 +14,7 @@ DMG="${2:?usage: make-dmg.sh <App.app> <out.dmg>}"
 VOLNAME="Mugshot"
 APP_NAME="$(basename "$APP")"
 
-# Window geometry; mirrored in scripts/make_dmg_background.py.
+# Window geometry; mirrored in scripts/make-dmg-background.swift.
 WIN_W=600; WIN_H=340
 ICON_Y=155; APP_X=150; FOLDER_X=450; ICON_SIZE=112
 
@@ -45,7 +45,7 @@ hdiutil create -srcfolder "$STAGE" -volname "$VOLNAME" -fs HFS+ \
 hdiutil attach "$TMP_DMG" -readwrite -noverify -noautoopen -mountpoint "$MOUNT" >/dev/null
 
 echo "== Laying out the window =="
-"$HERE/.venv/bin/python" "$HERE/scripts/make_dmg_layout.py" "$MOUNT" "$APP_NAME"
+swift "$HERE/scripts/make-dmg-layout.swift" "$MOUNT" "$APP_NAME"
 
 sync
 hdiutil detach "$MOUNT" -quiet

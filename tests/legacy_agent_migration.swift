@@ -37,20 +37,33 @@ struct LegacyAgentMigrationChecks {
                       "The legacy job must be disabled persistently before it is unloaded")
         }
 
+        // A failed disable with no legacy job (not loaded, no plist) must not block the engine.
         var commands: [[String]] = []
-        do {
-            try LegacyAgentMigration.retire { arguments in
-                commands.append(arguments)
-                return .init(status: 1, output: "Operation not permitted")
+        try LegacyAgentMigration.retire(plist: "/nonexistent/legacy.plist", run: { arguments in
+            commands.append(arguments)
+            return .init(status: 1, output: "Operation not permitted")
+        }, exists: { _ in false })
+        try check(commands == [["disable", expected], ["print", expected]],
+                  "Without a legacy job, a failed disable is ignored and nothing is unloaded")
+
+        // A failed disable is fatal when the legacy job is loaded or its plist exists.
+        for (loaded, plist) in [(true, false), (false, true), (true, true)] {
+            commands = []
+            do {
+                try LegacyAgentMigration.retire(plist: "/legacy.plist", run: { arguments in
+                    commands.append(arguments)
+                    if arguments.first == "print" { return .init(status: loaded ? 0 : 113, output: "") }
+                    return .init(status: 1, output: "Operation not permitted")
+                }, exists: { $0 == "/legacy.plist" && plist })
+                throw CheckFailure(description: "A failed disable was reported as successful")
+            } catch let failure as CheckFailure {
+                throw failure
+            } catch {
+                try check(commands == [["disable", expected], ["print", expected]],
+                          "Do not unload a job that can still respawn after disable failed")
+                try check(error.localizedDescription.contains("Operation not permitted"),
+                          "Preserve the launchctl error for diagnostics")
             }
-            throw CheckFailure(description: "A failed disable was reported as successful")
-        } catch let failure as CheckFailure {
-            throw failure
-        } catch {
-            try check(commands == [["disable", expected]],
-                      "Do not unload a job that can still respawn after disable failed")
-            try check(error.localizedDescription.contains("Operation not permitted"),
-                      "Preserve the launchctl error for diagnostics")
         }
 
         do {
@@ -64,7 +77,7 @@ struct LegacyAgentMigrationChecks {
             try check(error.localizedDescription.contains("Cannot unload"),
                       "An unload failure must stop migration so a second engine cannot start")
         }
-        print("OK: persistent disable, absent jobs, disable/unload failures and exact legacy target")
+        print("OK: persistent disable, absent jobs, disable failure only fatal with a legacy job, unload failures and exact legacy target")
     }
 
     /// A real launchd job, isolated from Mugshot, PAM, the camera and Keychain.
@@ -72,7 +85,7 @@ struct LegacyAgentMigrationChecks {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("mugshot-migration-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let label = "com.lorenzo.Mugshot.migration-test.\(UUID().uuidString)"
+        let label = "us.myong.mugshot.migration-test.\(UUID().uuidString)"
         let domain = "gui/\(getuid())"
         let service = "\(domain)/\(label)"
         let plist = directory.appendingPathComponent("agent.plist")

@@ -7,7 +7,7 @@ import OpenDirectory
 import LocalAuthentication
 
 enum LoginPasswordStore {
-    private static let service = "com.lorenzo.Mugshot.lock-screen"
+    private static let service = "us.myong.mugshot.lock-screen"
     private static var account: String { NSUserName() }
 
     enum StoreError: LocalizedError {
@@ -42,6 +42,7 @@ enum LoginPasswordStore {
 
     static func verifyAndSave(_ password: String) throws {
         guard !password.isEmpty else { throw StoreError.empty }
+        defer { UserDefaults.standard.removeObject(forKey: "faceid.lockPasswordRejected") }
 
         do {
             let node = try ODNode(session: ODSession.default(), type: UInt32(kODNodeTypeLocalNodes))

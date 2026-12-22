@@ -9,7 +9,7 @@ struct KeychainReadinessTest {
         // Dedicated random fixture: never query the user's real login-password item.
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: "com.lorenzo.Mugshot.test." + UUID().uuidString,
+            kSecAttrService as String: "us.myong.mugshot.test." + UUID().uuidString,
             kSecAttrAccount as String: "fixture",
         ]
         precondition(!LoginPasswordStore.hasReadablePassword(in: query))

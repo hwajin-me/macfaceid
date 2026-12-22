@@ -1,0 +1,812 @@
+// Privileged installation of the PAM rules and the authorization plugin.
+// Shared by `mugshotctl`, the SMAppService helper and the package's binary
+// pre/postinstall. No shell script runs at any point.
+import CryptoKit
+import Foundation
+import Security
+
+struct InstallerPaths {
+    var pamDir = "/etc/pam.d"
+    var moduleDir = "/usr/local/lib/pam"
+    var pluginDir = "/Library/Security/SecurityAgentPlugins"
+    var stateDir = "/Library/Application Support/Mugshot"
+    /// Directory holding pam/pam_faceid.so and authorization/MugshotAuth.bundle.
+    var resources: URL
+
+    var sealPath: URL { URL(fileURLWithPath: stateDir).appendingPathComponent("enrollment-seal.plist") }
+    var backupFile: URL { URL(fileURLWithPath: stateDir).appendingPathComponent("authorization-backup.plist") }
+    var pluginBundle: URL {
+        URL(fileURLWithPath: pluginDir).appendingPathComponent("\(AuthorizationRules.pluginName).bundle")
+    }
+
+    /// Resources next to the running binary: Contents/Resources inside the app,
+    /// or the package's scripts directory for pre/postinstall.
+    static func forRunningBinary() -> InstallerPaths {
+        let executable = URL(fileURLWithPath: Bundle.main.executablePath ?? CommandLine.arguments[0])
+            .resolvingSymlinksInPath()
+        let folder = executable.deletingLastPathComponent()
+        let appResources = folder.deletingLastPathComponent().appendingPathComponent("Resources")
+        let inApp = folder.lastPathComponent == "MacOS"
+            && FileManager.default.fileExists(atPath: appResources.appendingPathComponent("pam").path)
+        return InstallerPaths(resources: inApp ? appResources : folder)
+    }
+}
+
+final class InstallReport {
+    private(set) var lines: [String] = []
+    private(set) var ok = true
+    func note(_ s: String) { lines.append(s) }
+    func warn(_ s: String) { lines.append("warning: " + s) }
+    func fail(_ s: String) { lines.append("error: " + s); ok = false }
+    var text: String { (lines + [ok ? "OK" : "FAILED"]).joined(separator: "\n") }
+}
+
+enum SystemInstaller {
+    static var isRoot: Bool { geteuid() == 0 }
+
+    static let sealRight = "us.myong.mugshot.seal"
+    private static let sealQueue = DispatchQueue(label: "us.myong.mugshot.seal.write")
+
+    static func prepareSealRight() -> OSStatus {
+        if let current = rightDefinition(sealRight), current["class"] as? String == "rule",
+           current["rule"] as? [String] == ["authenticate-admin-nonshared"],
+           current["shared"] as? Bool == false { return errAuthorizationSuccess }
+        return setRight(sealRight, ["class": "rule", "rule": ["authenticate-admin-nonshared"],
+                            "shared": false, "comment": "Confirm Mugshot enrollment and threshold"])
+    }
+
+    static let peerKeyMissing = "peer approval requires a paired Mac: pair it in Mugshot or run sudo mugshotctl seal --peer-key <key>"
+
+    /// Removes the right that confirms seals. Only a full uninstall calls this.
+    static func removeSealRight() { removeRight(sealRight) }
+
+    /// `peerKey`: nil keeps the sealed key, "" forgets it (like `camera`), otherwise a
+    /// base64 Ed25519 public key. A peer requirement without a key would leave the
+    /// engine unsealed, so it is refused here rather than written.
+    static func seal(uid: uid_t, threshold: Double, liveness: Bool, peerRequired: Bool, peerKey: String? = nil, camera: String? = nil, expectedSHA256: String? = nil, carryOver: Bool = false, report: InstallReport) {
+        sealQueue.sync {
+            guard isRoot, uid != 0, threshold.isFinite, let pw = getpwuid(uid) else {
+                return report.fail("invalid seal user or threshold")
+            }
+            if let peerKey, !peerKey.isEmpty, !SealEntry.isValidPeerKey(peerKey) { return report.fail("invalid peer key") }
+            let home = String(cString: pw.pointee.pw_dir)
+            let fd = open(home + "/Library/Application Support/faceid/embeddings.npy", O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
+            guard fd >= 0 else { return report.fail("cannot open enrollment") }
+            defer { close(fd) }
+            var info = stat()
+            guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG,
+                  info.st_uid == uid, info.st_size > 0, info.st_size <= 8 * 1024 * 1024 else {
+                return report.fail("unsafe enrollment file")
+            }
+            var bytes = Data(), buffer = [UInt8](repeating: 0, count: 65536)
+            while true {
+                let n = Darwin.read(fd, &buffer, buffer.count)
+                if n == 0 { break }
+                guard n > 0, bytes.count + n <= 8 * 1024 * 1024 else { return report.fail("cannot read enrollment") }
+                bytes.append(contentsOf: buffer.prefix(n))
+            }
+            var after = stat()
+            guard fstat(fd, &after) == 0, after.st_size == info.st_size,
+                  bytes.count == Int(info.st_size),
+                  after.st_mtimespec.tv_sec == info.st_mtimespec.tv_sec,
+                  after.st_mtimespec.tv_nsec == info.st_mtimespec.tv_nsec,
+                  after.st_ctimespec.tv_sec == info.st_ctimespec.tv_sec,
+                  after.st_ctimespec.tv_nsec == info.st_ctimespec.tv_nsec else {
+                return report.fail("enrollment changed while sealing")
+            }
+            let digest = SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
+            if let expectedSHA256, expectedSHA256 != digest { return report.fail("enrollment changed while authorizing") }
+            let paths = InstallerPaths.forRunningBinary()
+            do {
+                try FileManager.default.createDirectory(atPath: paths.stateDir, withIntermediateDirectories: true,
+                    attributes: [.posixPermissions: 0o755, .ownerAccountID: 0, .groupOwnerAccountID: 0])
+                var dir = stat()
+                guard lstat(paths.stateDir, &dir) == 0, dir.st_mode & S_IFMT == S_IFDIR,
+                      dir.st_uid == 0, dir.st_mode & 0o022 == 0 else {   // root-owned, nobody else writes
+                    return report.fail("unsafe seal directory")
+                }
+                let directoryFD = open(paths.stateDir, O_RDONLY | O_DIRECTORY | O_NOFOLLOW)
+                guard directoryFD >= 0 else { return report.fail("cannot lock seal directory") }
+                defer { close(directoryFD) }
+                guard flock(directoryFD, LOCK_EX) == 0 else { return report.fail("cannot lock seal directory") }
+                defer { flock(directoryFD, LOCK_UN) }
+                var entries: [String: Any] = [:]
+                if FileManager.default.fileExists(atPath: paths.sealPath.path) {
+                    var existingInfo = stat()
+                    guard lstat(paths.sealPath.path, &existingInfo) == 0,
+                          existingInfo.st_mode & S_IFMT == S_IFREG, existingInfo.st_uid == 0 else { return report.fail("unsafe existing seal") }
+                    // Never drop other users' seals because this one cannot be read.
+                    guard existingInfo.st_size <= 8 * 1024 * 1024, let data = try? Data(contentsOf: paths.sealPath),
+                          let existing = (try? PropertyListSerialization.propertyList(from: data, format: nil)) as? [String: Any] else {
+                        return report.fail("unreadable existing seal")
+                    }
+                    entries = existing
+                }
+                let previous = entries[String(uid)] as? [String: Any] ?? [:]
+                let entry: [String: Any]
+                do {
+                    entry = try SealEntry.make(
+                        sha256: SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined(),
+                        threshold: threshold, liveness: liveness, peerRequired: peerRequired,
+                        peerKey: peerKey, camera: camera, previous: previous, carryOver: carryOver)
+                } catch SealEntry.Failure.peerKeyMissing {
+                    return report.fail(peerKeyMissing)
+                } catch {
+                    return report.fail("invalid seal options")
+                }
+                entries[String(uid)] = entry
+                let data = try PropertyListSerialization.data(fromPropertyList: entries, format: .xml, options: 0)
+                var template = Array((paths.stateDir + "/.seal.XXXXXX").utf8CString)
+                let output = mkstemp(&template)
+                guard output >= 0 else { return report.fail("cannot stage seal") }
+                let temp = String(cString: template)
+                defer { close(output); unlink(temp) }
+                guard fchmod(output, 0o644) == 0, fchown(output, 0, 0) == 0 else { return report.fail("cannot secure seal") }
+                let written = data.withUnsafeBytes { Darwin.write(output, $0.baseAddress, $0.count) }
+                guard written == data.count, fsync(output) == 0, rename(temp, paths.sealPath.path) == 0, fsync(directoryFD) == 0 else {
+                    return report.fail("cannot publish seal")
+                }
+                report.note("enrollment sealed")
+            } catch { report.fail(error.localizedDescription) }
+        }
+    }
+
+    // MARK: file helpers
+
+    private static func read(_ path: String) -> String? {
+        guard let data = FileManager.default.contents(atPath: path) else { return nil }
+        return String(data: data, encoding: .utf8)
+    }
+
+    /// true when sudo_local or screensaver still names pam_faceid, or cannot be read
+    /// although it exists (unknown content is never treated as clean).
+    static func pamStillReferencesModule(_ paths: InstallerPaths) -> Bool {
+        ["sudo_local", "screensaver"].contains { name in
+            let path = (paths.pamDir as NSString).appendingPathComponent(name)
+            guard FileManager.default.fileExists(atPath: path) else { return false }
+            guard let text = read(path) else { return true }
+            return PAMConfig.containsFaceIDRule(text)
+        }
+    }
+
+    private static func isRegularFile(_ path: String) -> Bool {
+        var info = stat()
+        return lstat(path, &info) == 0 && (info.st_mode & S_IFMT) == S_IFREG
+    }
+
+    /// Atomic replacement first: a sibling temp file, fsync, rename. A crash or reboot then leaves
+    /// either the old or the new profile, never an empty one. Only if the rename is refused (SIP
+    /// or a protected file) does it fall back to the in-place write below.
+    private static func writeInPlace(_ text: String, to path: String, mode: mode_t,
+                                     makeWritable: Bool = false) throws {
+        var current = stat()
+        let exists = lstat(path, &current) == 0
+        // Same permission as an in-place write: a file we may not write is not replaced either.
+        if !exists || ((current.st_mode & S_IFMT) == S_IFREG && current.st_nlink == 1 && (access(path, W_OK) == 0 || makeWritable)) {
+            let data = Data(text.utf8)
+            let directory = (path as NSString).deletingLastPathComponent
+            var template = Array((directory + "/.mugshot-pam.XXXXXX").utf8CString)
+            let fd = mkstemp(&template)
+            if fd >= 0 {
+                let temp = String(cString: template)
+                let written = data.withUnsafeBytes { buffer -> Bool in
+                    var offset = 0
+                    while offset < buffer.count {
+                        let n = write(fd, buffer.baseAddress! + offset, buffer.count - offset)
+                        if n <= 0 { return false }
+                        offset += n
+                    }
+                    return true
+                }
+                let owned = !isRoot || fchown(fd, 0, 0) == 0
+                let ok = written && owned && fchmod(fd, mode) == 0 && fsync(fd) == 0
+                close(fd)
+                if ok, rename(temp, path) == 0 {
+                    let dirFD = open(directory, O_RDONLY | O_DIRECTORY)
+                    if dirFD >= 0 { fsync(dirFD); close(dirFD) }
+                    guard FileManager.default.contents(atPath: path) == data else { throw POSIXError(.EIO) }
+                    return
+                }
+                unlink(temp)
+            }
+        }
+        try writeInPlaceFallback(text, to: path, mode: mode, makeWritable: makeWritable)
+    }
+
+    /// In-place write (truncate + write, no rename): SIP may refuse a rename over
+    /// /etc/pam.d/sudo, and a half-done swap would cost the user sudo. The file is
+    /// opened without following links, must be a regular file, and is read back:
+    /// callers restore the original when this throws.
+    private static func writeInPlaceFallback(_ text: String, to path: String, mode: mode_t,
+                                             makeWritable: Bool = false) throws {
+        let data = Data(text.utf8)
+        let fd = open(path, O_WRONLY | O_CREAT | O_NOFOLLOW | O_CLOEXEC, mode)
+        guard fd >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        var info = stat()
+        guard fstat(fd, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG, info.st_nlink == 1 else {
+            close(fd)
+            throw POSIXError(.EPERM)
+        }
+        if makeWritable { fchmod(fd, 0o644) }
+        defer {
+            if isRoot { fchown(fd, 0, 0) }
+            fchmod(fd, mode)
+            close(fd)
+        }
+        guard ftruncate(fd, 0) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        let written = data.withUnsafeBytes { buffer -> Int in
+            var offset = 0
+            while offset < buffer.count {
+                let n = write(fd, buffer.baseAddress! + offset, buffer.count - offset)
+                if n <= 0 { return -1 }
+                offset += n
+            }
+            return offset
+        }
+        guard written == data.count, fsync(fd) == 0 else { throw POSIXError(.EIO) }
+        guard FileManager.default.contents(atPath: path) == data else { throw POSIXError(.EIO) }
+    }
+
+    /// Every existing ancestor of a root-installed code directory must be owned by root
+    /// and not writable by group or others; otherwise a user could swap the code that
+    /// sudo or authd later loads. Missing directories are created root:wheel 0755.
+    /// Any "allow" ACL entry could grant another account write or delete rights that the
+    /// POSIX mode does not show; refuse such directories outright.
+    private static func hasAllowACL(_ path: String) -> Bool {
+        guard let acl = acl_get_link_np(path, ACL_TYPE_EXTENDED) else { return false }
+        defer { acl_free(UnsafeMutableRawPointer(acl)) }
+        var entry: acl_entry_t?
+        var id = ACL_FIRST_ENTRY.rawValue
+        while acl_get_entry(acl, id, &entry) == 0, let current = entry {
+            var tag = acl_tag_t(rawValue: 0)
+            if acl_get_tag_type(current, &tag) == 0, tag == ACL_EXTENDED_ALLOW { return true }
+            id = ACL_NEXT_ENTRY.rawValue
+        }
+        return false
+    }
+
+    private static var wheelIsRootOnly: Bool {
+        guard let group = getgrgid(0) else { return false }
+        var member = group.pointee.gr_mem
+        while let name = member?.pointee {
+            if String(cString: name) != "root" { return false }
+            member = member?.advanced(by: 1)
+        }
+        return true
+    }
+
+    /// Read-only form of prepareTrustedDirectory: the directory and every ancestor exist, are
+    /// root-owned and nobody else can write them. A folder that later changed hands (e.g. a
+    /// package manager took /usr/local/lib) must not receive a module the guard restores.
+    static func isTrustedDirectory(_ path: String) -> Bool {
+        var current = ""
+        for component in URL(fileURLWithPath: path).standardized.pathComponents {
+            current = current.isEmpty ? component : (current as NSString).appendingPathComponent(component)
+            var info = stat()
+            guard lstat(current, &info) == 0 else { return false }
+            let groupWritable = info.st_mode & 0o020 != 0 && !(info.st_gid == 0 && wheelIsRootOnly)
+            guard (info.st_mode & S_IFMT) == S_IFDIR, info.st_uid == 0, info.st_mode & 0o002 == 0,
+                  !groupWritable, !hasAllowACL(current) else { return false }
+        }
+        return true
+    }
+
+    static func prepareTrustedDirectory(_ path: String) throws {
+        guard isRoot else {
+            try FileManager.default.createDirectory(atPath: path, withIntermediateDirectories: true)
+            return
+        }
+        var current = ""
+        for component in URL(fileURLWithPath: path).standardized.pathComponents {
+            current = current.isEmpty ? component : (current as NSString).appendingPathComponent(component)
+            var info = stat()
+            if lstat(current, &info) != 0 {
+                guard mkdir(current, 0o755) == 0, chown(current, 0, 0) == 0, lstat(current, &info) == 0 else {
+                    throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+                }
+            }
+            // Group-writable is fine only for wheel (gid 0), whose sole member is root
+            // (/usr/local/lib ships as root:wheel 0775).
+            let groupWritable = info.st_mode & 0o020 != 0 && !(info.st_gid == 0 && wheelIsRootOnly)
+            guard (info.st_mode & S_IFMT) == S_IFDIR, info.st_uid == 0, info.st_mode & 0o002 == 0,
+                  !groupWritable, !hasAllowACL(current) else {
+                throw CocoaError(.fileWriteNoPermission, userInfo: [
+                    NSLocalizedDescriptionKey: "\(current) must be a root-owned directory not writable by others"])
+            }
+        }
+    }
+
+    /// One-time byte-for-byte backup: the first copy is the original Apple file.
+    private static func backupOnce(_ path: String, to backup: String) -> Bool {
+        if FileManager.default.fileExists(atPath: backup) { return true }
+        return (try? FileManager.default.copyItem(atPath: path, toPath: backup)) != nil
+    }
+
+    // MARK: sudo + screensaver PAM
+
+    static func installSudo(_ paths: InstallerPaths, report: InstallReport) {
+        let source = paths.resources.appendingPathComponent("pam/pam_faceid.so").path
+        guard isRegularFile(source) else { return report.fail("missing PAM module: \(source)") }
+        let fm = FileManager.default
+        let module = (paths.moduleDir as NSString).appendingPathComponent("pam_faceid.so")
+        do {
+            try prepareTrustedDirectory(paths.moduleDir)
+            let staged = module + ".new"
+            try? fm.removeItem(atPath: staged)
+            try fm.copyItem(atPath: source, toPath: staged)
+            // sudo loads this module as root. The check runs on the root-owned staged
+            // copy, so swapping the source after verification cannot slip code in.
+            guard isRegularFile(staged) else { throw POSIXError(.EINVAL) }
+            if isRoot { chown(staged, 0, 0) }
+            chmod(staged, 0o644)
+            if isRoot && !bundleMatchesOwnSigner(URL(fileURLWithPath: staged)) {
+                try? fm.removeItem(atPath: staged)
+                return report.fail("the PAM module is not signed with Mugshot's certificate")
+            }
+            guard rename(staged, module) == 0 else { throw POSIXError(.init(rawValue: errno) ?? .EIO) }
+        } catch {
+            return report.fail("could not install \(module): \(error.localizedDescription)")
+        }
+
+        let sudoLocal = (paths.pamDir as NSString).appendingPathComponent("sudo_local")
+        let previousSudoLocal = read(sudoLocal)
+        do {
+            try writeInPlace(PAMConfig.installSudoLocal(previousSudoLocal), to: sudoLocal, mode: 0o644)
+        } catch {
+            // Never leave a half-written profile behind: put back exactly what was there.
+            if let previousSudoLocal { try? writeInPlace(previousSudoLocal, to: sudoLocal, mode: 0o644) }
+            return report.fail("could not write \(sudoLocal): \(error.localizedDescription)")
+        }
+
+        // sudo reads sudo_local only through this include (missing on some 15.x systems).
+        let sudo = (paths.pamDir as NSString).appendingPathComponent("sudo")
+        if let original = read(sudo) {
+            if let updated = PAMConfig.addSudoLocalInclude(original) {
+                _ = backupOnce(sudo, to: sudo + ".bak-faceid")
+                do {
+                    try writeInPlace(updated, to: sudo, mode: 0o444, makeWritable: true)
+                    if read(sudo)?.contains("pam_opendirectory.so") != true { throw CocoaError(.fileWriteUnknown) }
+                    report.note("added the missing 'auth include sudo_local' to \(sudo)")
+                } catch {
+                    try? writeInPlace(original, to: sudo, mode: 0o444, makeWritable: true)
+                    report.warn("could not add the include to \(sudo); restored the original")
+                }
+            } else if !PAMConfig.hasSudoLocalInclude(original) {
+                report.warn("\(sudo) has an unexpected layout; left untouched")
+            }
+            // Older versions disabled Touch ID in the main profile with an exact marker.
+            if let current = read(sudo), let restored = PAMConfig.restoreTouchID(current, onlyTouchID: true) {
+                do { try writeInPlace(restored, to: sudo, mode: 0o444, makeWritable: true) }
+                catch { report.warn("could not restore Touch ID in \(sudo)") }
+            }
+        }
+
+        installScreensaverRule(paths, report: report)
+        report.note("sudo: Face ID enabled (password and Touch ID remain)")
+        if Guard.anyHook(paths) { Guard.ensure(paths, report: report) }
+    }
+
+    private static func installScreensaverRule(_ paths: InstallerPaths, report: InstallReport) {
+        let pam = (paths.pamDir as NSString).appendingPathComponent("screensaver")
+        guard let original = read(pam) else {
+            return report.warn("\(pam) is missing; screensaver Face ID not installed")
+        }
+        guard backupOnce(pam, to: pam + ".bak-faceid") else {
+            return report.warn("could not back up \(pam); screensaver Face ID not installed")
+        }
+        guard let updated = PAMConfig.installScreensaverRule(original) else {
+            return report.warn("\(pam) has an unexpected layout; left untouched")
+        }
+        do { try writeInPlace(updated, to: pam, mode: 0o644) } catch {
+            try? writeInPlace(original, to: pam, mode: 0o644)
+            report.fail("could not write \(pam); restored the original")
+        }
+    }
+
+    static func uninstallSudo(_ paths: InstallerPaths, report: InstallReport) {
+        // OpenPAM fails a whole stack when a listed module is missing, so the module
+        // is deleted only after every profile that may name it is verified clean.
+        var profilesClean = true
+        let sudoLocal = (paths.pamDir as NSString).appendingPathComponent("sudo_local")
+        if let text = read(sudoLocal) {
+            let cleaned = PAMConfig.uninstallSudoLocal(text)
+            if cleaned.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                // Nothing else lived there: macOS ships without sudo_local and its include
+                // tolerates the missing file, so leave the system as it came.
+                if unlink(sudoLocal) != 0 {
+                    do { try writeInPlace(cleaned, to: sudoLocal, mode: 0o644) }
+                    catch { profilesClean = false; report.fail("could not write \(sudoLocal)") }
+                }
+            } else {
+                do { try writeInPlace(cleaned, to: sudoLocal, mode: 0o644) }
+                catch { profilesClean = false; report.fail("could not write \(sudoLocal)") }
+            }
+        }
+
+        let screensaver = (paths.pamDir as NSString).appendingPathComponent("screensaver")
+        if let text = read(screensaver), PAMConfig.containsFaceIDRule(text) {
+            if let cleaned = PAMConfig.uninstallScreensaverRule(text) {
+                // Byte-identical restore: the copy taken before install, when it differs from the
+                // cleaned file only by line endings or blank lines.
+                let backup = read(screensaver + ".bak-faceid")
+                let updated = backup.map { PAMConfig.lines($0).filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
+                    == PAMConfig.lines(cleaned).filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty } } == true
+                    ? backup! : cleaned
+                do { try writeInPlace(updated, to: screensaver, mode: 0o644) }
+                catch {
+                    try? writeInPlace(text, to: screensaver, mode: 0o644)
+                    profilesClean = false
+                    report.fail("could not write \(screensaver); left unchanged")
+                }
+            } else {
+                profilesClean = false
+                report.fail("\(screensaver) has an unexpected layout; left untouched")
+            }
+        }
+        if pamStillReferencesModule(paths) { profilesClean = false }
+        if profilesClean {
+            try? FileManager.default.removeItem(atPath: (paths.moduleDir as NSString).appendingPathComponent("pam_faceid.so"))
+        } else {
+            report.warn("pam_faceid.so kept because a PAM profile still references it")
+        }
+
+        let sudo = (paths.pamDir as NSString).appendingPathComponent("sudo")
+        if let text = read(sudo), let restored = PAMConfig.restoreTouchID(text, onlyTouchID: false) {
+            do { try writeInPlace(restored, to: sudo, mode: 0o444, makeWritable: true) }
+            catch { report.warn("could not restore pam_tid.so in \(sudo)") }
+        }
+        // The include Mugshot added on an older macOS: only once sudo_local is gone, so no rule a
+        // user put there afterwards is cut off.
+        let sudoBackup = sudo + ".bak-faceid"
+        if !FileManager.default.fileExists(atPath: sudoLocal), let current = read(sudo), let backup = read(sudoBackup),
+           PAMConfig.onlyAddedInclude(current: current, backup: backup) {
+            do {
+                try writeInPlace(backup, to: sudo, mode: 0o444, makeWritable: true)
+                try? FileManager.default.removeItem(atPath: sudoBackup)
+                report.note("\(sudo) restored as it was before Mugshot")
+            } catch { report.warn("could not restore \(sudo); its sudo_local include is harmless") }
+        }
+        // The seal stays: lock-screen unlock still verifies against it. Only a full
+        // uninstall (finishUninstall, FullUninstaller) removes the state directory.
+        report.note("sudo: Face ID removed")
+        Guard.removeIfUnused(paths)
+    }
+
+    // MARK: code identity
+
+    /// `certificate leaf = H"…"` of the running binary, or nil when ad hoc signed.
+    static func ownLeafRequirement() -> String? {
+        var code: SecCode?
+        var staticCode: SecStaticCode?
+        var info: CFDictionary?
+        guard SecCodeCopySelf([], &code) == errSecSuccess, let code,
+              SecCodeCopyStaticCode(code, [], &staticCode) == errSecSuccess, let staticCode,
+              SecCodeCopySigningInformation(staticCode, SecCSFlags(rawValue: kSecCSSigningInformation), &info) == errSecSuccess,
+              let certificates = (info as? [String: Any])?[kSecCodeInfoCertificates as String] as? [SecCertificate],
+              let leaf = certificates.first else { return nil }
+        let digest = Insecure.SHA1.hash(data: SecCertificateCopyData(leaf) as Data)
+        return "certificate leaf = H\"" + digest.map { String(format: "%02X", $0) }.joined() + "\""
+    }
+
+    static func bundleMatchesOwnSigner(_ url: URL) -> Bool {
+        guard let leaf = ownLeafRequirement() else { return false }
+        var code: SecStaticCode?
+        var requirement: SecRequirement?
+        guard SecStaticCodeCreateWithPath(url as CFURL, [], &code) == errSecSuccess, let code,
+              SecRequirementCreateWithString(leaf as CFString, [], &requirement) == errSecSuccess,
+              let requirement else { return false }
+        let flags = SecCSFlags(rawValue: kSecCSCheckAllArchitectures | kSecCSStrictValidate | kSecCSCheckNestedCode)
+        return SecStaticCodeCheckValidity(code, flags, requirement) == errSecSuccess
+    }
+
+    // MARK: authorization database
+
+    static func rightDefinition(_ name: String) -> [String: Any]? {
+        var definition: CFDictionary?
+        guard AuthorizationRightGet(name, &definition) == errAuthorizationSuccess else { return nil }
+        return definition as? [String: Any]
+    }
+
+    private static func withAuthorization<T>(_ body: (AuthorizationRef) -> T) -> T? {
+        var ref: AuthorizationRef?
+        guard AuthorizationCreate(nil, nil, [], &ref) == errAuthorizationSuccess, let ref else { return nil }
+        defer { AuthorizationFree(ref, []) }
+        return body(ref)
+    }
+
+    @discardableResult
+    private static func setRight(_ name: String, _ definition: [String: Any]) -> OSStatus {
+        withAuthorization { AuthorizationRightSet($0, name, definition as CFDictionary, nil, nil, nil) }
+            ?? errAuthorizationInternal
+    }
+
+    @discardableResult
+    private static func removeRight(_ name: String) -> OSStatus {
+        withAuthorization { AuthorizationRightRemove($0, name) } ?? errAuthorizationInternal
+    }
+
+    /// Evaluates the self-test right without any interaction: proves authd loads the plugin.
+    private static func pluginSelftest() -> OSStatus {
+        withAuthorization { ref in
+            AuthorizationRules.selftestRight.withCString { name -> OSStatus in
+                var item = AuthorizationItem(name: name, valueLength: 0, value: nil, flags: 0)
+                return withUnsafeMutablePointer(to: &item) { pointer in
+                    var rights = AuthorizationRights(count: 1, items: pointer)
+                    return AuthorizationCopyRights(ref, &rights, nil, [.extendRights], nil)
+                }
+            }
+        } ?? errAuthorizationInternal
+    }
+
+    private static func loadBackup(_ paths: InstallerPaths) -> [String: [String: Any]] {
+        guard let data = try? Data(contentsOf: paths.backupFile),
+              let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: [String: Any]]
+        else { return [:] }
+        return plist
+    }
+
+    private static func saveBackup(_ backup: [String: [String: Any]], _ paths: InstallerPaths) throws {
+        try FileManager.default.createDirectory(atPath: paths.stateDir, withIntermediateDirectories: true,
+                                                attributes: [.posixPermissions: 0o755])
+        // Same rule as the seal: only a root-owned directory nobody else can write holds it.
+        var dir = stat()
+        guard lstat(paths.stateDir, &dir) == 0, dir.st_mode & S_IFMT == S_IFDIR, dir.st_uid == 0 || !isRoot,
+              dir.st_mode & 0o022 == 0 else {
+            throw NSError(domain: "unsafe state directory", code: 1)
+        }
+        let data = try PropertyListSerialization.data(fromPropertyList: backup, format: .xml, options: 0)
+        try data.write(to: paths.backupFile, options: .atomic)
+        chmod(paths.backupFile.path, 0o644)
+    }
+
+    private static func installPluginBundle(_ paths: InstallerPaths, report: InstallReport) -> Bool {
+        let source = paths.resources.appendingPathComponent("authorization/\(AuthorizationRules.pluginName).bundle")
+        guard FileManager.default.fileExists(atPath: source.path) else {
+            report.fail("missing authorization plugin: \(source.path)")
+            return false
+        }
+        // The plugin trusts only an engine signed like itself; refuse anything else.
+        guard bundleMatchesOwnSigner(source) else {
+            report.fail("the authorization plugin is not signed with Mugshot's certificate")
+            return false
+        }
+        let fm = FileManager.default
+        let staged = paths.pluginBundle.path + ".new"
+        do {
+            try prepareTrustedDirectory(paths.pluginDir)
+            try? fm.removeItem(atPath: staged)
+            try fm.copyItem(at: source, to: URL(fileURLWithPath: staged))
+            // Root metadata changes below follow symlinks: a signed plugin has none.
+            if let walker = fm.enumerator(atPath: staged) {
+                for case let item as String in walker {
+                    var info = stat()
+                    let path = (staged as NSString).appendingPathComponent(item)
+                    guard lstat(path, &info) == 0, (info.st_mode & S_IFMT) != S_IFLNK else {
+                        throw CocoaError(.fileReadCorruptFile, userInfo: [NSLocalizedDescriptionKey: "plugin bundle contains a symbolic link"])
+                    }
+                }
+            }
+            if let walker = fm.enumerator(atPath: staged) {
+                chown(staged, 0, 0)
+                for case let item as String in walker {
+                    let path = (staged as NSString).appendingPathComponent(item)
+                    chown(path, 0, 0)
+                    var info = stat()
+                    lstat(path, &info)
+                    chmod(path, (info.st_mode & S_IFMT) == S_IFDIR || info.st_mode & 0o111 != 0 ? 0o755 : 0o644)
+                }
+            }
+            guard bundleMatchesOwnSigner(URL(fileURLWithPath: staged)) else {
+                throw CocoaError(.fileReadCorruptFile, userInfo: [NSLocalizedDescriptionKey: "staged plugin failed signature verification"])
+            }
+            // Wrapped rights depend on the live bundle: swap atomically so there is no
+            // instant (even if the process is killed) where the plugin path is missing.
+            if fm.fileExists(atPath: paths.pluginBundle.path) {
+                guard renamex_np(staged, paths.pluginBundle.path, UInt32(RENAME_SWAP)) == 0 else {
+                    throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+                }
+                // `staged` now holds the previous bundle: keep it until the new one
+                // passes the self-test, so a failed upgrade can be rolled back.
+                let previous = paths.pluginBundle.path + ".previous"
+                try? fm.removeItem(atPath: previous)
+                if rename(staged, previous) != 0 { try? fm.removeItem(atPath: staged) }
+            } else {
+                guard rename(staged, paths.pluginBundle.path) == 0 else {
+                    throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+                }
+            }
+        } catch {
+            try? fm.removeItem(atPath: staged)
+            report.fail("could not install the authorization plugin: \(error.localizedDescription)")
+            return false
+        }
+        return true
+    }
+
+    /// Rights currently pointing at the face rule (known names plus the backup's).
+    static func wrappedRights(_ paths: InstallerPaths) -> [String] {
+        let candidates = Set(loadBackup(paths).keys).union(AuthorizationRules.defaultRights)
+            .union(AuthorizationRules.legacyRights)
+        return candidates.sorted().filter { AuthorizationRules.referencesFaceRight(rightDefinition($0)) }
+    }
+
+    private static func anyRightWrapped(_ paths: InstallerPaths) -> Bool { !wrappedRights(paths).isEmpty }
+
+    static func installAuthorization(_ paths: InstallerPaths, rights: [String] = AuthorizationRules.defaultRights,
+                                     report: InstallReport) {
+        guard isRoot else { return report.fail("run as root: sudo mugshotctl install --authorization") }
+        guard installPluginBundle(paths, report: report) else { return }
+
+        // Prove the plugin loads before any real right depends on it.
+        let setStatus = setRight(AuthorizationRules.selftestRight, AuthorizationRules.selftestDefinition)
+        let testStatus = setStatus == errAuthorizationSuccess ? pluginSelftest() : setStatus
+        removeRight(AuthorizationRules.selftestRight)
+        let previous = paths.pluginBundle.path + ".previous"
+        guard testStatus == errAuthorizationSuccess else {
+            if FileManager.default.fileExists(atPath: previous),
+               renamex_np(previous, paths.pluginBundle.path, UInt32(RENAME_SWAP)) == 0 {
+                // Rolled back: wrapped rights keep using the build that worked.
+                try? FileManager.default.removeItem(atPath: previous)
+                return report.fail("authorization plugin self-test failed (\(testStatus)); previous plugin restored")
+            }
+            if !anyRightWrapped(paths) { try? FileManager.default.removeItem(at: paths.pluginBundle) }
+            return report.fail("authorization plugin self-test failed (\(testStatus)); no right was changed")
+        }
+        try? FileManager.default.removeItem(atPath: previous)
+
+        guard setRight(AuthorizationRules.faceRight, AuthorizationRules.faceDefinition) == errAuthorizationSuccess else {
+            return report.fail("could not register \(AuthorizationRules.faceRight)")
+        }
+
+        var backup = loadBackup(paths)
+        var wrapped: [String] = []
+        for right in rights {
+            let current = rightDefinition(right)
+            switch AuthorizationRules.eligibility(right: right, definition: current) {
+            case .alreadyWrapped:
+                wrapped.append(right)
+            case .skip(let reason):
+                backup.removeValue(forKey: right)
+                report.note("skipped \(right): \(reason)")
+            case .wrap:
+                guard let current else { continue }
+                let original = AuthorizationRules.storedOriginal(current)
+                // The right is not wrapped now, so this is the current macOS definition
+                // (a system update may have changed it): that is what uninstall restores.
+                backup[right] = original
+                do { try saveBackup(backup, paths) } catch {
+                    report.fail("could not save the authorization backup; \(right) left unchanged")
+                    continue
+                }
+                let copyName = AuthorizationRules.originalName(for: right)
+                guard setRight(copyName, original) == errAuthorizationSuccess,
+                      rightDefinition(copyName) != nil else {
+                    // macOS may protect a rule from changes; it then simply stays native
+                    // and is not Mugshot's to restore (nor reported as reset).
+                    backup[right] = nil
+                    try? saveBackup(backup, paths)
+                    report.warn("\(right) cannot be changed on this Mac; left native")
+                    continue
+                }
+                let status = setRight(right, AuthorizationRules.wrapperDefinition(for: right))
+                if status == errAuthorizationSuccess, AuthorizationRules.isWrapper(rightDefinition(right), for: right) {
+                    wrapped.append(right)
+                } else {
+                    // e.g. -60005: authd refuses to modify this rule. Nothing changed for it,
+                    // so it keeps the native prompt; only a failed restore is an error.
+                    // A failed read is not proof that the wrapper is absent: only a
+                    // definition that reads back unwrapped lets the delegate copy go.
+                    let after = rightDefinition(right)
+                    if let after, !AuthorizationRules.isWrapper(after, for: right) {
+                        removeRight(copyName)
+                        backup[right] = nil
+                        try? saveBackup(backup, paths)
+                        report.warn("\(right) cannot be changed on this Mac (\(status)); left native")
+                    } else if setRight(right, original) == errAuthorizationSuccess,
+                              let restored = rightDefinition(right),
+                              !AuthorizationRules.isWrapper(restored, for: right) {
+                        removeRight(copyName)
+                        report.warn("could not verify \(right) (\(status)); restored")
+                    } else {
+                        report.fail("could not restore \(right) (\(status))")
+                    }
+                }
+            }
+        }
+        do { try saveBackup(backup, paths) }
+        catch { report.fail("cannot save authorization backup: \(error)") }
+        report.note("authorization: Face ID offered for \(wrapped.count) administrator right(s)")
+        if Guard.anyHook(paths) { Guard.ensure(paths, report: report) }
+    }
+
+    static func uninstallAuthorization(_ paths: InstallerPaths, report: InstallReport) {
+        guard isRoot else { return report.fail("run as root: sudo mugshotctl uninstall --authorization") }
+        var backup = loadBackup(paths)
+        var candidates = Set(backup.keys).union(AuthorizationRules.defaultRights)
+            .union(AuthorizationRules.legacyRights)
+        candidates.subtract(AuthorizationRules.forbiddenRights)
+        for right in candidates.sorted() {
+            let copyName = AuthorizationRules.originalName(for: right)
+            let current = rightDefinition(right)
+            if AuthorizationRules.referencesFaceRight(current) {
+                guard let original = backup[right] ?? rightDefinition(copyName).map(AuthorizationRules.storedOriginal) else {
+                    report.fail("no original rule for \(right); left wrapped (plugin kept)")
+                    continue
+                }
+                guard setRight(right, original) == errAuthorizationSuccess,
+                      !AuthorizationRules.referencesFaceRight(rightDefinition(right)) else {
+                    report.fail("could not restore \(right)")
+                    continue
+                }
+            }
+            if !AuthorizationRules.referencesFaceRight(rightDefinition(right)) {
+                removeRight(copyName)
+                backup[right] = nil
+            }
+        }
+        if anyRightWrapped(paths) || candidates.contains(where: { AuthorizationRules.referencesFaceRight(rightDefinition($0)) }) {
+            try? saveBackup(backup, paths)
+            return report.fail("some rights are still wrapped; the plugin stays installed")
+        }
+        removeRight(AuthorizationRules.faceRight)
+        removeRight(AuthorizationRules.selftestRight)
+        try? FileManager.default.removeItem(at: paths.pluginBundle)
+        try? FileManager.default.removeItem(atPath: paths.pluginBundle.path + ".previous")
+        try? FileManager.default.removeItem(at: paths.backupFile)
+        report.note("authorization: original macOS rules restored")
+        Guard.removeIfUnused(paths)
+    }
+
+    // MARK: status
+
+    static func consoleUID() -> uid_t? {
+        var info = stat()
+        return stat("/dev/console", &info) == 0 && info.st_uid != 0 ? info.st_uid : nil
+    }
+
+    static func status(_ paths: InstallerPaths) -> [String: Any] {
+        let sudoLocal = read((paths.pamDir as NSString).appendingPathComponent("sudo_local")) ?? ""
+        let screensaver = read((paths.pamDir as NSString).appendingPathComponent("screensaver")) ?? ""
+        let sudo = read((paths.pamDir as NSString).appendingPathComponent("sudo")) ?? ""
+        let wrapped = wrappedRights(paths)
+        // Rights Mugshot wrapped before (backup) that are native again: usually a macOS
+        // update re-imported Apple's rule. `install` wraps them again.
+        let reset = loadBackup(paths).keys.filter { !wrapped.contains($0) }
+            .filter { !AuthorizationRules.legacyRights.contains($0) }.sorted()
+        let pluginPresent = FileManager.default.fileExists(atPath: paths.pluginBundle.path)
+        let pluginSigned = pluginPresent && (ownLeafRequirement() == nil || bundleMatchesOwnSigner(paths.pluginBundle))
+        let uid = isRoot ? consoleUID() : (ProcessInfo.processInfo.environment["SUDO_UID"].flatMap(UInt32.init) ?? getuid())
+        let seals = (try? Data(contentsOf: paths.sealPath)).flatMap { try? PropertyListSerialization.propertyList(from: $0, format: nil) } as? [String: Any]
+        // Sparkle replaces the app (keeping its root owner) but not the copies installed in /usr/local
+        // and /Library: report when they no longer match the app's signed copies.
+        func same(_ installed: String, _ shipped: URL) -> Bool {
+            guard let a = try? Data(contentsOf: URL(fileURLWithPath: installed)),
+                  let b = try? Data(contentsOf: shipped) else { return false }
+            return SHA256.hash(data: a) == SHA256.hash(data: b)
+        }
+        let installedModule = (paths.moduleDir as NSString).appendingPathComponent("pam_faceid.so")
+        let moduleCurrent = !FileManager.default.fileExists(atPath: installedModule)
+            || same(installedModule, paths.resources.appendingPathComponent("pam/pam_faceid.so"))
+        let pluginBinary = "Contents/MacOS/\(AuthorizationRules.pluginName)"
+        let pluginCurrent = !pluginPresent || same(paths.pluginBundle.appendingPathComponent(pluginBinary).path,
+            paths.resources.appendingPathComponent("authorization/\(AuthorizationRules.pluginName).bundle/\(pluginBinary)"))
+        // Only meaningful when this mugshotctl runs from an app that ships the components.
+        let shipsComponents = FileManager.default.fileExists(atPath: paths.resources.appendingPathComponent("pam/pam_faceid.so").path)
+        var result: [String: Any] = [
+            "enrollmentSealed": uid.map { seals?[String($0)] != nil } ?? false,
+            "authorizationPluginSigned": pluginSigned,
+            "authorizationRightsReset": reset,
+            // Wrapped rights with a missing or invalid plugin cannot fall back natively.
+            "authorizationHealthy": wrapped.isEmpty || pluginSigned,
+            "sudo": PAMConfig.lines(sudoLocal).contains(where: PAMConfig.isFaceIDRule)
+                && PAMConfig.hasSudoLocalInclude(sudo)
+                && FileManager.default.fileExists(atPath: (paths.moduleDir as NSString).appendingPathComponent("pam_faceid.so")),
+            "screensaver": PAMConfig.lines(screensaver).contains(where: PAMConfig.isFaceIDRule),
+            "authorizationPlugin": FileManager.default.fileExists(atPath: paths.pluginBundle.path),
+            "authorizationRights": wrapped,
+        ]
+        // componentsCurrent false: run `sudo mugshotctl install` again (the app offers it).
+        if shipsComponents { result["componentsCurrent"] = moduleCurrent && pluginCurrent }
+        return result
+    }
+}

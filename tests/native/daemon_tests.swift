@@ -1,0 +1,193 @@
+import CoreGraphics
+import CryptoKit
+import Darwin
+import Foundation
+
+private final class FakeCapture: DaemonCapture {
+    var closed = false
+    func next() throws -> DaemonObservation? { DaemonObservation(score: 0.9, brightness: 100) }
+    func close() { closed = true }
+}
+private final class CancelHUD: DaemonHUDSession {
+    var cancelled: Bool { true }
+    func prompt(_ value: String) {}
+    func finish(_ value: String) {}
+}
+private final class SequenceCapture: DaemonCapture {
+    var rows: [DaemonObservation]
+    init(_ rows: [DaemonObservation]) { self.rows = rows }
+    func next() throws -> DaemonObservation? { rows.isEmpty ? nil : rows.removeFirst() }
+    func close() {}
+}
+@main struct DaemonTests {
+    static func check(_ value: @autoclosure () -> Bool, _ message: String) {
+        if !value() {
+            fputs("FAIL: \(message)\n", stderr)
+            exit(1)
+        }
+    }
+    static func main() throws {
+        signal(SIGPIPE, SIG_IGN)
+        let capture = FakeCapture()
+        var deps = DaemonDependencies(
+            protectedInstall: { true }, snapshot: { DaemonPolicy(enrolled: [[1]], liveness: false) },
+            userPolicy: { DaemonPolicy(enrolled: [[1]], liveness: false) }, capture: { _, _ in capture },
+            turn: { _, _ in 1 }, helper: { _, _, _, _ in Helpers.Result(status: 0, output: "face") },
+            peer: { _, _, _ in true }, helperDirectory: URL(fileURLWithPath: "/nonexistent"),
+            hud: { _, _, _ in nil })
+        let daemon = Daemon(dependencies: deps)
+        check(daemon.handle("PING", euid: getuid()) == "PONG", "PING")
+        check(daemon.handle("WRONG", euid: getuid()) == "ERR unknown", "unknown")
+        for verb in ["VERIFY", "VERIFY_LOCK", "VERIFY_SUDO", "VERIFY_AUTHZ system.preferences\tSettings"] {
+            check(daemon.handle(verb, euid: 0) == "OK", verb)
+        }
+        check(capture.closed, "camera closed")
+        deps.snapshot = { throw CoreError.invalid("unsealed") }
+        check(Daemon(dependencies: deps).handle("VERIFY_LOCK", euid: 0) == "ERR unsealed", "seal required")
+        deps.protectedInstall = { false }
+        check(
+            Daemon(dependencies: deps).handle("VERIFY_SUDO", euid: 0) == "ERR untrusted-install",
+            "protected installation")
+        deps.protectedInstall = { true }
+        deps.snapshot = { DaemonPolicy(enrolled: [[1]], liveness: false) }
+        deps.hud = { _, _, _ in CancelHUD() }
+        check(Daemon(dependencies: deps).handle("VERIFY_LOCK", euid: 0) == "CANCEL", "HUD cancellation")
+        deps.hud = { _, _, _ in nil }
+        let base = ParallaxSample(hull: [], nose: .zero, brightness: 100)
+        let turned = ParallaxSample(hull: [], nose: CGPoint(x: 1, y: 0), brightness: 100)
+        let baseline = DaemonObservation(score: 0.9, brightness: 100, parallax: base)
+        let low = DaemonObservation(score: 0.1, brightness: 100, parallax: turned)
+        let high = DaemonObservation(score: 0.9, brightness: 100, parallax: turned)
+        // Two warm-up frames are consumed (and never scored) before matching starts.
+        let sequence = SequenceCapture([baseline, baseline, baseline, baseline, low, low, low, high, high, high])
+        deps.capture = { _, _ in sequence }
+        deps.snapshot = { DaemonPolicy(enrolled: [[1]], liveness: true) }
+        deps.turn = { a, b in b.nose.x > a.nose.x ? 1 : 0 }
+        check(
+            Daemon(dependencies: deps).handle("VERIFY_LOCK", euid: 0) == "OK",
+            "three-frame turn and baseline survives three low scores")
+        check(
+            Daemon(dependencies: deps).handle("VERIFY_SUDO", euid: 0, disconnected: { true }) == "FAIL",
+            "disconnect")
+        let expired = RequestBudget(seconds: 0)
+        check(expired.cancelled && expired.remaining == 0, "deadline")
+        check(
+            Helpers.run("/bin/sleep", ["2"], timeout: 0.02, budget: RequestBudget(seconds: 1)) == nil,
+            "helper timeout and reap")
+        check(
+            VerifyClient.timeout(["--lock"]) == (VerifyClient.sealRequiresPeer() ? 45 : 7)
+                && VerifyClient.timeout(["--authorization"]) == (VerifyClient.sealRequiresPeer() ? 50 : 12)
+                && VerifyClient.timeout(["--sudo"]) == VerifyClient.timeout(["--authorization"])
+                && VerifyClient.timeout([]) == 115,
+            "client deadlines")
+        let approver = Curve25519.Signing.PrivateKey()
+        let requester = Curve25519.Signing.PrivateKey()
+        let nonce = Data(repeating: 1, count: 32)
+        let salt = Data(repeating: 2, count: 32)
+        func packet(purpose: UInt8 = 1, expiry: Double = Date().timeIntervalSince1970 + 30) throws -> (
+            Data, Data
+        ) {
+            var timestamp = UInt64(expiry).bigEndian
+            let body =
+                Data(SHA256.hash(data: nonce + salt)) + approver.publicKey.rawRepresentation
+                + requester.publicKey.rawRepresentation + Data([purpose])
+                + withUnsafeBytes(of: &timestamp) { Data($0) } + Data(repeating: 0, count: 64)
+            let packet = body + (try requester.signature(for: Data("Mugshot.request.v2".utf8) + body))
+            return (packet, try approver.signature(for: Data("Mugshot.approve.v2".utf8) + packet))
+        }
+        let gate = PeerGate()
+        let valid = try packet()
+        func approve(_ gate: PeerGate, _ p: (Data, Data), key: Data? = nil, purpose: UInt8 = 1) -> Bool {
+            gate.validate(
+                nonce: nonce, salt: salt, packet: p.0, signature: p.1,
+                key: key ?? approver.publicKey.rawRepresentation, purpose: purpose)
+        }
+        check(!approve(gate, valid, key: requester.publicKey.rawRepresentation), "wrong sealed key")
+        check(!approve(gate, valid, purpose: 2), "wrong purpose")
+        let old = try packet(expiry: Date().timeIntervalSince1970 - 60)
+        check(!approve(gate, old), "expired")
+        check(approve(gate, valid), "valid approval")
+        check(!approve(gate, valid), "replay")
+        var corrupt = valid.0
+        corrupt[232] ^= 1
+        check(!approve(PeerGate(), (corrupt, valid.1)), "request signature")
+        // Occupy all eight workers with incomplete commands, then check admission control.
+        let server = DaemonServer(daemon: daemon)
+        var clients = [Int32]()
+        for _ in 0..<8 {
+            var pair: [Int32] = [0, 0]
+            check(socketpair(AF_UNIX, SOCK_STREAM, 0, &pair) == 0, "socketpair")
+            clients.append(pair[0])
+            server.handle(pair[1])
+        }
+        var ninth: [Int32] = [0, 0]
+        check(socketpair(AF_UNIX, SOCK_STREAM, 0, &ninth) == 0, "ninth socketpair")
+        server.handle(ninth[1])
+        check(UnixSocket.line(ninth[0], seconds: 1) == "ERR busy", "eight slot limit")
+        close(ninth[0])
+        clients.forEach { close($0) }
+        var pair: [Int32] = [0, 0]
+        check(socketpair(AF_UNIX, SOCK_STREAM, 0, &pair) == 0, "read deadline socketpair")
+        let start = ProcessInfo.processInfo.systemUptime
+        check(UnixSocket.line(pair[0], seconds: 0.03) == nil, "read timeout")
+        check(ProcessInfo.processInfo.systemUptime - start < 0.2, "read deadline bounded")
+        close(pair[0])
+        close(pair[1])
+        // No chooser: the HUD opens at once and names what is asking.
+        var contexts = [String?]()
+        var helperRuns = 0
+        var contextDeps = DaemonDependencies(
+            protectedInstall: { true }, snapshot: { DaemonPolicy(enrolled: [[1]], liveness: false) },
+            userPolicy: { DaemonPolicy(enrolled: [[1]], liveness: false) }, capture: { _, _ in FakeCapture() },
+            turn: { _, _ in 1 }, peer: { _, _, _ in true }, helperDirectory: URL(fileURLWithPath: "/nonexistent"))
+        contextDeps.helper = { _, _, _, _ in
+            helperRuns += 1
+            return Helpers.Result(status: 0, output: "password")
+        }
+        contextDeps.hud = { _, _, context in
+            contexts.append(context)
+            return nil
+        }
+        let contextDaemon = Daemon(dependencies: contextDeps)
+        check(contextDaemon.handle("VERIFY_SUDO", euid: 0) == "OK", "sudo scans without a chooser")
+        check(contextDaemon.handle("VERIFY_AUTHZ system.preferences\tSettings", euid: 0) == "OK", "authz scans")
+        check(helperRuns == 0, "no chooser or Touch ID helper runs")
+        check(contexts.count == 2 && contexts[0] == "sudo", "sudo HUD context")
+        check(contexts[1]?.contains("Settings") == true, "authorization HUD names the app")
+        // Sealed peer requirement: runs inside the scan, before SUCCESS, with its own time even on the lock path.
+        final class RecordingHUD: DaemonHUDSession {
+            var prompts = [String]()
+            var finished = ""
+            var cancelled: Bool { false }
+            func prompt(_ value: String) { prompts.append(value) }
+            func finish(_ value: String) { finished = value }
+        }
+        var peerDeps = DaemonDependencies(
+            protectedInstall: { true },
+            snapshot: { DaemonPolicy(enrolled: [[1]], liveness: false, peerRequired: true, peerKey: Data(count: 32)) },
+            userPolicy: { DaemonPolicy(enrolled: [[1]], liveness: false) }, capture: { _, _ in FakeCapture() },
+            turn: { _, _ in 1 }, helper: { _, _, _, _ in Helpers.Result(status: 0, output: "face") },
+            peer: { _, _, _ in true }, helperDirectory: URL(fileURLWithPath: "/nonexistent"), hud: { _, _, _ in nil })
+        var purposes = [UInt8]()
+        var lockRemaining = 0.0
+        let hud = RecordingHUD()
+        peerDeps.hud = { _, _, _ in hud }
+        peerDeps.peer = { _, purpose, budget in
+            purposes.append(purpose)
+            if purpose == 2 { lockRemaining = budget.remaining }
+            return true
+        }
+        check(Daemon(dependencies: peerDeps).handle("VERIFY_LOCK", euid: 0) == "OK", "peer lock OK")
+        check(purposes == [2], "lock peer purpose")
+        check(lockRemaining > 30, "lock budget extended for the peer step")
+        check(hud.prompts.last == "PEER" && hud.finished == "SUCCESS", "HUD waits for peer before success")
+        check(Daemon(dependencies: peerDeps).handle("VERIFY_SUDO", euid: 0) == "OK" && purposes.last == 1, "sudo purpose")
+        peerDeps.peer = { _, _, _ in false }
+        let denied = RecordingHUD()
+        peerDeps.hud = { _, _, _ in denied }
+        check(Daemon(dependencies: peerDeps).handle("VERIFY_AUTHZ system.preferences\tSettings", euid: 0) == "FAIL", "peer denial fails")
+        check(denied.finished != "SUCCESS", "no success shown on peer denial")
+        check(Daemon(dependencies: peerDeps).handle("VERIFY", euid: getuid()) == "OK", "non-privileged VERIFY skips peer")
+        print("daemon_tests OK")
+    }
+}

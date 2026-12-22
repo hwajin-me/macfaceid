@@ -49,11 +49,13 @@ final class SetupFlow: ObservableObject {
     /// Vrai une fois la règle PAM en place — l'app peut refermer la fenêtre d'étapes.
     @Published private(set) var finished = false
 
+    private var generation = UUID()
     private var poll: Timer?
 
     init() { reset() }
 
     func reset() {
+        stop()
         states = [.helper: .pending, .fullDisk: .pending, .rule: .pending]
         finished = false
     }
@@ -76,12 +78,21 @@ final class SetupFlow: ObservableObject {
     }
 
     func stop() {
+        generation = UUID()
         poll?.invalidate(); poll = nil
         running = false
     }
 
     private func advance() {
         guard running else { return }
+        // Une copie qui n'appartient pas à root (glissée depuis l'image disque) : le
+        // moteur refuserait sudo et les invites administrateur. Rien à brancher avant
+        // une réinstallation par le paquet.
+        if let step = currentStep, !InstallIntegrity.isProtected() {
+            states[step] = .failed(L("install.untrusted.detail"))
+            running = false
+            return
+        }
         switch currentStep {
         case .none:
             finished = true
@@ -118,8 +129,9 @@ final class SetupFlow: ObservableObject {
     // 2. Accès complet au disque — demandé AVANT d'essayer d'écrire.
     private func checkFullDisk() {
         states[.fullDisk] = .active
+        let token = generation
         HelperManager.shared.checkAccess { [weak self] ok, _ in
-            guard let self else { return }
+            guard let self, self.running, self.generation == token else { return }
             if ok {
                 self.states[.fullDisk] = .done
                 self.advance()
@@ -137,9 +149,13 @@ final class SetupFlow: ObservableObject {
     private func waitForAccess() {
         // Propriété plutôt que variable locale, pour la même raison que `pollSettled`.
         lastAccessMessage = ""
+        let token = generation
         startPolling(every: 2.0, giveUpAfter: Self.waitBudget) { [weak self] finish in
             HelperManager.shared.checkAccess { ok, msg in
-                Task { @MainActor in self?.lastAccessMessage = msg }
+                Task { @MainActor in
+                    guard let self, self.running, self.generation == token else { return }
+                    self.lastAccessMessage = msg
+                }
                 if ok { finish() }
             }
         } onTimeout: { [weak self] in
@@ -157,12 +173,19 @@ final class SetupFlow: ObservableObject {
     // 3. Écriture de la règle PAM.
     private func writeRule() {
         states[.rule] = .active
+        let token = generation
         HelperManager.shared.enableSudo { [weak self] ok, msg in
-            guard let self else { return }
-            self.states[.rule] = ok ? .done : .failed(msg)
-            if ok { self.finished = true }
-            self.running = false
-            self.stop()
+            guard let self, self.running, self.generation == token else { return }
+            self.states[.rule] = ok ? .active : .failed(msg)
+            if ok {
+                // Already current (same enrollment and settings): no second password prompt.
+                HelperManager.shared.sealEnrollment(threshold: Settings.shared.threshold) { [weak self] sealed, detail in
+                    guard let self, self.generation == token else { return }
+                    self.states[.rule] = sealed ? .done : .failed(detail)
+                    self.finished = sealed
+                    self.stop()
+                }
+            } else { self.stop() }
         }
     }
 
@@ -202,6 +225,7 @@ final class SetupFlow: ObservableObject {
                               onTimeout: @escaping () -> Void,
                               onSuccess: @escaping () -> Void) {
         poll?.invalidate()
+        let token = generation
         let deadline = Date().addingTimeInterval(budget)
         pollSettled = false
         // Une référence forte capturée explicitement, et un seul niveau de closure.
@@ -211,6 +235,7 @@ final class SetupFlow: ObservableObject {
         poll = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { [weak self] _ in
             guard let flow = self else { return }
             Task { @MainActor in
+                guard flow.running, flow.generation == token else { return }
                 flow.tick(deadline: deadline, probe: probe,
                           onTimeout: onTimeout, onSuccess: onSuccess)
             }
@@ -229,8 +254,12 @@ final class SetupFlow: ObservableObject {
             conclude(onTimeout)
             return
         }
+        let token = generation
         probe { [weak self] in
-            Task { @MainActor in self?.conclude(onSuccess) }
+            Task { @MainActor in
+                guard let self, self.running, self.generation == token else { return }
+                self.conclude(onSuccess)
+            }
         }
     }
 

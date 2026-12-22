@@ -34,14 +34,22 @@ if [ "${ALLOW_UNSIGNED_PKG:-0}" != "1" ]; then
 fi
 IDENTITY="$(security find-identity -v 2>/dev/null \
             | sed -n 's/.*"\(Developer ID Installer: [^"]*\)".*/\1/p' | head -1)"
+if [ -n "${MUGSHOT_INSTALLER_IDENTITY:-}" ]; then
+  IDENTITY="$MUGSHOT_INSTALLER_IDENTITY"
+fi
 if [ -z "$IDENTITY" ] && [ "${ALLOW_UNSIGNED_PKG:-0}" != "1" ]; then
   echo "Distribution requires a Developer ID Installer certificate (local tests: ALLOW_UNSIGNED_PKG=1)." >&2
   exit 1
 fi
-# Le composant sudo appelle ce script depuis le bundle installé. S'il manque, le paquet
-# s'installerait en laissant sudo inchangé sans que rien ne l'annonce.
-[ -f "$APP/Contents/Resources/scripts/pam-install-root.sh" ] \
-  || { echo "le bundle ne contient pas scripts/pam-install-root.sh" >&2; exit 1; }
+RESOURCES="$APP/Contents/Resources"
+CTL="$APP/Contents/MacOS/mugshotctl"
+for asset in "$RESOURCES/pam/pam_faceid.so" "$CTL" \
+             "$RESOURCES/authorization/MugshotAuth.bundle/Contents/MacOS/MugshotAuth"; do
+  [ -f "$asset" ] && [ ! -L "$asset" ] \
+    || { echo "Missing or linked helper asset: $asset" >&2; exit 1; }
+done
+# Every installer step is the signed mugshotctl binary; no shell script is packaged.
+codesign --verify --strict "$CTL"
 
 STAGE="$(mktemp -d)"
 COMPONENTS="$(mktemp -d)"
@@ -55,7 +63,7 @@ mkdir -p "$STAGE/Applications"
 # paquet sont normales : pkgbuild les génère pour chaque chemin, même depuis une racine
 # sans le moindre attribut étendu — c'est son encodage des métadonnées.)
 ditto --norsrc --noextattr --noqtn "$APP" "$STAGE/Applications/$(basename "$APP")"
-python3 "$HERE/scripts/bundle-permissions.py" "$STAGE/Applications/$(basename "$APP")"
+swift "$HERE/scripts/bundle-permissions.swift" "$STAGE/Applications/$(basename "$APP")"
 
 # Désactiver la RELOCALISATION, sinon l'installeur n'installe pas où on lui dit.
 #
@@ -78,30 +86,36 @@ if [ "${ALLOW_UNSIGNED_PKG:-0}" = "1" ]; then
   /usr/libexec/PlistBuddy -c "Set :0:BundleIsVersionChecked false" "$COMPONENT"
 fi
 
-cp "$PKGDIR/postinstall-app" "$SCRIPTS/postinstall"
-cp "$PKGDIR/preinstall-app" "$SCRIPTS/preinstall"
+install -m 755 "$CTL" "$SCRIPTS/postinstall"
+install -m 755 "$CTL" "$SCRIPTS/preinstall"
+printf 'app\n' > "$SCRIPTS/component"
 /usr/bin/shasum -a 256 "$APP/Contents/MacOS/Mugshot" | /usr/bin/awk '{print $1}' > "$SCRIPTS/expected-app-sha256"
-chmod +x "$SCRIPTS/postinstall" "$SCRIPTS/preinstall"
 pkgbuild --root "$STAGE" \
          --component-plist "$COMPONENT" \
          --scripts "$SCRIPTS" \
-         --identifier com.lorenzo.Mugshot.app \
+         --identifier us.myong.mugshot.app \
          --version "$VERSION" \
          --install-location / \
          "$COMPONENTS/app.pkg" >/dev/null
 
-echo "== Composant 2/2 : la règle sudo =="
-# --nopayload : ce composant n'installe aucun fichier, il ne fait qu'exécuter le script
-# qui écrit /etc/pam.d/sudo_local à partir du module déjà posé par le composant 1.
-cp "$PKGDIR/postinstall-sudo" "$SCRIPTS/postinstall"
-rm "$SCRIPTS/preinstall"
-rm "$SCRIPTS/expected-app-sha256"
-chmod +x "$SCRIPTS/postinstall"
+echo "== Composant 2/2 : sudo, écran verrouillé et invites administrateur =="
+# Installer extracts these private resources only for the selected component.
+# postinstall is mugshotctl: it installs the PAM module and the authorization plugin
+# from this directory, after checking the plugin is signed by the same certificate.
+HELPER="$COMPONENTS/helper-scripts"
+mkdir -p "$HELPER/pam" "$HELPER/authorization"
+install -m 755 "$CTL" "$HELPER/postinstall"
+printf 'system\n' > "$HELPER/component"
+install -m 755 "$RESOURCES/pam/pam_faceid.so" "$HELPER/pam/"
+ditto --norsrc --noextattr --noqtn "$RESOURCES/authorization/MugshotAuth.bundle" \
+      "$HELPER/authorization/MugshotAuth.bundle"
 pkgbuild --nopayload \
-         --identifier com.lorenzo.Mugshot.sudo \
+         --install-location / \
+         --identifier us.myong.mugshot.sudo \
          --version "$VERSION" \
-         --scripts "$SCRIPTS" \
+         --scripts "$HELPER" \
          "$COMPONENTS/sudo.pkg" >/dev/null
+rm -rf "$HELPER"
 
 echo "== Assemblage =="
 cp "$PKGDIR/welcome.html" "$PKGDIR/conclusion.html" "$COMPONENTS/"
@@ -115,8 +129,12 @@ else
   echo "      À créer sur developer.apple.com (même équipe que le certificat app)." >&2
 fi
 
+BUILD_NUMBER="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$APP/Contents/Info.plist")"
+case "$BUILD_NUMBER" in ''|*[!0-9]*) echo "CFBundleVersion must be an integer: $BUILD_NUMBER" >&2; exit 1;; esac
+sed "s/__MUGSHOT_BUILD__/$BUILD_NUMBER/" "$PKGDIR/distribution.xml" > "$COMPONENTS/distribution.xml"
+
 rm -f "$OUT"
-productbuild --distribution "$PKGDIR/distribution.xml" \
+productbuild --distribution "$COMPONENTS/distribution.xml" \
              --package-path "$COMPONENTS" \
              --resources "$COMPONENTS" \
              "${SIGN[@]+"${SIGN[@]}"}" \

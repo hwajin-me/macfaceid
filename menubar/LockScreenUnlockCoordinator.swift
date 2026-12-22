@@ -5,6 +5,7 @@ import AppKit
 import ApplicationServices
 import Combine
 import IOKit
+import IOKit.pwr_mgt
 import Foundation
 import Security
 import Darwin
@@ -13,6 +14,14 @@ import Darwin
 private func CGSessionCopyCurrentDictionary() -> CFDictionary?
 
 enum LockScreenDestination {
+    static var peerSessionActive: Bool {
+        guard let values = CGSessionCopyCurrentDictionary() as? [String: Any] else { return false }
+        return values["CGSSessionScreenIsLocked"] as? Bool != true
+            && values[kCGSessionOnConsoleKey as String] as? Bool == true
+            && values[kCGSessionLoginDoneKey as String] as? Bool == true
+            && (values[kCGSessionUserIDKey as String] as? NSNumber)?.uint32Value == getuid()
+    }
+
     static func sessionIsEligible(_ values: [String: Any], userID: uid_t = getuid()) -> Bool {
         values["CGSSessionScreenIsLocked"] as? Bool == true
             && values[kCGSessionOnConsoleKey as String] as? Bool == true
@@ -45,6 +54,41 @@ enum LockScreenDestination {
 
 /// Re-check after Keychain retrieval: consent, session or target may have changed
 /// while the secret was being read. The sender receives an explicit process ID.
+/// Stops auto-typing a stored password that loginwindow keeps rejecting (for example
+/// after a password change), so Mugshot never adds failed attempts toward a lockout.
+enum StalePasswordGuard {
+    static let key = "faceid.lockPasswordRejected"
+    static let limit = 2
+    private static var pending: DispatchWorkItem?
+
+    static var paused: Bool { pending != nil || UserDefaults.standard.integer(forKey: key) >= limit }
+
+    /// Call right after the password was typed; `stillLocked` is read a few seconds later.
+    static func delivered(stillLocked: @escaping () -> Bool) {
+        guard pending == nil else { return }
+        let check = DispatchWorkItem {
+            pending = nil
+            guard stillLocked() else { return }
+            let count = UserDefaults.standard.integer(forKey: key) + 1
+            UserDefaults.standard.set(count, forKey: key)
+            if count >= limit {
+                NSLog("Mugshot: the saved lock-screen password was rejected \(count) times; auto-typing paused until it is saved again")
+            }
+        }
+        pending = check
+        DispatchQueue.main.asyncAfter(deadline: .now() + 6, execute: check)
+    }
+
+    /// Only an unlock that follows our own delivery proves the stored password works;
+    /// a manual unlock after a rejected attempt must not clear the count.
+    static func unlocked() {
+        guard let check = pending, !check.isCancelled else { return }
+        check.cancel()
+        pending = nil
+        UserDefaults.standard.removeObject(forKey: key)
+    }
+}
+
 enum LockScreenPasswordDelivery {
     @discardableResult
     static func deliver(load: () -> Data?, target: () -> pid_t?,
@@ -70,7 +114,8 @@ enum LockScreenAccessibility {
         // Configure click. Polling uses preflight only; one request per process.
         guard !didRequest else { return false }
         didRequest = true
-        return CGRequestPostEventAccess()
+        let prompt = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
+        return AXIsProcessTrustedWithOptions([prompt: true] as CFDictionary)
     }
 
     static func openSettings() {
@@ -99,6 +144,12 @@ private extension LockScreenInput {
 }
 
 final class LockScreenUnlockCoordinator {
+    /// The seal makes VERIFY_LOCK wait for a paired Mac (the engine extends its budget
+    /// by up to 35 s). Injected so the lock-screen logic builds and tests without the peer stack.
+    static var peerStepRequired: () -> Bool = { false }
+    /// Held while a scan may wait for a paired Mac: a display going to sleep during
+    /// that wait would invalidate the attempt and waste the approval.
+    private var displayAssertion: IOPMAssertionID = 0
     // IOPM.h declares kIOPMMessageClamshellStateChange and kClamshellStateBit,
     // but the Swift SDK module does not import these symbols.
     private static let clamshellStateChange: UInt32 = 0xe0034100
@@ -152,6 +203,7 @@ final class LockScreenUnlockCoordinator {
 
     func stop() {
         running = false
+        holdDisplayAwake(false)
         DistributedNotificationCenter.default().removeObserver(self)
         NSWorkspace.shared.notificationCenter.removeObserver(self)
         NotificationCenter.default.removeObserver(self)
@@ -207,6 +259,7 @@ final class LockScreenUnlockCoordinator {
 
     @objc private func receivedScreenUnlocked() {
         DispatchQueue.main.async {
+            StalePasswordGuard.unlocked()
             self.wakeGraceUntil = 0
             self.policy.setLocked(false)
             self.invalidateAppearance()
@@ -245,11 +298,15 @@ final class LockScreenUnlockCoordinator {
         policy.invalidate()
         refreshWork?.cancel()
         stopStandby()
+        stopLockInputTimer()   // restarted by refresh() once a display is awake again
     }
 
     private var sessionCanScan: Bool {
         Settings.shared.screenUnlockEnabled && LockScreenDestination.sessionIsEligible
             && Status.enrolled && LockScreenAccessibility.isTrusted && LoginPasswordStore.isConfigured
+            // Only the root-owned, protected install may type the stored password: a user copy of
+            // the app could carry its own `faceid` that always answers OK.
+            && InstallIntegrity.isProtected()
     }
 
     private func refresh(retries: Int = 0, lidSnapshot: Bool? = nil) {
@@ -301,8 +358,11 @@ final class LockScreenUnlockCoordinator {
     }
 
     private func startLockInputTimerIfNeeded() {
-        guard policy.isLocked, !policy.isBusy, lockInputTrigger?.isWaiting == true, lockInputTimer == nil else { return }
+        // Nothing to poll while the Mac or every display sleeps (energy).
+        guard policy.isLocked, !policy.isBusy, !systemSleeping, FusionDisplay.hasAwakeScreen,
+              lockInputTrigger?.isWaiting == true, lockInputTimer == nil else { return }
         let timer = Timer(timeInterval: 0.025, repeats: true) { [weak self] _ in self?.pollLockInput() }
+        timer.tolerance = 0.005
         lockInputTimer = timer
         RunLoop.main.add(timer, forMode: .common)
     }
@@ -368,6 +428,7 @@ final class LockScreenUnlockCoordinator {
     private func scan(_ attempt: UInt64, protectingKeyPressCount: UInt32? = nil) {
         stopStandby()
         stopLockInputTimer()
+        if Self.peerStepRequired() { holdDisplayAwake(true) }
         let env = Settings.shared.env
         DispatchQueue.global(qos: .userInitiated).async {
             let result = Run.faceid(["verify", "--lock"], env: env)
@@ -382,15 +443,43 @@ final class LockScreenUnlockCoordinator {
         let current = policy.isCurrent(attempt)
         if current, result.code == 0,
            result.out.split(whereSeparator: \.isWhitespace).contains("OK") {
-            LockScreenPasswordDelivery.deliver(load: LoginPasswordStore.load, target: {
+            LockScreenPasswordDelivery.deliver(load: Self.loadUnlessRejected, target: {
                 guard self.policy.isCurrent(attempt), !self.systemSleeping, self.sessionCanScan,
                       FusionDisplay.hasAwakeScreen else { return nil }
                 return LockScreenDestination.current()
             }, canDeliver: {
                 guard let protectingKeyPressCount else { return true }
                 return Settings.shared.scanOnLockInput && LockScreenInput.keyPressCount == protectingKeyPressCount
-            }, post: Self.postPassword)
+            }, post: { data, pid in
+                // Stop typing the moment the screen is no longer locked. (Not the key counter:
+                // the typed chunks themselves may count as key presses.)
+                guard Self.postPassword(data, to: pid, canContinue: { LockScreenDestination.sessionIsEligible })
+                else { return }
+                StalePasswordGuard.delivered { [weak self] in self?.policy.isLocked ?? false }
+            })
         }
+        // No second scan as a "peer fallback": a sealed peer requirement is handled by the
+        // engine inside VERIFY_LOCK (PEER_UNLOCK on the daemon stream), and the engine has no
+        // peer-only unlock. Another `verify --lock` was only a second face scan.
+        finishScan(attempt, current: current)
+    }
+
+    private func holdDisplayAwake(_ hold: Bool) {
+        if hold, displayAssertion == 0 {
+            var id: IOPMAssertionID = 0
+            if IOPMAssertionCreateWithName("PreventUserIdleDisplaySleep" as CFString,
+                                           IOPMAssertionLevel(kIOPMAssertionLevelOn),
+                                           "Mugshot is waiting for a paired Mac" as CFString, &id) == kIOReturnSuccess {
+                displayAssertion = id
+            }
+        } else if !hold, displayAssertion != 0 {
+            IOPMAssertionRelease(displayAssertion)
+            displayAssertion = 0
+        }
+    }
+
+    private func finishScan(_ attempt: UInt64, current: Bool) {
+        holdDisplayAwake(false)
         policy.finish(attempt)
         guard running else { return }
         if lockInputTrigger?.isWaiting == true {
@@ -406,29 +495,66 @@ final class LockScreenUnlockCoordinator {
         scheduleRefresh(delay: 1.65)
     }
 
-    private static func postPassword(_ data: Data, to destination: pid_t) {
-        guard let password = String(data: data, encoding: .utf8),
-              let source = CGEventSource(stateID: .hidSystemState)
-        else { return }
+    private static func loadUnlessRejected() -> Data? {
+        StalePasswordGuard.paused ? nil : LoginPasswordStore.load()
+    }
 
-        var characters = Array(password.utf16)
-        defer {
-            for index in characters.indices { characters[index] = 0 }
-        }
+    /// Also used by SecurityDialogFace for SecurityAgent password dialogs.
+    /// UTF-16 units of a UTF-8 password, without making a String of it.
+    static func utf16Count(_ data: Data) -> Int {
+        var count = 0
+        _ = transcode(data.makeIterator(), from: UTF8.self, to: UTF16.self, stoppingOnError: true) { _ in count += 1 }
+        return count
+    }
 
-        if let down = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: true) {
-            down.keyboardSetUnicodeString(
-                stringLength: characters.count,
-                unicodeString: &characters
-            )
-            down.postToPid(destination)
+    static func postReturn(to destination: pid_t) {
+        guard let source = CGEventSource(stateID: .hidSystemState) else { return }
+        CGEvent(keyboardEventSource: source, virtualKey: 36, keyDown: true)?.postToPid(destination)
+        CGEvent(keyboardEventSource: source, virtualKey: 36, keyDown: false)?.postToPid(destination)
+    }
+
+    /// Types the password and Return into `destination`. `canContinue` is asked again before
+    /// every chunk and before Return: a dialog that closed, a screen that unlocked or a field
+    /// that lost focus stops the typing at once (no stray characters, no Return elsewhere).
+    /// Returns whether everything, Return included, was posted.
+    @discardableResult
+    static func postPassword(_ data: Data, to destination: pid_t, submit: Bool = true,
+                             canContinue: () -> Bool = { true }) -> Bool {
+        guard let source = CGEventSource(stateID: .hidSystemState) else { return false }
+        // Decoded straight to UTF-16 units that are wiped afterwards: no immutable String copy.
+        var characters: [UInt16] = []
+        characters.reserveCapacity(data.count)
+        defer { for index in characters.indices { characters[index] = 0 } }
+        let invalid = transcode(data.makeIterator(), from: UTF8.self, to: UTF16.self,
+                                stoppingOnError: true) { characters.append($0) }
+        guard !invalid, !characters.isEmpty else { return false }
+
+        // A keyboard event carries at most 20 UTF-16 units; longer passwords were cut short.
+        // Send them in chunks, never splitting a surrogate pair.
+        var start = 0
+        while start < characters.count {
+            guard canContinue() else { return false }
+            var end = min(start + 20, characters.count)
+            if end < characters.count, UTF16.isLeadSurrogate(characters[end - 1]) { end -= 1 }
+            var chunk = Array(characters[start..<end])
+            if let down = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: true) {
+                down.keyboardSetUnicodeString(stringLength: chunk.count, unicodeString: &chunk)
+                down.postToPid(destination)
+            }
+            // The key is always released, even when the next check stops the typing.
+            CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: false)?
+                .postToPid(destination)
+            for index in chunk.indices { chunk[index] = 0 }
+            start = end
+            usleep(4_000)
         }
-        CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: false)?
-            .postToPid(destination)
+        guard submit else { return true }
+        guard canContinue() else { return false }
         CGEvent(keyboardEventSource: source, virtualKey: 36, keyDown: true)?
             .postToPid(destination)
         CGEvent(keyboardEventSource: source, virtualKey: 36, keyDown: false)?
             .postToPid(destination)
+        return true
     }
 
 }

@@ -39,24 +39,7 @@ clang -Wall -O2 -o /tmp/pam_chain_test "$HERE/pam/pam_chain_test.c" -lpam
 probe() {
   local witness; witness="$(mktemp -t witness)"; rm -f "$witness"
   mkdir -p "$SOCK_DIR"; rm -f "$SOCK"
-  python3 - "$SOCK" "$witness" <<'PY' &
-import socket, sys, os
-sock_path, witness = sys.argv[1], sys.argv[2]
-s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-s.bind(sock_path); s.listen(1); s.settimeout(25)
-try:
-    conn, _ = s.accept()
-    conn.recv(64)
-    conn.sendall(b"OK\n")
-    conn.close()
-    open(witness, "w").write("contacted")
-except socket.timeout:
-    pass
-finally:
-    s.close()
-    try: os.unlink(sock_path)
-    except OSError: pass
-PY
+  swift "$(dirname "$0")/pam-test-daemon.swift" "$SOCK" "$witness" &
   local pid=$!
   for _ in $(seq 1 50); do [ -S "$SOCK" ] && break; sleep 0.1; done
   /tmp/pam_chain_test "$(id -un)" >/dev/null 2>&1 || true
@@ -66,7 +49,7 @@ PY
 }
 
 echo "== Installing normally first =="
-sudo env HOME="$HOME" bash "$APP/Contents/Resources/scripts/pam-install-root.sh" >/dev/null
+sudo "$APP/Contents/MacOS/mugshotctl" install --sudo >/dev/null
 
 echo "== Step 1: remove the include, reproducing the reported system =="
 sudo chmod u+w "$SUDO_PAM"
@@ -84,7 +67,7 @@ fi
 echo "  reproduced: sudo does not consult the module (this is the reported bug)"
 
 echo "== Step 2: run the installer, which should repair /etc/pam.d/sudo =="
-sudo env HOME="$HOME" bash "$APP/Contents/Resources/scripts/pam-install-root.sh"
+sudo "$APP/Contents/MacOS/mugshotctl" install --sudo
 if ! grep -qE '^[[:space:]]*auth[[:space:]]+include[[:space:]]+sudo_local' "$SUDO_PAM"; then
   echo "FAIL: the installer did not add the include." >&2
   sed -n '1,12p' "$SUDO_PAM" >&2

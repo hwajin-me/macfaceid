@@ -7,7 +7,7 @@ Vérifier les changements sensibles, puis indiquer les contrôles et leurs limit
 
 ## Builds et autorisations macOS
 
-Utiliser `scripts/local-signing.py` pour signer les builds locaux avec l'identité
+Utiliser `scripts/local-signing.swift` pour signer les builds locaux avec l'identité
 persistante du trousseau dédié. Préparer l'app hors d'Applications et l'installer
 avec le package vérifié ; conserver les modifications visuelles déjà présentes.
 
@@ -18,7 +18,7 @@ Si l'identité persistante manque, restaurer son trousseau plutôt que la régé
 
 Pour une modification de pastille, de helper, de ressources ou de packaging :
 utiliser les scripts de build, vérifier la signature complète et exécuter
-`python3 tests/test_signing_identity.py`. Deux builds différents doivent satisfaire
+`bash tests/native/run-all.sh` (suite `signing_identity`). Deux builds différents doivent satisfaire
 la même exigence de signature ; des ressources modifiées sans signature doivent
 être refusées. Ne pas annoncer une réparation sur la seule base des tests simulés :
 vérifier aussi la version et les droits du processus réellement installé.

@@ -7,7 +7,11 @@ private var postTrusted = false
 private var requests = 0
 func AXIsProcessTrusted() -> Bool { axTrusted }
 func CGPreflightPostEventAccess() -> Bool { postTrusted }
-func CGRequestPostEventAccess() -> Bool { requests += 1; return false }
+func AXIsProcessTrustedWithOptions(_ options: CFDictionary?) -> Bool {
+    precondition(options != nil)
+    requests += 1
+    return false
+}
 
 final class Settings: ObservableObject {
     static let shared = Settings()
@@ -24,6 +28,7 @@ enum Paths {
     static var childEnv: [String: String] { [:] }
 }
 enum Status { static var enrolled: Bool { false } }
+enum InstallIntegrity { static func isProtected() -> Bool { true } }
 enum LoginPasswordStore {
     static var isConfigured: Bool { false }
     static func load() -> Data? { nil }

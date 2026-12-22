@@ -1,0 +1,100 @@
+// swiftc installer/PAMConfig.swift installer/AuthorizationRules.swift tests/installer_rules.swift
+import Foundation
+
+func check(_ condition: Bool, _ message: String) {
+    if !condition { fputs("FAIL: \(message)\n", stderr); exit(1) }
+    print("ok  \(message)")
+}
+
+@main
+struct InstallerRuleTests {
+    static func main() {
+        let admin: [String: Any] = ["class": "user", "group": "admin", "authenticate-user": true,
+                                    "shared": false, "allow-root": true, "session-owner": false,
+                                    "created": 1.0, "modified": 2.0, "version": 0]
+
+        // ---- eligibility ----
+        check(AuthorizationRules.eligibility(right: "system.preferences", definition: admin) == .wrap,
+              "plain administrator rule is wrapped")
+        for right in ["system.login.screensaver", "system.login.console", "authenticate",
+                      "authenticate-admin", "system.preferences.accounts", "system.preferences.security",
+                      "config.modify.system.preferences", "use-login-window-ui", "system.csfde.requestpassword"] {
+            check(AuthorizationRules.eligibility(right: right, definition: admin) == .skip("protected right"),
+                  "\(right) is never wrapped")
+        }
+        for name in AuthorizationRules.defaultRights {
+            check(AuthorizationRules.eligibility(right: name, definition: admin) == .wrap,
+                  "\(name) is not on the protected list")
+        }
+        var extract = admin; extract["extract-password"] = true
+        check(AuthorizationRules.eligibility(right: "system.preferences", definition: extract) != .wrap,
+              "rules that extract the password stay native")
+        var owner = admin; owner["session-owner"] = true
+        check(AuthorizationRules.eligibility(right: "system.preferences", definition: owner) != .wrap,
+              "session-owner rules stay native")
+        var staff = admin; staff["group"] = "staff"
+        check(AuthorizationRules.eligibility(right: "system.preferences", definition: staff) != .wrap,
+              "non-admin groups stay native")
+        let mechanisms: [String: Any] = ["class": "evaluate-mechanisms", "mechanisms": ["builtin:authenticate"]]
+        check(AuthorizationRules.eligibility(right: "system.preferences", definition: mechanisms) != .wrap,
+              "mechanism rules stay native")
+        check(AuthorizationRules.eligibility(right: "system.preferences", definition: nil) == .skip("not defined on this Mac"),
+              "missing right is skipped")
+
+        // ---- wrapper ----
+        let wrapper = AuthorizationRules.wrapperDefinition(for: "system.preferences")
+        check(wrapper["class"] as? String == "rule" && wrapper["k-of-n"] as? Int == 1,
+              "wrapper needs any one delegate")
+        check(wrapper["rule"] as? [String] == [AuthorizationRules.faceRight,
+                                                 "us.myong.mugshot.authorization.original.system.preferences"],
+              "Face ID is tried first, then the original rule")
+        check(AuthorizationRules.isWrapper(wrapper, for: "system.preferences"), "wrapper is recognised")
+        check(!AuthorizationRules.isWrapper(wrapper, for: "system.privilege.admin"), "wrapper is right-specific")
+        check(AuthorizationRules.eligibility(right: "system.preferences", definition: wrapper) == .alreadyWrapped,
+              "install is idempotent")
+        let stored = AuthorizationRules.storedOriginal(admin)
+        check(stored["created"] == nil && stored["modified"] == nil && stored["version"] == nil
+              && stored["group"] as? String == "admin", "stored original drops bookkeeping keys only")
+        let face = AuthorizationRules.faceDefinition
+        check(face["mechanisms"] as? [String] == ["MugshotAuth:admin,privileged"] && face["shared"] as? Bool == false,
+              "face rule runs the privileged plugin mechanism and is not shared")
+
+        // ---- PAM text ----
+        let local = PAMConfig.installSudoLocal("# mine\nauth sufficient /old/pam_faceid.so\n\n")
+        check(local == PAMConfig.sudoLine + "\n# mine\n", "sudo_local: our rule first, old rule replaced")
+        check(PAMConfig.installSudoLocal(nil) == PAMConfig.sudoLine + "\n", "sudo_local created when missing")
+        check(PAMConfig.uninstallSudoLocal(local) == "# mine\n", "sudo_local uninstall keeps other lines")
+        check(PAMConfig.addSudoLocalInclude("auth include sudo_local\nauth required pam_opendirectory.so\n") == nil,
+              "include is not duplicated")
+        check(PAMConfig.addSudoLocalInclude("account required pam_permit.so\n") == nil,
+              "include needs a recognisable layout")
+        let ss = "auth required pam_opendirectory.so\naccount required pam_opendirectory.so\n"
+        let installed = PAMConfig.installScreensaverRule(ss)
+        check(installed == PAMConfig.lockLine + "\n" + ss, "screensaver rule before OpenDirectory")
+        check(PAMConfig.installScreensaverRule(installed!) == installed, "screensaver install idempotent")
+        check(PAMConfig.uninstallScreensaverRule(installed!) == ss, "screensaver uninstall restores")
+        check(PAMConfig.restoreTouchID("#faceid# auth sufficient pam_tid.so\nauth required pam_opendirectory.so\n",
+                                       onlyTouchID: true)
+              == "auth sufficient pam_tid.so\nauth required pam_opendirectory.so\n", "Touch ID marker restored")
+        check(PAMConfig.restoreTouchID("#faceid# auth required pam_other.so\nauth required pam_opendirectory.so\n",
+                                       onlyTouchID: true) == nil, "only pam_tid is restored on install")
+        // CRLF files: the include is recognised, not duplicated.
+        check(PAMConfig.hasSudoLocalInclude("auth       include        sudo_local\r\n"), "CRLF include recognised")
+        // Only real pam_faceid rules are dropped; unrelated lines mentioning it stay.
+        let mixed = "auth required pam_other.so # pam_faceid migration\nauth sufficient /opt/old/pam_faceid.so\n"
+        let cleaned = PAMConfig.uninstallSudoLocal(mixed)
+        check(cleaned == "auth required pam_other.so # pam_faceid migration\n", "unrelated comment kept, legacy path removed")
+        check(PAMConfig.containsFaceIDRule("auth optional pam_faceid.so lock\n"), "any control/path counts as a reference")
+        check(!PAMConfig.containsFaceIDRule("#auth sufficient pam_faceid.so\n"), "commented rule is not a reference")
+        // A wrapper whose k-of-n was altered is never treated as installed nor backed up.
+        var altered = AuthorizationRules.wrapperDefinition(for: "system.preferences")
+        altered["k-of-n"] = 2
+        check(!AuthorizationRules.isExactWrapper(altered, for: "system.preferences"), "k-of-n 2 is not exact")
+        if case .skip = AuthorizationRules.eligibility(right: "system.preferences", definition: altered) {} else {
+            check(false, "altered wrapper is skipped")
+        }
+        check(AuthorizationRules.isExactWrapper(AuthorizationRules.wrapperDefinition(for: "system.preferences"),
+                                                for: "system.preferences"), "own wrapper is exact")
+        print("installer rules: all passed")
+    }
+}

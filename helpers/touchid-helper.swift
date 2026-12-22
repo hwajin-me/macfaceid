@@ -8,6 +8,17 @@
 import Foundation
 import LocalAuthentication
 
+let touchIDLanguage: String = {
+    let raw = (ProcessInfo.processInfo.environment["FACEID_LANG"] ?? Locale.preferredLanguages.first ?? "en")
+        .replacingOccurrences(of: "_", with: "-").lowercased()
+    if raw.hasPrefix("pt-br") { return "pt-BR" }
+    if raw.hasPrefix("zh-hans") || raw == "zh" || raw.hasPrefix("zh-cn") || raw.hasPrefix("zh-sg") { return "zh-Hans" }
+    let base = String(raw.split(separator: "-").first ?? "en")
+    return ["en", "fr", "es", "de", "it", "nl", "ja", "ko", "ru"].contains(base) ? base : "en"
+}()
+
+let touchIDReasons: [String: String] = ["en": "authenticate sudo", "fr": (touchIDReasons[touchIDLanguage] ?? touchIDReasons["en"]!), "es": "autenticar sudo", "de": "sudo authentifizieren", "it": "autenticare sudo", "pt-BR": "autenticar sudo", "nl": "sudo authenticeren", "ja": "sudoを認証", "zh-Hans": "认证 sudo", "ko": "sudo 인증", "ru": "аутентифицировать sudo"]
+
 let ctx = LAContext()
 // On gère le mot de passe via notre propre modal : masque le fallback natif.
 ctx.localizedFallbackTitle = ""
@@ -29,7 +40,7 @@ guard ctx.canEvaluatePolicy(policy, error: &err) else {
 
 let reason = CommandLine.arguments.count > 1 && !CommandLine.arguments[1].hasPrefix("--")
     ? CommandLine.arguments[1]
-    : "authentifier sudo"
+    : (touchIDReasons[touchIDLanguage] ?? touchIDReasons["en"]!)
 
 let sem = DispatchSemaphore(value: 0)
 var success = false

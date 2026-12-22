@@ -7,7 +7,7 @@
 -->
 <installer-gui-script minSpecVersion="2">
     <title>Mugshot</title>
-    <organization>com.lorenzo</organization>
+    <organization>us.myong</organization>
     <!-- customize="always" : l'écran « Type d'installation » s'ouvre directement sur la
          liste des options. Avec "allow", la case « Enable Face ID for sudo » se cache
          derrière un bouton « Personnaliser » que personne ne clique — l'utilisateur
@@ -24,6 +24,22 @@
         </allowed-os-versions>
     </volume-check>
 
+    <!-- Refuses to replace a newer installed build: an older engine or PAM module would not match
+         the seal and helper protocol the newer app wrote. Uninstall first to go back. -->
+    <installation-check script="mugshotNotOlder()"/>
+    <script><![CDATA[
+    function mugshotNotOlder() {
+        var packaged = __MUGSHOT_BUILD__;
+        var bundle = system.files.bundleAtPath("/Applications/Mugshot.app");
+        var installed = bundle ? parseInt(bundle.CFBundleVersion, 10) : NaN;
+        if (isNaN(installed) || installed <= packaged) return true;
+        my.result.type = "Fatal";
+        my.result.title = "A newer Mugshot is already installed";
+        my.result.message = "This package is older than the installed app. To go back, uninstall Mugshot first.";
+        return false;
+    }
+    ]]></script>
+
     <welcome file="welcome.html" mime-type="text/html"/>
     <conclusion file="conclusion.html" mime-type="text/html"/>
 
@@ -37,16 +53,16 @@
             description="The app itself, installed in your Applications folder. Required."
             enabled="false"
             selected="true">
-        <pkg-ref id="com.lorenzo.Mugshot.app"/>
+        <pkg-ref id="us.myong.mugshot.app"/>
     </choice>
 
     <choice id="sudo"
-            title="Enable Face ID for sudo"
-            description="Sets up sudo now, using the password you just entered. Leaving this on saves you two macOS permission prompts later. Your password always stays as a fallback, and Mugshot can turn this off or back on at any time."
+            title="Enable Face ID for sudo and administrator prompts"
+            description="Sets up sudo and macOS administrator prompts (System Settings, installers) now, using the password you just entered. Face ID then runs automatically when macOS would ask for your password, including the screen-saver unlock prompt; if it does not recognize you, macOS asks for your password or Touch ID as usual. The login window and FileVault are not changed. Turn this off or back on at any time with Mugshot or: sudo /Applications/Mugshot.app/Contents/MacOS/mugshotctl uninstall"
             selected="true">
-        <pkg-ref id="com.lorenzo.Mugshot.sudo"/>
+        <pkg-ref id="us.myong.mugshot.sudo"/>
     </choice>
 
-    <pkg-ref id="com.lorenzo.Mugshot.app" version="0" onConclusion="none">app.pkg</pkg-ref>
-    <pkg-ref id="com.lorenzo.Mugshot.sudo" version="0" onConclusion="none">sudo.pkg</pkg-ref>
+    <pkg-ref id="us.myong.mugshot.app" version="0" onConclusion="none">app.pkg</pkg-ref>
+    <pkg-ref id="us.myong.mugshot.sudo" version="0" onConclusion="none">sudo.pkg</pkg-ref>
 </installer-gui-script>

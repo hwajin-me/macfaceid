@@ -5,20 +5,20 @@ set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 source "$HERE/scripts/macos-target.sh"
 APP="$HERE/build/Mugshot.app"
-BUNDLE_ID="com.lorenzo.Mugshot"
+BUNDLE_ID="us.myong.mugshot"
 DEST="/Applications/Mugshot.app"
 
 echo "== Identité de signature persistante =="
-python3 "$HERE/scripts/local-signing.py" init
+swift "$HERE/scripts/local-signing.swift" init
 
 echo "== Régénération du glyphe source =="
-"$HERE/.venv/bin/python" "$HERE/scripts/make_icon.py"
+swift "$HERE/scripts/make-icon.swift"
 
 echo "== Sparkle (auto-update) =="
 bash "$HERE/scripts/fetch-sparkle.sh"
 
 echo "== Icône (.icns) =="
-"$HERE/.venv/bin/python" "$HERE/scripts/make_appicon.py"
+swift "$HERE/scripts/make-appicon.swift"
 ICONSET="$HERE/build/Mugshot.iconset"
 rm -rf "$ICONSET"; mkdir -p "$ICONSET"
 SRC="$HERE/assets/appicon-1024.png"
@@ -54,9 +54,6 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>CFBundleVersion</key>         <string>1</string>
   <key>LSUIElement</key>             <true/>
   <key>LSMinimumSystemVersion</key>  <string>${MACOSX_DEPLOYMENT_TARGET}</string>
-  <key>SUFeedURL</key>               <string>https://raw.githubusercontent.com/Lorenzo-Coslado/macos-faceid/main/appcast.xml</string>
-  <key>SUPublicEDKey</key>           <string>MYs0iwYg/b5lDERYBHVBBiIw8R2awqExOluwOfZlp0w=</string>
-  <key>SUEnableAutomaticChecks</key> <true/>
   <key>CFBundleDevelopmentRegion</key> <string>en</string>
   <key>CFBundleLocalizations</key>
   <array>
@@ -64,9 +61,12 @@ cat > "$APP/Contents/Info.plist" <<PLIST
     <string>it</string><string>pt-BR</string><string>nl</string><string>ja</string>
     <string>zh-Hans</string><string>ko</string><string>ru</string>
   </array>
+  <key>NSLocalNetworkUsageDescription</key><string>Request an additional sudo approval from your other awake Mac on the same network.</string>
+  <key>NSLocationUsageDescription</key><string>Check your selected Wi-Fi network and recognition area.</string>
+  <key>NSLocationWhenInUseUsageDescription</key><string>Check your selected Wi-Fi network and recognition area.</string>
+  <key>NSBluetoothAlwaysUsageDescription</key><string>Check the signal of your selected paired iPhone.</string>
   <key>NSCameraUsageDescription</key>
   <string>Reconnaissance faciale locale pour sudo et le déverrouillage de l’écran.</string>
-  <key>FaceIDProjectRoot</key>       <string>${HERE}</string>
 </dict>
 </plist>
 PLIST
@@ -78,19 +78,21 @@ mkdir -p "$APP/Contents/Frameworks"
 cp -R "$HERE/vendor/sparkle/Sparkle.framework" "$APP/Contents/Frameworks/"
 # daemon privilégié (SMAppService) : plist du LaunchDaemon
 mkdir -p "$APP/Contents/Library/LaunchDaemons"
-cp "$HERE/helpertool/com.lorenzo.Mugshot.Helper.plist" "$APP/Contents/Library/LaunchDaemons/"
-# module PAM + scripts privilégiés : le daemon les lit depuis Resources (comme la release)
-make -C "$HERE/pam" >/dev/null 2>&1 || true
+cp "$HERE/helpertool/us.myong.mugshot.Helper.plist" "$APP/Contents/Library/LaunchDaemons/"
+# Module PAM (installé par mugshotctl / MugshotHelper, jamais par un script) et
+# script de diagnostic, en lecture seule.
+make -C "$HERE/pam" >/dev/null 2>&1
 mkdir -p "$APP/Contents/Resources/pam" "$APP/Contents/Resources/scripts"
-cp "$HERE/pam/pam_faceid.so" "$APP/Contents/Resources/pam/" 2>/dev/null || true
-cp "$HERE/scripts/pam-install-root.sh" "$HERE/scripts/pam-uninstall-root.sh" \
-   "$HERE/scripts/diagnose.sh" "$APP/Contents/Resources/scripts/"
+cp "$HERE/pam/pam_faceid.so" "$APP/Contents/Resources/pam/"
+cp "$HERE/scripts/diagnose.sh" "$APP/Contents/Resources/scripts/"
 
 echo "== Traductions (.lproj + engine.json) =="
-"$HERE/.venv/bin/python" "$HERE/scripts/make_i18n.py"
+swift "$HERE/scripts/make-i18n.swift"
 cp -R "$HERE"/i18n/*.lproj "$APP/Contents/Resources/"
 mkdir -p "$APP/Contents/Resources/i18n"
 cp "$HERE/i18n/engine.json" "$APP/Contents/Resources/i18n/"
+
+bash "$HERE/scripts/build-engine.sh" "$APP/Contents/Resources/faceid/faceid" "$APP/Contents/Resources/models"
 
 echo "== Compilation de l'app =="
 swiftc -O -swift-version 5 \
@@ -100,7 +102,7 @@ swiftc -O -swift-version 5 \
   "$HERE/menubar/MugshotArtwork.swift" \
   "$HERE/menubar/Onboarding.swift" \
   "$HERE/menubar/EnrollmentStream.swift" \
-  "$HERE/menubar/SettingsView.swift" \
+  "$HERE/menubar/FaceArchive.swift" "$HERE/menubar/FaceLibraryView.swift" "$HERE/menubar/SettingsView.swift" \
   "$HERE/menubar/LockScreenDisplaysView.swift" \
   "$HERE/menubar/SetupFlow.swift" \
   "$HERE/menubar/SetupSheet.swift" \
@@ -108,24 +110,19 @@ swiftc -O -swift-version 5 \
   "$HERE/menubar/HelperManager.swift" \
   "$HERE/menubar/LoginPasswordStore.swift" \
   "$HERE/menubar/LockScreenUnlockCoordinator.swift" \
+  "$HERE/menubar/SecurityDialogFace.swift" \
   "$HERE/menubar/LockScreenTriggerPolicy.swift" "$HERE/helpers/FusionDisplay.swift" \
   "$HERE/menubar/LockScreenSetup.swift" \
   "$HERE/menubar/LegacyAgentMigration.swift" \
   "$HERE/helpertool/HelperProtocol.swift" \
-  "$HERE/menubar/FaceIDApp.swift" \
+  "$HERE/menubar/RecognitionPolicy.swift" "$HERE/menubar/RecognitionEnvironment.swift" "$HERE/menubar/PreferenceSync.swift" "$HERE/menubar/PeerProof.swift" "$HERE/menubar/PeerApproval.swift" "$HERE/menubar/FaceIDApp.swift" \
   -framework AppKit -framework SwiftUI -framework AVFoundation -framework ServiceManagement -framework Security \
   -framework ApplicationServices -framework OpenDirectory \
   -F "$HERE/vendor/sparkle" -framework Sparkle \
   -Xlinker -rpath -Xlinker @executable_path/../Frameworks
 
-echo "== Compilation du daemon privilégié (MugshotHelper) =="
-swiftc -O -swift-version 5 \
-  -target "$MUGSHOT_SWIFT_TARGET" \
-  -o "$APP/Contents/MacOS/MugshotHelper" \
-  "$HERE/helpertool/main.swift" \
-  "$HERE/helpertool/HelperProtocol.swift" \
-  "$HERE/helpertool/CodesignCheck.swift" \
-  -framework Foundation -framework Security
+echo "== Intégration système : mugshotctl, MugshotHelper, plugin d'autorisation =="
+bash "$HERE/scripts/build-system-components.sh" "$APP"
 
 echo "== Scripts exécutables =="
 chmod +x "$HERE"/scripts/*.sh 2>/dev/null || true
@@ -133,8 +130,13 @@ chmod +x "$HERE"/scripts/*.sh 2>/dev/null || true
 echo "== Signature locale =="
 bash "$HERE/scripts/check-macos-compat.sh" "$APP"
 SIGN_ARGS=(sign "$APP")
-[ ! -d "$DEST" ] || SIGN_ARGS+=(--reference "$DEST")
-python3 "$HERE/scripts/local-signing.py" "${SIGN_ARGS[@]}"
+if [ -d "$DEST" ]; then
+  installed_id="$(plutil -extract CFBundleIdentifier raw "$DEST/Contents/Info.plist")"
+  if [ "$installed_id" = "$BUNDLE_ID" ]; then
+    SIGN_ARGS+=(--reference "$DEST")
+  fi
+fi
+swift "$HERE/scripts/local-signing.swift" "${SIGN_ARGS[@]}"
 
 echo "== Package de développement =="
 ALLOW_UNSIGNED_PKG=1 bash "$HERE/scripts/build-pkg.sh" "$APP" "$HERE/build/Mugshot-dev.pkg"

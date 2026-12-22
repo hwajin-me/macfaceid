@@ -1,0 +1,58 @@
+import Foundation
+import Darwin
+@main struct PackageSetupTests {
+ static func check(_ value: @autoclosure () throws -> Bool, _ message: String = "assertion failed") rethrows { let result = try value(); precondition(result, message) }
+ static func main() throws {
+  if geteuid() == 0 { print("SKIP redirected installer tests require non-root"); return }
+  let fm = FileManager.default, root = fm.temporaryDirectory.appendingPathComponent("package-tests-" + UUID().uuidString)
+  try fm.createDirectory(at: root, withIntermediateDirectories: true); defer { try? fm.removeItem(at: root) }
+  func run(_ args: [String]) throws -> (Int32, String) {
+   let p = Process(); p.executableURL = URL(fileURLWithPath: "/usr/bin/env"); p.arguments = args
+   let output = Pipe(); p.standardOutput = output; p.standardError = output; try p.run()
+   let data = output.fileHandleForReading.readDataToEndOfFile(); p.waitUntilExit(); return (p.terminationStatus, String(decoding: data, as: UTF8.self))
+  }
+  let ctl = root.appendingPathComponent("mugshotctl").path
+  let sources = ["PAMConfig", "AuthorizationRules", "SealEntry", "Guard", "SystemInstaller", "PackageScripts", "FullUninstaller", "main"].map { "installer/\($0).swift" }
+  let build = try run(["swiftc", "-swift-version", "5"] + sources + ["-o", ctl]); check(build.0 == 0, build.1)
+  func fixture(_ name: String, module: Bool = true) throws -> URL {
+   let d = root.appendingPathComponent(name)
+   for p in ["pam.d", "lib", "resources/pam"] { try fm.createDirectory(at: d.appendingPathComponent(p), withIntermediateDirectories: true) }
+   if module { try Data("fixture".utf8).write(to: d.appendingPathComponent("resources/pam/pam_faceid.so")) }; return d
+  }
+  func write(_ d: URL, _ p: String, _ s: String) throws { try s.write(to: d.appendingPathComponent(p), atomically: false, encoding: .utf8) }
+  func read(_ d: URL, _ p: String) throws -> String { try String(contentsOf: d.appendingPathComponent(p), encoding: .utf8) }
+  func ctlRun(_ d: URL, _ action: String, expected: Int32 = 0) throws -> String {
+   let r = try run([ctl, action, "--sudo", "--pam-dir", d.appendingPathComponent("pam.d").path, "--module-dir", d.appendingPathComponent("lib").path, "--resources", d.appendingPathComponent("resources").path]); check(r.0 == expected, r.1); return r.1
+  }
+  let sudoLine = "auth       sufficient     /usr/local/lib/pam/pam_faceid.so\n"
+  for (i, marker) in ["", "#faceid# "].enumerated() {
+   let d = try fixture("touch\(i)"), rule = "auth sufficient pam_tid.so\n"
+   let base = "auth include sudo_local\n" + rule + "auth required pam_opendirectory.so\n"
+   try write(d, "pam.d/sudo", base.replacingOccurrences(of: rule, with: marker + rule)); try write(d, "pam.d/sudo_local", "# local preference\n")
+   for _ in 0..<2 { _ = try ctlRun(d, "install"); try check(try read(d, "pam.d/sudo") == base); try check(try read(d, "pam.d/sudo_local") == sudoLine + "# local preference\n") }
+  }
+  let noInclude = try fixture("include"), original = "# sudo\nauth sufficient pam_smartcard.so\nauth required pam_opendirectory.so\n"
+  try write(noInclude, "pam.d/sudo", original); _ = try ctlRun(noInclude, "install")
+  try check(try read(noInclude, "pam.d/sudo") == "# sudo\nauth       include        sudo_local\n" + original.split(separator: "\n", maxSplits: 1).last! + "")
+  try check(try read(noInclude, "pam.d/sudo.bak-faceid") == original)
+  let odd = try fixture("odd"), oddText = "# no auth rules at all\naccount required pam_permit.so\n"
+  try write(odd, "pam.d/sudo", oddText); try check(try ctlRun(odd, "install").contains("unexpected layout")); try check(try read(odd, "pam.d/sudo") == oddText)
+  let missing = try fixture("missing", module: false); _ = try ctlRun(missing, "install", expected: 1); check(!fm.fileExists(atPath: missing.appendingPathComponent("pam.d/sudo_local").path))
+  let remove = try fixture("remove")
+  try write(remove, "pam.d/sudo", "auth include sudo_local\n#faceid# auth sufficient pam_tid.so\nauth required pam_opendirectory.so\n")
+  try write(remove, "pam.d/sudo_local", sudoLine + "# keep me\n"); try write(remove, "lib/pam_faceid.so", "old")
+  _ = try ctlRun(remove, "uninstall"); try check(try read(remove, "pam.d/sudo_local") == "# keep me\n"); try check(try read(remove, "pam.d/sudo").contains("\nauth sufficient pam_tid.so\n")); check(!fm.fileExists(atPath: remove.appendingPathComponent("lib/pam_faceid.so").path))
+  let screensaver = "# screensaver: auth account\nauth       optional       pam_krb5.so use_first_pass use_kcminit\nauth       required       pam_opendirectory.so use_first_pass nullok\naccount    required       pam_opendirectory.so\naccount    sufficient     pam_self.so\naccount    required       pam_group.so no_warn group=admin,wheel fail_safe\naccount    required       pam_group.so no_warn deny group=admin,wheel ruser fail_safe\n"
+  let d = try fixture("screen"); try write(d, "pam.d/screensaver", screensaver); try write(d, "pam.d/sudo", "auth include sudo_local\nauth required pam_opendirectory.so\n")
+  let expected = screensaver.replacingOccurrences(of: "auth       required       pam_opendirectory.so use_first_pass nullok\n", with: "auth       sufficient     /usr/local/lib/pam/pam_faceid.so lock\nauth       required       pam_opendirectory.so use_first_pass nullok\n")
+  for _ in 0..<2 { _ = try ctlRun(d, "install"); try check(try read(d, "pam.d/screensaver") == expected); try check(try read(d, "pam.d/screensaver.bak-faceid") == screensaver) }
+  for _ in 0..<2 { _ = try ctlRun(d, "uninstall"); try check(try read(d, "pam.d/screensaver") == screensaver) }
+  for (name, content, action, readonly) in [("malformed", "# broken\naccount required pam_group.so\n", "install", false), ("readonly", "auth optional pam_krb5.so\nauth required pam_opendirectory.so nullok\naccount required pam_opendirectory.so\n", "install", true), ("safe", "auth required pam_opendirectory.so\naccount required pam_opendirectory.so\n", "uninstall", false)] {
+   let f = try fixture(name); try write(f, "pam.d/screensaver", content)
+   if readonly { try fm.setAttributes([.posixPermissions: 0o444], ofItemAtPath: f.appendingPathComponent("pam.d/screensaver").path) }
+   _ = try ctlRun(f, action, expected: readonly ? 1 : 0); try check(try read(f, "pam.d/screensaver") == content)
+   if readonly { try check(try read(f, "pam.d/screensaver.bak-faceid") == content) }
+  }
+  print("PASS package setup")
+ }
+}

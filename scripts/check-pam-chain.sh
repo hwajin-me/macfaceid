@@ -19,28 +19,11 @@ SOCK="$SOCK_DIR/faceid.sock"
 WITNESS="$(mktemp -t pamchain)"
 rm -f "$WITNESS"
 
-command -v python3 >/dev/null || { echo "python3 required" >&2; exit 1; }
 
 mkdir -p "$SOCK_DIR"
 rm -f "$SOCK"
 
-python3 - "$SOCK" "$WITNESS" <<'PY' &
-import socket, sys, os
-sock_path, witness = sys.argv[1], sys.argv[2]
-s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-s.bind(sock_path); s.listen(1); s.settimeout(60)
-try:
-    conn, _ = s.accept()
-    conn.recv(64)                       # the module sends "VERIFY\n"
-    conn.sendall(b"OK\n")               # pretend the face matched
-    conn.close()
-    open(witness, "w").write("contacted")
-except socket.timeout:
-    pass
-finally:
-    s.close()
-    os.unlink(sock_path)
-PY
+swift "$(dirname "$0")/pam-test-daemon.swift" "$SOCK" "$WITNESS" &
 FAKE_DAEMON=$!
 trap 'kill $FAKE_DAEMON 2>/dev/null || true' EXIT
 
@@ -48,7 +31,7 @@ for _ in $(seq 1 50); do [ -S "$SOCK" ] && break; sleep 0.1; done
 [ -S "$SOCK" ] || { echo "fake daemon did not come up" >&2; exit 1; }
 
 echo "== Installing the module the way the privileged helper does =="
-sudo env HOME="$HOME" bash "$APP/Contents/Resources/scripts/pam-install-root.sh"
+sudo "$APP/Contents/MacOS/mugshotctl" install --sudo
 
 echo "== /etc/pam.d/sudo =="
 cat /etc/pam.d/sudo

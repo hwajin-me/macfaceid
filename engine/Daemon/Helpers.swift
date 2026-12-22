@@ -1,0 +1,129 @@
+import Darwin
+import Foundation
+
+final class RequestBudget {
+    private(set) var deadline: TimeInterval
+    let disconnected: () -> Bool
+    init(seconds: Double, disconnected: @escaping () -> Bool = { false }) {
+        deadline = ProcessInfo.processInfo.systemUptime + seconds
+        self.disconnected = disconnected
+    }
+    var remaining: Double { max(0, deadline - ProcessInfo.processInfo.systemUptime) }
+    var cancelled: Bool { remaining <= 0 || disconnected() }
+    /// Grants more time for a step that waits on a person (peer approval), never less.
+    func extend(atLeast seconds: Double) {
+        deadline = max(deadline, ProcessInfo.processInfo.systemUptime + seconds)
+    }
+}
+
+enum Helpers {
+    struct Result {
+        let status: Int32
+        let output: String
+    }
+    static func run(_ path: String, _ arguments: [String], timeout: Double, budget: RequestBudget) -> Result?
+    {
+        let process = Process()
+        let output = Pipe()
+        process.executableURL = URL(fileURLWithPath: path)
+        process.arguments = arguments
+        process.standardOutput = output
+        process.standardError = FileHandle.nullDevice
+        let lock = NSLock()
+        var bytes = Data()
+        output.fileHandleForReading.readabilityHandler = { handle in
+            let chunk = handle.availableData
+            lock.lock()
+            if bytes.count < 65536 { bytes.append(chunk.prefix(65536 - bytes.count)) }
+            lock.unlock()
+        }
+        do { try process.run() } catch {
+            output.fileHandleForReading.readabilityHandler = nil
+            return nil
+        }
+        let end = ProcessInfo.processInfo.systemUptime + min(timeout, budget.remaining)
+        var aborted = false
+        while process.isRunning {
+            if budget.cancelled || ProcessInfo.processInfo.systemUptime >= end {
+                aborted = true
+                kill(process.processIdentifier, SIGKILL)
+                break
+            }
+            Thread.sleep(forTimeInterval: 0.01)
+        }
+        process.waitUntilExit()
+        output.fileHandleForReading.readabilityHandler = nil
+        let rest = output.fileHandleForReading.readDataToEndOfFile()
+        lock.lock()
+        bytes.append(rest.prefix(max(0, 65536 - bytes.count)))
+        let value = bytes
+        lock.unlock()
+        return aborted
+            ? nil
+            : Result(
+                status: process.terminationStatus,
+                output: String(decoding: value, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+            )
+    }
+}
+
+protocol DaemonHUDSession: AnyObject {
+    var cancelled: Bool { get }
+    func prompt(_ value: String)
+    func finish(_ value: String)
+}
+
+final class DaemonHUD: DaemonHUDSession {
+    private let process = Process(), input = Pipe(), output = Pipe(), lock = NSLock()
+    private var buffer = Data(), stopped = false
+    private var cancelValue = false
+    var cancelled: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return cancelValue
+    }
+    init?(path: String, lockScreen: Bool, context: String? = nil) {
+        process.executableURL = URL(fileURLWithPath: path)
+        process.arguments = (lockScreen ? ["--lock"] : []) + (context.map { ["--context", $0] } ?? [])
+        process.standardInput = input
+        process.standardOutput = output
+        process.standardError = FileHandle.nullDevice
+        output.fileHandleForReading.readabilityHandler = { [weak self] handle in
+            let bytes = handle.availableData
+            guard let self = self else { return }
+            self.lock.lock()
+            defer { self.lock.unlock() }
+            self.buffer.append(bytes)
+            while let end = self.buffer.firstIndex(of: 10) {
+                if String(decoding: self.buffer[..<end], as: UTF8.self).trimmingCharacters(
+                    in: .whitespacesAndNewlines
+                ).uppercased() == "CANCEL" {
+                    self.cancelValue = true
+                }
+                self.buffer.removeSubrange(...end)
+            }
+            if self.buffer.count > 4096 { self.buffer.removeAll() }
+        }
+        do { try process.run() } catch {
+            output.fileHandleForReading.readabilityHandler = nil
+            return nil
+        }
+    }
+    func prompt(_ value: String) {
+        try? input.fileHandleForWriting.write(contentsOf: Data((value + "\n").utf8))
+    }
+    func finish(_ value: String) {
+        guard !stopped else { return }
+        stopped = true
+        prompt(value)
+        try? input.fileHandleForWriting.close()
+        let end = ProcessInfo.processInfo.systemUptime + 1
+        while process.isRunning && ProcessInfo.processInfo.systemUptime < end {
+            Thread.sleep(forTimeInterval: 0.01)
+        }
+        if process.isRunning { kill(process.processIdentifier, SIGKILL) }
+        process.waitUntilExit()
+        output.fileHandleForReading.readabilityHandler = nil
+    }
+    deinit { finish("FAIL") }
+}

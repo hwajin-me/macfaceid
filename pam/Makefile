@@ -3,9 +3,9 @@ CC    := clang
 MACOSX_DEPLOYMENT_TARGET ?= 14.0
 TARGET  := arm64-apple-macosx$(MACOSX_DEPLOYMENT_TARGET)
 CFLAGS  := -Wall -Wextra -O2 -isysroot $(SDK) -target $(TARGET)
-LDFLAGS := -bundle -lpam
+LDFLAGS := -bundle -lpam -lbsm -framework CoreFoundation -framework Security -framework OpenDirectory
 
-pam_faceid.so: pam_faceid.c
+pam_faceid.so: pam_faceid.c engine_peer.h
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $<
 
 clean:

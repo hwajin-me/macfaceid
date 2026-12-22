@@ -9,24 +9,57 @@
 Face recognition for `sudo` and your locked session. A native macOS menu bar app,
 with an animated HUD that unfolds from the camera notch.
 
-<a href="https://github.com/Lorenzo-Coslado/macos-faceid/releases/latest/download/Mugshot.pkg">
-  <img src="assets/download-macos.png" width="300" alt="Download for macOS" />
-</a>
+**Myong build · `us.myong.mugshot`**
 
-[Releases](https://github.com/Lorenzo-Coslado/macos-faceid/releases) · [Report an issue](https://github.com/Lorenzo-Coslado/macos-faceid/issues)
+This build uses its own app and helper identities. The upstream downloads below
+install the original project. Automatic upstream updates are disabled in this build.
 
-<a href="https://github.com/Lorenzo-Coslado/macos-faceid/releases"><img src="https://img.shields.io/github/downloads/Lorenzo-Coslado/macos-faceid/total?label=downloads&color=3ba55d&logo=github&logoColor=white" alt="Total downloads" /></a>
-<img src="https://img.shields.io/badge/macOS-14%2B-222222?logo=apple" alt="macOS 14 or later" />
-<img src="https://img.shields.io/badge/Apple%20Silicon-222222" alt="Apple Silicon" />
-<a href="https://github.com/Lorenzo-Coslado/macos-faceid/actions/workflows/ci.yml"><img src="https://github.com/Lorenzo-Coslado/macos-faceid/actions/workflows/ci.yml/badge.svg" alt="Build and tests" /></a>
-<a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-386d48" alt="MIT license" /></a>
-
-<br><br>
 <img src="assets/readme/fusion-sudo.gif" width="960" alt="Fusion animation: the camera notch expands, scans a face, confirms recognition and folds away while a sudo command completes" />
 
 <sub>Interface illustrations based on the current app. [Preview sources and wallpaper credit](docs/VISUALS.md).</sub>
 
 </div>
+
+## Mac-to-Mac sudo confirmation
+
+See the [Korean provisioning, signing and notarization guide](docs/peer-approval.md)
+for the CloudKit-enabled build. This opt-in second approval follows a local
+Mugshot verification. Both Macs must be awake, unlocked, connected on the same
+private IPv4 subnet and able to verify each other's signing keys in the same
+private CloudKit database. Compare the request code on the two displays. The
+request does not identify the shell command. The normal sudo password fallback
+and credential cache remain in effect.
+
+The optional lighting and head turn check compares nose movement against the
+plane estimated from the eyes and mouth. It rejects poorly exposed samples and
+requires another matching frame after slight movement. It adds latency and may
+reject genuine users. It cannot measure physical depth or guarantee protection
+against photos or video. See [local inference measurements](docs/recognition-performance.md).
+
+## Recognition conditions and sync
+
+Open **Preferences → Face recognition**. Turning recognition off stops the
+recognition daemon and lock-screen controller. Every selected condition must
+match. Missing readings pause recognition. Changes are checked every three
+seconds and on location updates.
+
+- **Wi-Fi** matches one exact SSID. Allow Location Services for network names.
+- **Location** uses the Mac’s Core Location estimate. Set the center on site
+  and select a radius. The estimated uncertainty must fit inside the radius.
+  Readings expire after two minutes. A Mac may lack GPS.
+- **Nearby iPhone** requires a paired device with a live Bluetooth connection
+  and a signal of at least −65 dBm. A phone in a pocket may be disconnected.
+  Signal and network names are convenience filters, never identity proofs.
+
+Enable **Sync preferences via iCloud Drive** on each Mac. The first sync
+imports an existing `Mugshot/Preferences-v1.json` or creates it. The app checks
+every five seconds while running. iCloud delivery can take longer. Only the HUD and
+hover/input triggers sync. Camera, sensitivity,
+environment rules, unlock consent and passwords stay local. Face data uses a separate encrypted manual sync.
+
+Use this build for interactive sudo through the installed PAM module and optional
+unlock of a logged-in session. Keychain, Apple Pay and other apps’ system
+authentication dialogs continue to use macOS authentication.
 
 ## Your face, your Mac
 
@@ -37,15 +70,29 @@ as a separate capsule beneath the menu bar.
 
 Mugshot also offers optional unlock for an **already logged-in, locked session**.
 Enrollment, status, permissions and recognition preferences live in one native window.
-You can add another appearance for glasses or different lighting, test recognition,
-and choose between a direct scan and an authentication choice panel.
+You can add another appearance for glasses or different lighting and test recognition.
+There is no chooser: when macOS would ask for your password, the scan starts by itself, and
+if it does not recognize you macOS continues with its own prompt (Touch ID or password).
 
 > [!IMPORTANT]
 > Mugshot uses an ordinary 2D webcam, which can be fooled by a photo or video.
 > It is a convenience project, not Apple's Face ID or a replacement for stronger
 > authentication. Your normal password remains the fallback for `sudo`.
 
-## Install and get started
+## Install with Homebrew (this fork)
+
+Notarized releases of this fork are published as a Homebrew cask:
+
+```bash
+brew install --cask hwajin-me/tap/mugshot
+```
+
+The cask installs the same signed package as the Installer (app, sudo module,
+administrator-prompt plug-in, safety guard). `brew uninstall --cask mugshot` first runs
+Mugshot's own uninstaller, which restores the stock sudo and administrator rules, then
+removes the files; `brew uninstall --zap --cask mugshot` also deletes your enrolled face data.
+
+## Install and get started (upstream releases)
 
 You need an **Apple Silicon Mac running macOS 14 or later** and a built-in or external
 webcam. The packaged app includes its recognition engine and models; users do not
@@ -148,19 +195,75 @@ In the main window, you can:
 - **Add an appearance** without replacing your existing enrollment.
 - Choose **Lenient**, **Balanced** or **Strict** recognition sensitivity.
 - Enable or hide the **animated capsule**.
-- Enable the **choice panel** to select face recognition, fingerprint or password
-  before a sudo scan.
+- In the **Terminal** (sudo), the scan starts by itself; if it does not recognize you, sudo
+  asks for Touch ID or your password as usual. Native Touch ID rules stay in place.
+- **Recognition** can require both pupils to face the camera on a matched frame.
+  This experimental estimate may fail with glasses, poor lighting or head rotation.
+- **Notch & Motion** controls size, animation and camera-free previews.
 - Select a camera when more than one is available.
 - Run a recognition test and copy diagnostics.
 
-<img src="assets/readme/choice.jpg" width="960" alt="Optional macOS authentication panel offering Use Face ID, Use fingerprint and Enter password" />
+## Prompt order and safety net
+
+- **Order (Settings › Terminal › Prompt order):**
+  - sudo: *together* (default; the password prompt shows at once while Face ID scans, Touch ID
+    follows a miss), *Face ID first*, *Touch ID first*, or *off*. Works in any local terminal app
+    (Terminal, iTerm, Ghostty, Rex, tmux); SSH sessions never get Face ID.
+  - Administrator dialogs: *together* (default; the dialog opens at once and is filled
+    automatically), *Face ID first* (scan, then the dialog), or *off*. With *together*, when
+    Touch ID can be used the dialog is left to Touch ID and typing for a grace period (default
+    3 s, 0 to 10 s in Settings); if nothing was typed, Face ID scans and on a match types the
+    stored login password and presses Return. Without Touch ID (lid closed, no sensor) the scan
+    starts at once. Anything you type wins: that dialog is never filled. *Together* needs the
+    stored login password and Accessibility; without them Face ID runs first.
+  - Keychain password dialogs (on by default, can be turned off): filled the same way, but the
+    dialog always stays on screen at least 3 s first so the request can be read and denied.
+    macOS still checks the password, so only keychains that use the login password open. A
+    confirm-access dialog filled this way grants that app access once (Return = Allow).
+  - Other Apple system password fields (Touch ID *Use Password*, Privacy & Security, Touch ID,
+    Lock Screen and Login Items settings, privacy and iCloud Keychain approvals): when such a
+    prompt's only password field is focused and empty, a match types the login password; you
+    press Return. Browsers, third-party apps, Keychain Access, Users & Groups, Wi-Fi and account
+    fields are never filled.
+  - If your sudoers grants `NOPASSWD`, sudo never asks and Face ID never runs.
+- **Covered:** sudo in a local Terminal session, the screen-saver unlock, and administrator
+  prompts (System Settings panes, installers, Finder changes in protected folders, Login Items,
+  privileged helpers, VPN and content filters, Font Book, System keychain changes).
+- **Not covered:** the login window and FileVault, sudo over SSH or without a terminal, and
+  keychains whose password differs from the login password.
+- **Anti-spoofing:** with liveness on (the sealed default), two passive cues refuse a scan
+  on top of the head-turn challenge: broad glare or cool sheen over the face (a screen or glossy
+  print) on three frames, or a rectangle that tightly frames the face and moves with it (a
+  phone, tablet or printed photo). They only refuse, never accept, and abstain when the face is
+  too dark, too bright or too small. A frame in the background (monitor, door) does not move
+  with your head and is ignored. A webcam still sees a flat image: a good video replay is not
+  reliably stopped, so Face ID stays a convenience, with Touch ID and the password unchanged.
+- **Failures:** if the engine, the app or the notch display stops, macOS shows its own prompt at
+  once; the app restarts a crashed engine. A root guard (`us.myong.mugshot.guard`) puts back a
+  missing PAM module within seconds, and restores the original macOS administrator rules when the
+  plugin is missing or Mugshot is deleted.
+- **Removing:** use Mugshot › Uninstall, or `sudo mugshotctl uninstall --all`. If the app was
+  deleted in Finder, the administrator rules are restored automatically; the harmless sudo line
+  can be removed with `sudo "/Library/Application Support/Mugshot/mugshot-guard" uninstall --sudo`.
 
 ## Privacy and security
 
 Recognition runs on your Mac using OpenCV’s **YuNet** face detector and **SFace**
 recognition model. Enrolled embeddings and local engine data live in
-`~/Library/Application Support/faceid`. Mugshot does not upload camera frames or
-face embeddings.
+`~/Library/Application Support/faceid`. Face images are optional and off by default. **Face → Face library**
+requires macOS authentication. It shows individual vectors, eye crops, aligned model
+inputs, lighting and relative motion from new guided enrollments when saved.
+A color map of motion between views cannot measure physical depth. Old vectors
+are grouped under Legacy and have no recoverable photo.
+
+**Face sync** is separate from preference sync. Unlock the library on each Mac,
+enter the same dedicated passphrase of at least 12 characters and check iCloud.
+Upload the local library on the source Mac. On the receiving Mac, check iCloud
+and confirm replacement. This manual operation includes saved analysis images.
+It replaces the chosen copy and does not merge or automatically propagate deletions.
+The file in iCloud Drive is protected using AES-GCM and a salted PBKDF2-derived key.
+The passphrase is not saved. Local files use account permissions. Lock-screen
+passwords and permission grants stay on their original Mac.
 
 The sudo PAM rule is `sufficient`: a failed match falls through to the remaining
 system authentication rules. Optional lock-screen unlock uses a saved login password
@@ -228,14 +331,55 @@ the sudo rule and PAM module, restores the system Touch ID rule, unregisters the
 and login item, deletes the stored lock-screen password, and offers to remove your
 face data and move the app to the Trash.
 
-Dragging the app to the Trash alone leaves its sudo integration behind. If the app’s
-helper setup prevents uninstallation, remove that integration from Terminal:
+Dragging the app to the Trash alone leaves its system integration behind. If the app’s
+helper setup prevents uninstallation, remove that integration from Terminal with the
+signed manager binary (it restores the original macOS authorization rules first):
 
 ```bash
-sudo bash /Applications/Mugshot.app/Contents/Resources/scripts/pam-uninstall-root.sh
+# System integration only (sudo, screen lock, administrator prompts):
+sudo /Applications/Mugshot.app/Contents/MacOS/mugshotctl uninstall
+# Everything: rules, plugin, helper, Keychain password, permissions, receipts and the app.
+sudo /Applications/Mugshot.app/Contents/MacOS/mugshotctl uninstall --all
+# Also delete enrolled faces, adaptive templates, preferences and caches:
+sudo /Applications/Mugshot.app/Contents/MacOS/mugshotctl uninstall --all --delete-data
 ```
 
+`uninstall --all` restores the original authorization rules first. If any administrator
+right cannot be restored, it stops and keeps the plugin and the app, so administrator
+prompts keep working; run it again once the cause is fixed. Each step is idempotent.
+
 </details>
+
+## System integration (sudo, screen lock, administrator prompts)
+
+Mugshot installs like a system component, never through a shell script:
+
+| Part | Installed by | Where |
+| --- | --- | --- |
+| PAM module (`sudo`, screen lock) | `mugshotctl` / package / helper | `/usr/local/lib/pam`, `/etc/pam.d/sudo_local`, `/etc/pam.d/screensaver` |
+| Authorization Plugin | `mugshotctl` / package / helper | `/Library/Security/SecurityAgentPlugins/MugshotAuth.bundle` |
+| Authorization rules | `mugshotctl` | authorization database (original rules backed up) |
+
+```bash
+sudo /Applications/Mugshot.app/Contents/MacOS/mugshotctl install     # or --sudo / --authorization
+     /Applications/Mugshot.app/Contents/MacOS/mugshotctl status
+sudo /Applications/Mugshot.app/Contents/MacOS/mugshotctl uninstall
+```
+
+For administrator prompts (System Settings locks, installers, `AuthorizationExecuteWithPrivileges`),
+each wrapped right becomes "Mugshot **or** the original Apple rule" (`k-of-n = 1`). Face ID replaces the
+password step, it does not add one: there is no chooser. The scan starts at once and the notch
+HUD names what is asking. A miss, a cancel in the HUD, no face within a few seconds or an
+unavailable engine all fall through to the unchanged macOS dialog, with Touch ID where supported. The plugin accepts only the Mugshot engine signed with its own
+certificate, and only for an administrator at the console. Login, screen-lock, FileVault,
+account and authorization-database rights are never wrapped. Apple's System Extensions
+framework has no authentication extension point; Authorization Plugins are the supported
+mechanism.
+
+Face recognition is weaker than a password: anyone who looks like you, or a convincing
+replica, may pass. Because there is no chooser, the sealed liveness check (a deliberate head
+turn the HUD asks for) is what shows intent: keep it on so a program cannot get administrator
+rights just because you are sitting in front of the camera.
 
 ## How it works
 
@@ -251,19 +395,17 @@ settings, password availability, session state and keyboard-event authorization.
 <details>
 <summary><b>Development, signing and verification</b></summary>
 
-Use macOS 14+ on Apple Silicon, Xcode Command Line Tools and Python 3.12.
-For portable release bundles, use the **python.org framework build** rather than a
-Homebrew Python compiled for your current macOS version.
+Use macOS 14+ on Apple Silicon and Xcode Command Line Tools. The engine and build tools are Swift; models are compiled locally with Core ML.
 
 ```bash
-git clone https://github.com/Lorenzo-Coslado/macos-faceid.git
-cd macos-faceid
-./install.sh
+# From the root of this fork, select your Developer ID Application certificate.
+export LOCAL_SIGN_IDENTITY="Developer ID Application: Your Name (TEAMID)"
+bash scripts/setup.sh && bash scripts/build-app.sh
 ```
 
-This prepares dependencies, downloads models and builds a development package at
-`build/Mugshot-dev.pkg`. **Open that package to install**; the script stages the app
-rather than overwriting the running copy in Applications.
+This compiles the native engine and Core ML models and builds a development package at
+`build/Mugshot-dev.pkg`. **Open that package to install**; nothing is installed by a
+shell script. The package's install steps are the signed `mugshotctl` binary.
 
 For a self-contained local app and package:
 
@@ -271,6 +413,11 @@ For a self-contained local app and package:
 ./scripts/build-standalone.sh
 ALLOW_UNSIGNED_PKG=1 ./scripts/build-pkg.sh dist/Mugshot.app dist/Mugshot-local.pkg
 ```
+
+The optional system-wide `sudo.pkg` component carries its own installer script
+and PAM module from the signed app. Installer extracts these privately for the
+installation. Deselect it to preserve existing PAM settings. The Swift helper
+remains inside the app for later configuration through macOS Service Management.
 
 Local builds use a persistent certificate in a dedicated keychain under
 `~/Library/Application Support/Mugshot/Signing`. Keep that directory outside the
@@ -295,17 +442,16 @@ It signs the app, notarizes and staples the artifacts, and produces release pack
 and disk images. Set `MARKETING_VERSION` and `BUILD_VERSION` for the candidate.
 Use the same Developer ID team across releases. `BUILD_PKG=0` skips
 the package. See the script headers for signing and notarization options.
-The release build installs `requirements-build.txt` for headless DMG layout.
+DMG layout uses Finder automation; allow Automation access when prompted.
 See [the release procedure](docs/RELEASE.md) for verification, draft preparation,
 resuming notarization and the final public publication step.
 
 Relevant checks:
 
 ```bash
-.venv/bin/python -m faceid.selftest
-.venv/bin/python tests/test_engine.py
+bash tests/native/run-all.sh
 bash scripts/check-lock-screen-setup.sh
-python3 tests/test_signing_identity.py
+MUGSHOT_TEST_REAL_SIGNING=1 bash tests/native/run-all.sh  # optional identity-backed signing checks
 bash scripts/check-i18n.sh
 ```
 

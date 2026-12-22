@@ -3,7 +3,7 @@ import SwiftUI
 import AVFoundation
 
 final class EnrollController: ObservableObject {
-    enum Phase { case intro, scanning, betweenPasses, done, failed }
+    enum Phase { case intro, scanning, betweenPasses, sealing, sealPaused, done, failed }
     @Published var phase: Phase = .intro
     @Published var count = 0
     @Published var total = 18
@@ -18,7 +18,7 @@ final class EnrollController: ObservableObject {
     private var input: Pipe?
     private var output: Pipe?
     private var session = UUID()
-    private let streamQueue = DispatchQueue(label: "com.lorenzo.Mugshot.enrollment-stream")
+    private let streamQueue = DispatchQueue(label: "us.myong.mugshot.enrollment-stream")
 
     var progress: Double { total > 0 ? min(1, Double(count) / Double(total)) : 0 }
 
@@ -65,7 +65,7 @@ final class EnrollController: ObservableObject {
         guard proc == nil else { return }
         phase = .scanning; count = 0; message = ""
         let request = session
-        let (exe, args) = Run.faceidCmd(["enroll", "--json", "--guided"] + (appending ? ["--append"] : []))
+        let (exe, args) = Run.faceidCmd(["enroll", "--json", "--guided"] + (UserDefaults.standard.bool(forKey: "faceid.keepAnalysis") ? ["--keep-analysis"] : []) + (appending ? ["--append"] : []))
         let p = Process()
         p.executableURL = URL(fileURLWithPath: exe)
         p.arguments = args
@@ -122,9 +122,24 @@ final class EnrollController: ObservableObject {
             if let values = event["coverage"] as? [Double], values.count == 8 { coverage = values }
         case "pass-complete": phase = .betweenPasses
         case "pass-start": passIndex = event["passIndex"] as? Int ?? 2
-        case "done": count = total; phase = .done; preview = nil
+        case "done": count = total; preview = nil; confirmSeal()
         case "error": message = Self.describe(event["msg"] as? String); phase = .failed; preview = nil
         default: break
+        }
+    }
+
+    func confirmSeal() {
+        HelperManager.shared.refreshSealState()
+        // Lock-screen unlock verifies against the seal too, not only sudo and the
+        // administrator prompts.
+        guard Uninstaller.systemIntegrationInstalled || Settings.shared.screenUnlockEnabled else { phase = .done; return }
+        phase = .sealing
+        let request = session
+        let threshold = UserDefaults.standard.double(forKey: "faceid.threshold")
+        HelperManager.shared.sealEnrollment(threshold: threshold == 0 ? 0.36 : threshold) { [weak self] ok, message in
+            guard let self, self.session == request else { return }
+            self.message = HelperManager.shared.sealMessage
+            self.phase = ok ? .done : .sealPaused
         }
     }
 
@@ -143,6 +158,7 @@ final class EnrollController: ObservableObject {
 }
 
 final class EnrollmentPanel: NSPanel {
+    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
     override func cancelOperation(_ sender: Any?) { close() }
@@ -150,14 +166,14 @@ final class EnrollmentPanel: NSPanel {
 
 struct EnrollmentIslandGeometry {
     let screen: NSScreen
-    var attachment: CGFloat { screen.safeAreaInsets.top }
+    var attachment: CGFloat { screen.safeAreaInsets.top > 0 ? screen.safeAreaInsets.top + 2 : 0 }
     var width: CGFloat { 390 }
     var height: CGFloat { 552 + attachment }
     var frame: NSRect {
         let left = screen.auxiliaryTopLeftArea, right = screen.auxiliaryTopRightArea
         let center = attachment > 0 && left != nil && right != nil
             ? (left!.maxX + right!.minX) / 2 : screen.visibleFrame.midX
-        let top = attachment > 0 ? screen.frame.maxY : screen.visibleFrame.maxY - 8
+        let top = attachment > 0 ? screen.frame.maxY + 2 : screen.visibleFrame.maxY
         return NSRect(x: center - width / 2, y: top - height, width: width, height: height)
     }
 }
@@ -215,6 +231,11 @@ struct OnboardingView: View {
 
     private var complete: Bool { c.phase == .betweenPasses || c.phase == .done }
     private var capturing: Bool { c.phase == .scanning || c.phase == .betweenPasses }
+    // Retrying cannot succeed while macOS denies the camera: send the user to the setting instead.
+    private var cameraBlocked: Bool {
+        let status = AVCaptureDevice.authorizationStatus(for: .video)
+        return status == .denied || status == .restricted
+    }
 
     var body: some View {
         VStack(spacing: 14) {
@@ -227,6 +248,7 @@ struct OnboardingView: View {
                         .frame(width: 26, height: 26)
                         .background(.white.opacity(0.12), in: Circle())
                 }
+                .frame(width: 32, height: 32).contentShape(Rectangle())
                 .buttonStyle(.plain).accessibilityLabel(L("onb.close"))
             }
             if c.phase == .intro && c.appending {
@@ -256,11 +278,13 @@ struct OnboardingView: View {
         .clipShape(EnrollmentIslandShape(attached: attachment > 0))
         .scaleEffect(x: expanded ? 1 : 0.48, y: expanded ? 1 : 0.025, anchor: .top)
         .opacity(expanded ? 1 : 0)
+        .ignoresSafeArea()
         .preferredColorScheme(.dark)
         .onAppear {
             withAnimation(reduceMotion ? nil : .spring(response: 0.48, dampingFraction: 0.84)) { expanded = true }
         }
         .onExitCommand(perform: onCancel)
+        .onChange(of: c.phase) { _, _ in announcePhase() }
     }
 
     private var scanner: some View {
@@ -290,6 +314,7 @@ struct OnboardingView: View {
         case .intro: return L(c.appending ? "onb.title.append" : "onb.title")
         case .scanning: return L(c.hint == "move" ? "onb.scan.move" : "onb.scan.position")
         case .betweenPasses: return L("onb.scan.first.done")
+        case .sealing, .sealPaused: return L("banner.seal.title")
         case .done: return L("onb.done.title")
         case .failed: return L("onb.fail.title")
         }
@@ -300,6 +325,8 @@ struct OnboardingView: View {
         case .intro: return L(c.appending ? "onb.intro.append" : "onb.scan.intro")
         case .scanning: return L("onb.scan.hint.\(c.hint)")
         case .betweenPasses: return L("onb.scan.again")
+        case .sealing: return L("seal.pending")
+        case .sealPaused: return c.message
         case .done: return L("onb.done.body")
         case .failed: return c.message
         }
@@ -324,24 +351,42 @@ struct OnboardingView: View {
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(String(format: L("onb.scan.pass"), c.passIndex))
             .accessibilityValue(Text(c.progress, format: .percent.precision(.fractionLength(0))))
-            Button(L("onb.scan.cancel"), action: onCancel).buttonStyle(.plain)
+            Button(L("onb.scan.cancel"), action: onCancel).padding(8).contentShape(Rectangle()).buttonStyle(.plain)
                 .font(.system(size: 12)).foregroundStyle(.white.opacity(0.5))
         case .betweenPasses:
             action(L("onb.scan.continue"), c.continueScan)
             privacy
+        case .sealing:
+            ProgressView().tint(.white)
+        case .sealPaused:
+            action(L("seal.confirm"), c.confirmSeal)
+            Button(L("onb.close"), action: onCancel).keyboardShortcut(.cancelAction)
         case .done:
             action(L("onb.done.btn"), onFinish)
             privacy
         case .failed:
-            action(L("onb.retry")) { c.reset(); c.begin() }
-            Button(L("onb.close"), action: onCancel).buttonStyle(.plain)
+            if cameraBlocked {
+                action(L("set.behavior.camera.system")) {
+                    if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Camera") {
+                        NSWorkspace.shared.open(url)
+                    }
+                }
+            } else {
+                action(L("onb.retry")) { c.reset(); c.begin() }
+            }
+            Button(L("onb.close"), action: onCancel).padding(8).contentShape(Rectangle()).buttonStyle(.plain)
                 .font(.system(size: 12)).foregroundStyle(.white.opacity(0.5))
         }
     }
 
+    private func announcePhase() {
+        NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested,
+                             userInfo: [.announcement: "\(title). \(detail)", .priority: NSAccessibilityPriorityLevel.high.rawValue])
+    }
+
     private var privacy: some View {
         Label(L("onb.scan.local"), systemImage: "lock.fill")
-            .font(.system(size: 10)).foregroundStyle(.white.opacity(0.4))
+            .font(.system(size: 11)).foregroundStyle(.white.opacity(0.6))
     }
 
     private func action(_ label: String, _ run: @escaping () -> Void) -> some View {

@@ -14,6 +14,7 @@
 // Compilation :
 //   swiftc -O -o auth-modal auth-modal.swift -framework AppKit
 import AppKit
+import LocalAuthentication
 
 // ---- arguments ----
 func arg(_ name: String, _ fallback: String) -> String {
@@ -113,6 +114,9 @@ final class Delegate: NSObject, NSApplicationDelegate {
         subtitle.font = .systemFont(ofSize: 11.5)
         subtitle.textColor = .secondaryLabelColor
         subtitle.alignment = .center
+        subtitle.maximumNumberOfLines = 2
+        subtitle.lineBreakMode = .byWordWrapping
+        subtitle.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
         // Boutons (principal en bas de pile visuelle inversée : Face ID en haut)
         let faceBtn = makeButton(faceText, #selector(chooseFace), isDefault: true)
@@ -120,7 +124,12 @@ final class Delegate: NSObject, NSApplicationDelegate {
         let pwdBtn = makeButton(passwordText, #selector(choosePassword),
                                 key: "\u{1b}")   // Échap
 
-        let stack = NSStackView(views: [icon, title, subtitle, faceBtn, touchBtn, pwdBtn])
+        var controls: [NSView] = [icon, title, subtitle, faceBtn]
+        let context = LAContext()
+        if context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil),
+           context.biometryType == .touchID { controls.append(touchBtn) }
+        controls.append(pwdBtn)
+        let stack = NSStackView(views: controls)
         stack.orientation = .vertical
         stack.alignment = .centerX
         stack.spacing = 8

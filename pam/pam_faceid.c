@@ -16,10 +16,26 @@
 #include <sys/time.h>
 #include <pwd.h>
 #include <string.h>
+#include <stdlib.h>
 #include <stdio.h>
 #include <unistd.h>
 #include <os/log.h>
 #include <errno.h>
+
+#include "engine_peer.h"
+#include <CoreFoundation/CoreFoundation.h>
+#include <sys/stat.h>
+#include <fcntl.h>
+#include <stdbool.h>
+#include <utmpx.h>
+#include <bsm/audit.h>
+#include <bsm/audit_session.h>
+#include <termios.h>
+#include <sys/select.h>
+#include <signal.h>
+#include <time.h>
+#include <OpenDirectory/OpenDirectory.h>
+#include <dlfcn.h>
 
 #include <security/pam_appl.h>
 #include <security/pam_modules.h>
@@ -34,9 +50,9 @@
  * persisted by the unified logging system, so nothing shows up in `log show`. Errors are
  * always retained; the informational lines need `--info`.
  *
- *   log show --last 5m --info --predicate 'subsystem == "com.lorenzo.Mugshot"'
+ *   log show --last 5m --info --predicate 'subsystem == "us.myong.mugshot"'
  */
-#define FACEID_SUBSYSTEM "com.lorenzo.Mugshot"
+#define FACEID_SUBSYSTEM "us.myong.mugshot"
 static os_log_t faceid_log(void) {
     static os_log_t handle;
     static dispatch_once_t once;
@@ -53,55 +69,87 @@ static os_log_t faceid_log(void) {
 #define FACEID_FAIL(fmt, ...)  os_log_error(faceid_log(), fmt, ##__VA_ARGS__)
 /* sudo : large (choix dans le modal + auth). écran verrouillé : court, pour
  * basculer vite sur le mot de passe si le daemon traîne. */
-#define RECV_TIMEOUT_SLOW 120
-#define RECV_TIMEOUT_FAST 6
+/* Seconds to wait for the engine before the native prompt: scan + teardown margin, plus the
+ * paired-Mac approval (35 s) only when the root seal requires it. */
+#define RECV_TIMEOUT_SLOW 12
+#define RECV_TIMEOUT_FAST 7
+#define RECV_TIMEOUT_PEER_SLOW 50
+#define RECV_TIMEOUT_PEER_FAST 45
 
-static int ask_daemon(const char *home, int fast) {
+
+/* Connects to this user's engine, checks that it is the signed engine, and sends the request.
+ * Returns the socket (the verdict is still to be read) or -1 when Face ID is unavailable. */
+static int open_request(const char *home, uid_t uid, int fast, const char *verb, int *timeout_s) {
     char path[1024];
     if (snprintf(path, sizeof(path), "%s%s", home, SOCK_SUFFIX)
             >= (int)sizeof(path))
-        return PAM_AUTHINFO_UNAVAIL;
+        return -1;
+
+    struct sockaddr_un addr;
+    /* A truncated path would name another socket: refuse instead. */
+    if (strlen(path) >= sizeof(addr.sun_path))
+        return -1;
 
     int fd = socket(AF_UNIX, SOCK_STREAM, 0);
     if (fd < 0)
-        return PAM_AUTHINFO_UNAVAIL;
+        return -1;
 
-    struct sockaddr_un addr;
     memset(&addr, 0, sizeof(addr));
     addr.sun_family = AF_UNIX;
     strncpy(addr.sun_path, path, sizeof(addr.sun_path) - 1);
 
     struct timeval tv;
-    tv.tv_sec = fast ? RECV_TIMEOUT_FAST : RECV_TIMEOUT_SLOW;
+    int peer_wait = mugshot_seal_requires_peer(uid);
+    tv.tv_sec = fast ? (peer_wait ? RECV_TIMEOUT_PEER_FAST : RECV_TIMEOUT_FAST)
+                     : (peer_wait ? RECV_TIMEOUT_PEER_SLOW : RECV_TIMEOUT_SLOW);
     tv.tv_usec = 0;
     setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
     setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+    int nosigpipe = 1;   /* an engine that exits mid-request must not kill sudo */
+    setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &nosigpipe, sizeof(nosigpipe));
 
     if (connect(fd, (struct sockaddr *)&addr, sizeof(addr)) != 0) {
         FACEID_FAIL("cannot reach the daemon at %s (%s); falling back to password",
                    path, strerror(errno));
         close(fd);
-        return PAM_AUTHINFO_UNAVAIL;
+        return -1;
     }
 
-    const char *cmd = fast ? "VERIFY_LOCK\n" : "VERIFY\n";
+    /* Only the signed Mugshot engine of this user may answer. An unsigned module cannot verify
+     * the engine, so it never trusts a reply (like the authorization plugin): any process of
+     * this user could otherwise bind the socket and answer OK. */
+    MugshotPeerResult peer = mugshot_check_engine_peer(fd, uid, (const void *)&open_request);
+    if (peer != MugshotPeerTrusted) {
+        if (peer == MugshotPeerUnsignedCaller)
+            FACEID_FAIL("pam_faceid.so has no signing certificate, so the engine cannot be verified; falling back to password");
+        else
+            FACEID_FAIL("the process behind %s is not the signed Mugshot engine; falling back to password", path);
+        close(fd);
+        return -1;
+    }
+
+    const char *cmd = verb ? verb : fast ? "VERIFY_LOCK\n" : "VERIFY_SUDO\n";
     size_t clen = strlen(cmd);
     if (write(fd, cmd, clen) != (ssize_t)clen) {
         close(fd);
-        return PAM_AUTHINFO_UNAVAIL;
+        return -1;
     }
+    *timeout_s = (int)tv.tv_sec;
+    return fd;
+}
 
+/* Reads the engine's one-line verdict and closes the socket. */
+static int read_reply(int fd, int timeout_s) {
     char buf[16];
     memset(buf, 0, sizeof(buf));
     ssize_t n = read(fd, buf, sizeof(buf) - 1);
     close(fd);
 
     if (n <= 0) {
-        FACEID_FAIL("daemon did not answer within %ds; falling back to password",
-                   fast ? RECV_TIMEOUT_FAST : RECV_TIMEOUT_SLOW);
+        FACEID_FAIL("daemon did not answer within %ds; falling back to password", timeout_s);
         return PAM_AUTHINFO_UNAVAIL;
     }
-    if (strncmp(buf, "OK", 2) == 0) {
+    if (mugshot_reply_is_ok(buf, n)) {
         FACEID_INFO("face recognised, authenticating");
         return PAM_SUCCESS;
     }
@@ -111,6 +159,245 @@ static int ask_daemon(const char *home, int fast) {
     }
     FACEID_FAIL("unexpected answer from daemon; falling back to password");
     return PAM_AUTHINFO_UNAVAIL;
+}
+
+/* Sequential: wait for the face verdict, then let PAM continue (screen saver, no terminal). */
+static int ask_daemon(const char *home, uid_t uid, int fast) {
+    int timeout_s = 0;
+    int fd = open_request(home, uid, fast, NULL, &timeout_s);
+    if (fd < 0) return PAM_AUTHINFO_UNAVAIL;
+    return read_reply(fd, timeout_s);
+}
+
+/* ---------- sudo: Face ID and the password at the same time ----------
+ *
+ * The scan runs while the password prompt is already on screen; whichever succeeds first
+ * wins. The prompt reads the controlling terminal directly (echo off, canonical mode), so a
+ * completed line and the engine's verdict can be awaited together with select(). A typed
+ * password is verified through OpenDirectory (ODRecordVerifyPassword), the check
+ * pam_opendirectory makes, under the directory's lockout policy; pam_opendirectory ignores a
+ * token set by an earlier module, so it cannot simply be handed on. An empty line, a wrong
+ * password, a signal or any error hands over to the rest of the stack (Touch ID, password). */
+
+static volatile sig_atomic_t mugshot_signal = 0;
+static void mugshot_on_signal(int sig) { mugshot_signal = sig; }
+
+static bool mugshot_od_verify(const char *user, const char *password) {
+    bool ok = false;
+    CFStringRef name = CFStringCreateWithCString(kCFAllocatorDefault, user, kCFStringEncodingUTF8);
+    CFStringRef secret = CFStringCreateWithCString(kCFAllocatorDefault, password, kCFStringEncodingUTF8);
+    ODNodeRef node = ODNodeCreateWithNodeType(kCFAllocatorDefault, kODSessionDefault,
+                                              kODNodeTypeAuthentication, NULL);
+    if (name && secret && node) {
+        ODRecordRef record = ODNodeCopyRecord(node, kODRecordTypeUsers, name, NULL, NULL);
+        if (record) {
+            ok = ODRecordVerifyPassword(record, secret, NULL);
+            CFRelease(record);
+        }
+    }
+    if (node) CFRelease(node);
+    if (secret) CFRelease(secret);
+    if (name) CFRelease(name);
+    return ok;
+}
+
+/* Is Touch ID configured for sudo (pam_tid.so in sudo_local or sudo, not commented out)? */
+static bool mugshot_touchid_next(void) {
+    const char *files[] = { "/etc/pam.d/sudo_local", "/etc/pam.d/sudo" };
+    for (size_t i = 0; i < 2; i++) {
+        FILE *f = fopen(files[i], "r");
+        if (!f) continue;
+        char line[512];
+        bool found = false;
+        while (!found && fgets(line, sizeof(line), f)) {
+            const char *p = line;
+            while (*p == ' ' || *p == '\t') p++;
+            if (*p != '#' && strstr(p, "pam_tid.so")) found = true;
+        }
+        fclose(f);
+        if (found) return true;
+    }
+    return false;
+}
+
+/* Puts the terminal back with the handled signals blocked, so a second Ctrl-C (or SIGTTOU)
+ * cannot interrupt the restore and leave echo off. */
+static void mugshot_restore_tty(int tty, const struct termios *saved, int when) {
+    for (int attempt = 0; attempt < 5; attempt++) {
+        if (tcsetattr(tty, when, saved) == 0) return;
+        if (errno != EINTR) break;
+    }
+    FACEID_FAIL("could not restore the terminal settings");
+}
+
+static int concurrent_sudo(const char *user, int fd, int timeout_s, bool touchid_allowed) {
+    int tty = open("/dev/tty", O_RDWR | O_NOCTTY | O_CLOEXEC);
+    if (tty < 0) return read_reply(fd, timeout_s);
+    struct termios saved, quiet;
+    if (tcgetattr(tty, &saved) != 0) { close(tty); return read_reply(fd, timeout_s); }
+    quiet = saved;
+    quiet.c_lflag &= ~(tcflag_t)(ECHO | ECHONL);
+    quiet.c_lflag |= ICANON;
+
+    /* Ctrl-C and friends: put the terminal back first, then let sudo handle the signal. */
+    enum { SIGNAL_COUNT = 7 };
+    const int sigs[SIGNAL_COUNT] = { SIGINT, SIGQUIT, SIGTERM, SIGHUP, SIGTSTP, SIGTTIN, SIGTTOU };
+    struct sigaction previous[SIGNAL_COUNT], handler;
+    sigset_t blocked, unblocked;
+    sigemptyset(&blocked);
+    for (int i = 0; i < SIGNAL_COUNT; i++) sigaddset(&blocked, sigs[i]);
+    memset(&handler, 0, sizeof(handler));
+    handler.sa_handler = mugshot_on_signal;
+    sigemptyset(&handler.sa_mask);
+    mugshot_signal = 0;
+    for (int i = 0; i < SIGNAL_COUNT; i++) sigaction(sigs[i], &handler, &previous[i]);
+
+    const bool touchid_next = touchid_allowed && mugshot_touchid_next();
+    int result = PAM_AUTHINFO_UNAVAIL;
+    int restore_mode = TCSAFLUSH;   /* discard what was typed unless it should carry over */
+    char line[1024];
+    size_t used = 0;
+    memset(line, 0, sizeof(line));
+    /* TCSADRAIN, not FLUSH: like sudo, keep a password typed ahead of the prompt. */
+    if (tcsetattr(tty, TCSADRAIN, &quiet) != 0) goto restore;
+    const char *prompt = touchid_next
+        ? "Password or Face ID (Return for Touch ID): " : "Password or Face ID: ";
+    (void)write(tty, prompt, strlen(prompt));
+
+    bool face_pending = true;
+    struct timespec start;
+    clock_gettime(CLOCK_MONOTONIC, &start);
+    for (;;) {
+        if (mugshot_signal) break;
+        struct timespec now;
+        clock_gettime(CLOCK_MONOTONIC, &now);
+        long elapsed_ms = (now.tv_sec - start.tv_sec) * 1000 + (now.tv_nsec - start.tv_nsec) / 1000000;
+        if (face_pending && elapsed_ms >= (long)timeout_s * 1000) {
+            FACEID_INFO("face scan timed out");
+            close(fd); fd = -1; face_pending = false;
+            /* With Touch ID next, waiting for Return would hold it back: hand over now and
+             * keep what was typed for the next prompt. Otherwise this prompt simply stays a
+             * password prompt. */
+            if (touchid_next) { restore_mode = TCSANOW; break; }
+        }
+        if (elapsed_ms >= 300000) break;   /* like sudo's password timeout: hand over */
+        /* select(), not poll(): macOS poll() does not support terminals (POLLNVAL). */
+        if (tty >= FD_SETSIZE || (face_pending && fd >= FD_SETSIZE)) break;
+        fd_set readable;
+        FD_ZERO(&readable);
+        FD_SET(tty, &readable);
+        if (face_pending) FD_SET(fd, &readable);
+        struct timeval tick = { 0, 250000 };
+        int ready = select((face_pending && fd > tty ? fd : tty) + 1, &readable, NULL, NULL, &tick);
+        if (ready < 0) { if (errno == EINTR) continue; break; }
+        if (face_pending && FD_ISSET(fd, &readable)) {
+            int verdict = read_reply(fd, timeout_s);   /* closes fd */
+            fd = -1; face_pending = false;
+            if (verdict == PAM_SUCCESS) { result = PAM_SUCCESS; break; }
+            if (touchid_next) { restore_mode = TCSANOW; break; }
+            /* Not recognised: the prompt stays for the password. */
+        }
+        if (FD_ISSET(tty, &readable)) {
+            ssize_t n = read(tty, line + used, sizeof(line) - 1 - used);
+            if (n <= 0) break;
+            used += (size_t)n;
+            char *newline = memchr(line, '\n', used);
+            if (newline || used >= sizeof(line) - 1) {
+                if (newline) *newline = '\0'; else line[used] = '\0';
+                if (line[0] == '\0') {
+                    result = PAM_AUTHINFO_UNAVAIL;   /* Return alone: Touch ID / password */
+                } else if (mugshot_od_verify(user, line)) {
+                    /* Same check as pam_opendirectory, under the directory's lockout policy. */
+                    FACEID_INFO("password typed at the Face ID prompt accepted");
+                    result = PAM_SUCCESS;
+                } else {
+                    /* pam_opendirectory ignores a token set by an earlier module, so macOS asks
+                     * once more within this sudo attempt (each wrong password counts in OD). */
+                    FACEID_INFO("password typed at the Face ID prompt rejected; macOS asks again");
+                    result = PAM_AUTH_ERR;
+                }
+                break;
+            }
+        }
+    }
+    (void)write(tty, "\n", 1);
+
+restore:
+    memset_s(line, sizeof(line), 0, sizeof(line));
+    sigprocmask(SIG_BLOCK, &blocked, &unblocked);
+    mugshot_restore_tty(tty, &saved, restore_mode);
+    close(tty);
+    if (fd >= 0) close(fd);   /* the engine sees the disconnect and stops the scan */
+    int sig = mugshot_signal;
+    mugshot_signal = 0;
+    for (int i = 0; i < SIGNAL_COUNT; i++) sigaction(sigs[i], &previous[i], NULL);
+    if (sig) raise(sig);       /* pending until unblocked: sudo's own handler (or default) sees it */
+    sigprocmask(SIG_SETMASK, &unblocked, NULL);
+    return sig ? PAM_AUTHINFO_UNAVAIL : result;
+}
+
+/* The caller's audit session, set by the kernel and launchd: sshd starts a remote one without
+ * graphic access, the console login one with it. User code cannot change these flags. */
+static bool mugshot_console_session(void) {
+    auditinfo_addr_t info;
+    memset(&info, 0, sizeof(info));
+    if (getaudit_addr(&info, sizeof(info)) != 0) return false;
+    return (info.ai_flags & AU_SESSION_FLAG_IS_REMOTE) == 0
+        && (info.ai_flags & AU_SESSION_FLAG_HAS_GRAPHIC_ACCESS) != 0;
+}
+
+/* The session's terminal, as login/sshd recorded it in utmpx (root-owned, unlike the
+ * environment): sshd stores the remote host there, Terminal stores none. No terminal at all
+ * (sudo -S from a pipe, ssh host sudo ...) cannot be told apart from a remote one: refused. */
+static bool mugshot_local_tty(void) {
+    const char *tty = NULL;
+    for (int fd = 0; fd <= 2 && !tty; fd++) tty = isatty(fd) ? ttyname(fd) : NULL;
+    if (!tty) return false;
+    if (strncmp(tty, "/dev/", 5) == 0) tty += 5;
+    bool local = true;
+    setutxent();
+    struct utmpx *entry;
+    while ((entry = getutxent()) != NULL) {
+        if (entry->ut_type != USER_PROCESS) continue;
+        if (strncmp(entry->ut_line, tty, sizeof(entry->ut_line)) != 0) continue;
+        if (entry->ut_host[0] != '\0') local = false;
+    }
+    endutxent();
+    return local;
+}
+
+/* The order chosen in Mugshot's settings for sudo. Only the order of prompts depends on it,
+ * never whether authentication is required, so the user's own engine may tell it. */
+typedef enum { SUDO_TOGETHER, SUDO_FACE_FIRST, SUDO_TOUCHID_FIRST, SUDO_OFF } mugshot_sudo_mode;
+
+static mugshot_sudo_mode mugshot_query_sudo_mode(const char *home, uid_t uid) {
+    int timeout_s = 0;
+    int fd = open_request(home, uid, 0, "SUDO_MODE\n", &timeout_s);
+    if (fd < 0) return SUDO_OFF;              /* no trusted engine: nothing to scan with */
+    struct timeval tv = { 2, 0 };
+    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+    char buf[32];
+    memset(buf, 0, sizeof(buf));
+    ssize_t n = read(fd, buf, sizeof(buf) - 1);
+    close(fd);
+    if (n <= 0) return SUDO_TOGETHER;         /* an older engine: the default order */
+    if (strncmp(buf, "MODE off", 8) == 0) return SUDO_OFF;
+    if (strncmp(buf, "MODE face-first", 15) == 0) return SUDO_FACE_FIRST;
+    if (strncmp(buf, "MODE touchid-first", 18) == 0) return SUDO_TOUCHID_FIRST;
+    return SUDO_TOGETHER;
+}
+
+/* Touch ID before Face ID: run Apple's own pam_tid with this handle. Missing module, no
+ * sensor, closed lid or cancel all come back as a failure and the scan goes on. */
+static bool mugshot_touchid_first(pam_handle_t *pamh, int flags) {
+    void *lib = dlopen("/usr/lib/pam/pam_tid.so.2", RTLD_NOW | RTLD_LOCAL);
+    if (!lib) return false;
+    typedef int (*auth_fn)(pam_handle_t *, int, int, const char **);
+    auth_fn authenticate = (auth_fn)dlsym(lib, "pam_sm_authenticate");
+    int rc = authenticate ? authenticate(pamh, flags, 0, NULL) : PAM_AUTHINFO_UNAVAIL;
+    dlclose(lib);
+    FACEID_INFO("Touch ID first: %s", rc == PAM_SUCCESS ? "accepted" : "not accepted");
+    return rc == PAM_SUCCESS;
 }
 
 PAM_EXTERN int pam_sm_authenticate(pam_handle_t *pamh, int flags,
@@ -138,7 +425,44 @@ PAM_EXTERN int pam_sm_authenticate(pam_handle_t *pamh, int flags,
     }
 
     FACEID_INFO("invoked for user '%s' (home %s)", user, pw->pw_dir);
-    return ask_daemon(pw->pw_dir, fast);
+    if (!fast) {
+        const void *service = NULL;
+        if (pam_get_item(pamh, PAM_SERVICE, &service) != PAM_SUCCESS || !service ||
+            (strcmp(service, "sudo") != 0 && strcmp(service, "sudo-i") != 0)) {
+            return PAM_AUTHINFO_UNAVAIL;
+        }
+        /* The camera sees whoever sits at this Mac: a remote session (SSH) or a user who does not own
+         * the console must not borrow that face. Best effort; the password path stays available. */
+        const void *rhost = NULL;
+        struct stat console;
+        if ((pam_get_item(pamh, PAM_RHOST, &rhost) == PAM_SUCCESS && rhost && *(const char *)rhost) ||
+            getenv("SSH_CONNECTION") || getenv("SSH_TTY") ||
+            !mugshot_local_tty() ||
+            !mugshot_console_session() ||
+            stat("/dev/console", &console) != 0 || console.st_uid != pw->pw_uid) {
+            FACEID_INFO("remote or non-console session; falling back to password");
+            return PAM_AUTHINFO_UNAVAIL;
+        }
+    }
+    if (!fast) {
+        mugshot_sudo_mode mode = mugshot_query_sudo_mode(pw->pw_dir, pw->pw_uid);
+        if (mode == SUDO_OFF) {
+            FACEID_INFO("Face ID for sudo is off; macOS asks as usual");
+            return PAM_AUTHINFO_UNAVAIL;
+        }
+        bool tty = isatty(STDIN_FILENO);
+        if (mode == SUDO_TOUCHID_FIRST && tty && mugshot_touchid_first(pamh, flags))
+            return PAM_SUCCESS;
+        if (mode != SUDO_FACE_FIRST && tty) {
+            /* sudo in a terminal: scan and password prompt together. Touch ID already had
+             * its turn when it went first, so it is not offered again after the scan. */
+            int timeout_s = 0;
+            int fd = open_request(pw->pw_dir, pw->pw_uid, 0, NULL, &timeout_s);
+            if (fd < 0) return PAM_AUTHINFO_UNAVAIL;
+            return concurrent_sudo(user, fd, timeout_s, mode != SUDO_TOUCHID_FIRST);
+        }
+    }
+    return ask_daemon(pw->pw_dir, pw->pw_uid, fast);
 }
 
 PAM_EXTERN int pam_sm_setcred(pam_handle_t *pamh, int flags,

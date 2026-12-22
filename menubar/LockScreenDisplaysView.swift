@@ -20,7 +20,7 @@ struct LockScreenDisplaysView: View {
                         if !automatic { selection = FusionDisplay.automatic }
                     } label: {
                         HStack(spacing: 4) {
-                            if automatic { Image(systemName: "checkmark") }
+                            if automatic { Image(systemName: "checkmark").accessibilityHidden(true) }
                             Text(L("set.lockscreen.display.auto"))
                         }
                         .font(.system(size: 11, weight: .medium))
@@ -74,7 +74,7 @@ private struct DisplayTile: View {
                 .frame(width: 64, height: 40)
                 .overlay(alignment: .top) {
                     if selected {
-                        Capsule().fill(Brand.green).frame(width: 9, height: 2)
+                        Capsule().fill(Brand.statusGreen).frame(width: 14, height: 3)
                             .padding(.top, builtIn ? 10 : 9)
                     }
                 }
