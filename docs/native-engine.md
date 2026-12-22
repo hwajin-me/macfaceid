@@ -92,7 +92,8 @@ Privileged = `VERIFY_SUDO`, `VERIFY_AUTHZ`, `VERIFY_LOCK`, or a client with euid
    `adminTurn` (sudo, administrator and keychain dialogs, the smart card), `tokenLiveness`; `limits.attention` (default on)
    needs a frontal face with open eyes; peer required if sealed true. Two consecutive matches at
    least 0.08 above the threshold, four below that. No adaptive score lift: looks learned from a
-   match are used by the test only. `limits.confirmDialogs` and `limits.keychainWait` are kept by the app.
+   match are used by the test only. `limits.confirmDialogs`,
+   `keychainWait`, `skipKeychain` and `skipSystem` are kept by the app.
 4. **Camera:** never a virtual device (`transportType` 'virt' or non-physical device types are
    refused); if the seal names a camera, only that device.
 5. **Peer approval is verified by the engine**, not trusted from the app. The engine sends the

@@ -228,8 +228,9 @@ final class SecurityDialogFace {
         let usable = LockScreenAccessibility.controlsAllApps && passwordStored(now)
         let defaults = UserDefaults.standard
         let admin = usable && Settings.dialogModeStored == "together" && Self.userIsAdmin
-        let keychain = usable && (defaults.object(forKey: "faceid.dialogKeychain") as? Bool ?? true)
-        let system = usable && (defaults.object(forKey: "faceid.autofillSystem") as? Bool ?? true)
+        let sealed = HelperManager.sealedLimits   // off there stays off, whatever the preference says
+        let keychain = usable && !sealed.skipKeychain && (defaults.object(forKey: "faceid.dialogKeychain") as? Bool ?? true)
+        let system = usable && !sealed.skipSystem && (defaults.object(forKey: "faceid.autofillSystem") as? Bool ?? true)
         let ready = Status.enrolled && InstallIntegrity.isProtected()
         eligibility = (admin, keychain, system, ready, now)
         return (admin, keychain, system, ready)

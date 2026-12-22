@@ -66,8 +66,10 @@ final class HelperManager: ObservableObject {
     /// What sealing these settings changes for this account, in words. Shown with the banner and in
     /// the administrator dialog: a program running as the user can change both the preferences and
     /// the face file, so nobody should confirm without seeing it.
-    func sealChanges(threshold: Double = Settings.shared.threshold) -> [String] {
-        guard let entry = Self.sealEntry() else { return [] }
+    /// Without a seal yet, what differs from the defaults is named.
+    func sealChanges(threshold: Double = Settings.shared.threshold, digest: String? = nil) -> [String] {
+        let sealed = Self.sealEntry()
+        let entry = sealed ?? ["liveness": false]
         let settings = Settings.shared
         let old = SealLimits(entry[SealLimits.key]) ?? SealLimits(), new = settings.limits
         var lines: [String] = []
@@ -75,7 +77,7 @@ final class HelperManager: ObservableObject {
             if from != to { lines.append(L(title) + ": " + text(from) + " → " + text(to)) }
         }
         let onOff: (Bool) -> String = { L($0 ? "ui.on" : "ui.off") }
-        if let digest = try? enrollmentHash(), entry["sha256"] as? String != digest { lines.append(L("seal.change.faces")) }
+        if sealed != nil, let digest = digest ?? (try? enrollmentHash()), entry["sha256"] as? String != digest { lines.append(L("seal.change.faces")) }
         add("face.turn.title", Settings.HeadTurn(always: entry["liveness"] as? Bool ?? true, doubt: old.stepUp), settings.headTurn) {
             L("face.turn.\($0.rawValue)")
         }
@@ -85,13 +87,15 @@ final class HelperManager: ObservableObject {
             $0 == 0 ? L("security.failures.never") : String(format: L("security.failures.count"), $0)
         }
         add("security.pause.title", old.pauseMinutes, new.pauseMinutes) { SecurityOptions.duration($0 * 60) }
-        let sealed = Self.sealedThreshold(entry["minThreshold"] as? Double ?? Self.privilegedFloor)
+        let bar = Self.sealedThreshold(entry["minThreshold"] as? Double ?? Self.privilegedFloor)
         let wanted = Self.sealedThreshold(threshold)
-        if abs(sealed - wanted) > 0.005 { add("set.behavior.sensitivity", sealed, wanted) { String(format: "%.2f", $0) } }
+        if abs(bar - wanted) > 0.005 { add("set.behavior.sensitivity", bar, wanted) { String(format: "%.2f", $0) } }
         if entry["camera"] as? String != Cameras.sealedID(index: settings.cameraIndex) { lines.append(L("seal.change.camera")) }
         add("seal.change.peer", entry["peerRequired"] as? Bool ?? false, UserDefaults.standard.bool(forKey: "peer.required"), onOff)
         add("security.token.idle.title", old.tokenIdle, new.tokenIdle) { SecurityOptions.duration($0) }
         add("security.token.liveness.title", old.tokenLiveness, new.tokenLiveness, onOff)
+        add("dialog.keychain.title", !old.skipKeychain, !new.skipKeychain, onOff)
+        add("autofill.title", !old.skipSystem, !new.skipSystem, onOff)
         add("security.confirm.title", old.confirmDialogs, new.confirmDialogs, onOff)
         add("security.keychain.title", old.keychainWait, new.keychainWait) { SecurityOptions.duration($0) }
         return lines
@@ -103,6 +107,8 @@ final class HelperManager: ObservableObject {
         let settings = Settings.shared
         settings.limits = limits
         settings.dialogConfirm = limits.confirmDialogs
+        settings.dialogKeychain = !limits.skipKeychain
+        settings.autofillSystem = !limits.skipSystem
         settings.keychainGrace = Double(limits.keychainWait)
         settings.parallax = entry["liveness"] as? Bool ?? true
         if let threshold = entry["minThreshold"] as? Double { settings.threshold = threshold }
@@ -214,12 +220,23 @@ final class HelperManager: ObservableObject {
                 return
             }
         }
+        let expected: String
+        do { expected = try enrollmentHash() } catch {
+            sealState = .failed(error.localizedDescription)
+            NotificationCenter.default.post(name: Self.sealChanged, object: nil)
+            completion(false, error.localizedDescription)
+            if !sealQueue.isEmpty {
+                let next = sealQueue.removeFirst()
+                sealEnrollment(threshold: next.0, peerKey: next.1, completion: next.2)
+            }
+            return
+        }
         sealInFlight = true
         let liveness = Settings.shared.parallax, limits = Settings.shared.limits.dictionary
         let peerRequired = UserDefaults.standard.bool(forKey: "peer.required")
         // All of it read once, here: what the dialog names is what gets sealed.
         let camera = Cameras.sealedID(index: Settings.shared.cameraIndex) ?? ""
-        let reason = ([L("seal.reason")] + sealChanges(threshold: threshold)).joined(separator: "\n")
+        let reason = ([L("seal.reason")] + sealChanges(threshold: threshold, digest: expected)).joined(separator: "\n")
         let generation = UUID(); sealGeneration = generation
         sealState = .pending
         NotificationCenter.default.post(name: Self.sealChanged, object: nil)
@@ -244,12 +261,6 @@ final class HelperManager: ObservableObject {
                     DispatchQueue.main.async { finish(false, L("seal.auth.unavailable")) }; return
                 }
 
-                let expected: String
-                do { expected = try self.enrollmentHash() }
-                catch {
-                    AuthorizationFree(auth, [.destroyRights])
-                    DispatchQueue.main.async { finish(false, error.localizedDescription) }; return
-                }
                 let status = "us.myong.mugshot.seal".withCString { name in
                     reason.withCString { prompt in
                         kAuthorizationEnvironmentPrompt.withCString { key in

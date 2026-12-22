@@ -21,7 +21,8 @@ struct SealLimits: Equatable {
     var attention = true
 
     /// Kept by the app, sealed so that a program running as the user cannot switch them off:
-    /// leave Return to the user in filled dialogs, seconds a keychain dialog stays readable.
+    /// leave keychain and system password dialogs alone, leave Return to the user in filled dialogs, seconds a keychain dialog stays readable.
+    var skipKeychain = false, skipSystem = false
     var confirmDialogs = false
     var keychainWait = 0
 
@@ -43,14 +44,17 @@ struct SealLimits: Equatable {
         }
         guard let step = flag("stepUp", true), let look = flag("attention", true),
               let admin = flag("adminTurn", false), let confirm = flag("confirmDialogs", false),
+              let noKeychain = flag("skipKeychain", false), let noSystem = flag("skipSystem", false),
               case let wait = d["keychainWait"] ?? 0, Self.keychainRange.contains(wait) else { return nil }
         (tokenLiveness, tokenIdle, failures, pauseMinutes) = (live == 1, idle, count, pause)
         (stepUp, attention, adminTurn) = (step, look, admin)
         (confirmDialogs, keychainWait) = (confirm, wait)
+        (skipKeychain, skipSystem) = (noKeychain, noSystem)
     }
     var dictionary: [String: Int] {
         ["tokenLiveness": tokenLiveness ? 1 : 0, "tokenIdle": tokenIdle, "failures": failures,
          "pauseMinutes": pauseMinutes, "stepUp": stepUp ? 1 : 0, "attention": attention ? 1 : 0,
-         "adminTurn": adminTurn ? 1 : 0, "confirmDialogs": confirmDialogs ? 1 : 0, "keychainWait": keychainWait]
+         "adminTurn": adminTurn ? 1 : 0, "skipKeychain": skipKeychain ? 1 : 0, "skipSystem": skipSystem ? 1 : 0,
+         "confirmDialogs": confirmDialogs ? 1 : 0, "keychainWait": keychainWait]
     }
 }

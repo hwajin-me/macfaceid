@@ -570,10 +570,10 @@ struct SettingsView: View {
                              detail: L(settings.dialogMode == "together" ? "dialog.admin.desc"
                                        : settings.dialogMode == "face-first" ? "order.dialog.faceFirst" : "order.dialog.off"))
             }
-            Toggle(isOn: $settings.dialogKeychain.onChange(applyDaemon)) {
+            Toggle(isOn: $settings.dialogKeychain.onChange { applyDaemon(); sealHelper.scheduleSeal(threshold: settings.threshold) }) {
                 SettingLabel(title: L("dialog.keychain.title"), detail: L("dialog.keychain.desc"))
             }
-            Toggle(isOn: $settings.autofillSystem) {
+            Toggle(isOn: $settings.autofillSystem.onChange { sealHelper.scheduleSeal(threshold: settings.threshold) }) {
                 SettingLabel(title: L("autofill.title"), detail: L("autofill.desc"))
             }
             if (settings.dialogMode == "together" || settings.dialogKeychain || settings.autofillSystem)

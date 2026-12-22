@@ -260,11 +260,11 @@ final class Settings: ObservableObject {
     @Published var dialogMode: String { didSet { d.set(dialogMode, forKey: "faceid.dialogMode") } }
     /// sudo: "together", "face-first", "touchid-first" or "off".
     @Published var sudoMode: String { didSet { d.set(sudoMode, forKey: "faceid.sudoMode") } }
-    @Published var dialogKeychain: Bool { didSet { d.set(dialogKeychain, forKey: "faceid.dialogKeychain") } }
+    @Published var dialogKeychain: Bool { didSet { d.set(dialogKeychain, forKey: "faceid.dialogKeychain"); limits.skipKeychain = !dialogKeychain } }
     /// Seconds left to Touch ID and typing before Face ID fills a dialog (0: at once).
     @Published var dialogGrace: Double { didSet { d.set(dialogGrace, forKey: "faceid.dialogGrace") } }
     /// Fill (never submit) the password field of Apple's other system prompts on a match.
-    @Published var autofillSystem: Bool { didSet { d.set(autofillSystem, forKey: "faceid.autofillSystem") } }
+    @Published var autofillSystem: Bool { didSet { d.set(autofillSystem, forKey: "faceid.autofillSystem"); limits.skipSystem = !autofillSystem } }
     /// Fill administrator and keychain dialogs, but leave Return to the user.
     @Published var dialogConfirm: Bool { didSet { d.set(dialogConfirm, forKey: "faceid.dialogConfirm"); limits.confirmDialogs = dialogConfirm } }
     /// Seconds a keychain dialog stays readable before it is filled (0: at once).
@@ -308,6 +308,8 @@ final class Settings: ObservableObject {
         keychainGrace = d.object(forKey: "faceid.keychainGrace") as? Double ?? 0
         scanOnLidOpen = d.object(forKey: "faceid.scanOnLidOpen") as? Bool ?? true
         var wanted = SealLimits(d.dictionary(forKey: "faceid.limits")) ?? SealLimits()
+        wanted.skipKeychain = !(d.object(forKey: "faceid.dialogKeychain") as? Bool ?? true)
+        wanted.skipSystem = !(d.object(forKey: "faceid.autofillSystem") as? Bool ?? true)
         wanted.confirmDialogs = d.bool(forKey: "faceid.dialogConfirm")
         wanted.keychainWait = Self.keychainWait(d.double(forKey: "faceid.keychainGrace"))
         limits = wanted

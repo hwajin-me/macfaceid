@@ -20,7 +20,7 @@ All notable changes to this project are documented here. The format is based on
 - Someone smaller in the background no longer stops a scan.
 - Changed settings are no longer reported as "paused": Face ID keeps working with the previous ones until they are confirmed.
 - The administrator dialog and the banner name every setting that would change, and Restore goes back to the confirmed ones. Face ID never answers that dialog itself.
-- "Press Return yourself" and the keychain wait are confirmed by an administrator too, so another program cannot switch them off.
+- "Press Return yourself", the keychain wait and turning keychain or system autofill off are confirmed by an administrator too, so another program cannot switch them off.
 - Refreshed the documentation and app screenshots.
 
 ### Fixed

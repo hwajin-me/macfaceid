@@ -128,7 +128,7 @@ import Foundation
         try FileManager.default.removeItem(at: place)
         // Every sealed limit survives the property list, and nonsense is refused whole.
         var sealed = SealLimits()
-        (sealed.confirmDialogs, sealed.keychainWait, sealed.adminTurn) = (true, 7, true)
+        (sealed.confirmDialogs, sealed.keychainWait, sealed.adminTurn, sealed.skipKeychain) = (true, 7, true, true)
         check(SealLimits(sealed.dictionary) == sealed, "limits round trip")
         check(SealLimits(["keychainWait": 11]) == nil && SealLimits(["confirmDialogs": 2]) == nil, "limits out of range")
         exit(failures == 0 ? 0 : 1)
