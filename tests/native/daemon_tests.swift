@@ -228,6 +228,13 @@ private final class SequenceCapture: DaemonCapture {
         check(helperRuns == 0, "no chooser or Touch ID helper runs")
         check(contexts.count == 2 && contexts[0] == "sudo", "sudo HUD context")
         check(contexts[1]?.contains("Settings") == true, "authorization HUD names the app")
+        var authenticated = contextDeps
+        var askedRight = ""
+        authenticated.alreadyAuthorized = { askedRight = $0; return true }
+        authenticated.dialogFace = { true }
+        check(Daemon(dependencies: authenticated).handle("VERIFY_AUTHZ system.preferences\tSettings", euid: 0)
+                == "FAIL already-authorized" && askedRight == "system.preferences", "no scan after an authentication")
+        check(Daemon(dependencies: authenticated).handle("VERIFY_SUDO", euid: 0) == "OK", "sudo is not affected")
         // Sealed peer requirement: runs inside the scan, before SUCCESS, with its own time even on the lock path.
         final class RecordingHUD: DaemonHUDSession {
             var prompts = [String]()

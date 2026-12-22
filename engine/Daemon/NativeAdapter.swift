@@ -2,6 +2,7 @@ import CoreGraphics
 import Darwin
 import Foundation
 import IOKit
+import Security
 
 final class NativeDaemonCapture: DaemonCapture {
     let camera: Camera
@@ -116,9 +117,41 @@ extension Daemon {
                 turn: Parallax.turn,
                 peer: { gate.approve(key: $0, purpose: $1, budget: $2) },
                 helperDirectory: Config.paths.helpersDirectory,
+                alreadyAuthorized: { PriorAuthentication.covers($0) },
                 afterAnswer: { work in DispatchQueue.global(qos: .userInitiated).async(execute: work) },
                 stuck: { exit(EX_SOFTWARE) },
                 atTheMac: { Presence.atTheMac(within: $0) }))
+    }
+}
+
+enum PriorAuthentication {
+    /// Asks authd, without any interaction, whether the original rule of this right already accepts
+    /// this login session. This must run as the user: a root caller satisfies `allow-root` rules, so
+    /// the plug-in cannot ask. An unknown right would be judged by the default rule, so it counts as no.
+    static func covers(_ right: String) -> Bool {
+        let original = "us.myong.mugshot.authorization.original." + right
+        guard getuid() != 0, AuthorizationRightGet(original, nil) == errAuthorizationSuccess else { return false }
+        final class Answer: @unchecked Sendable { var accepted = false }
+        let answer = Answer(), done = DispatchSemaphore(value: 0)
+        DispatchQueue.global(qos: .userInitiated).async {
+            answer.accepted = accepts(original)
+            done.signal()
+        }
+        // authd answers in milliseconds; if it does not, scan as usual.
+        return done.wait(timeout: .now() + 0.5) == .success && answer.accepted
+    }
+
+    private static func accepts(_ right: String) -> Bool {
+        var session: AuthorizationRef?
+        guard AuthorizationCreate(nil, nil, [], &session) == errAuthorizationSuccess, let session else { return false }
+        defer { AuthorizationFree(session, []) }
+        return right.withCString { name in
+            var item = AuthorizationItem(name: name, valueLength: 0, value: nil, flags: 0)
+            return withUnsafeMutablePointer(to: &item) { items in
+                var rights = AuthorizationRights(count: 1, items: items)
+                return AuthorizationCopyRights(session, &rights, nil, [.extendRights], nil) == errAuthorizationSuccess
+            }
+        }
     }
 }
 

@@ -47,7 +47,7 @@ Please **do not open a public issue** for a real vulnerability. Instead, open a
 private report via GitHub:
 
 **Security → Advisories → Report a vulnerability** on
-<https://github.com/Lorenzo-Coslado/macos-faceid/security/advisories/new>
+<https://github.com/hwajin-me/macfaceid/security/advisories/new>
 
 Include steps to reproduce and the macOS version. Best-effort response, this is a
 side project maintained on free time.

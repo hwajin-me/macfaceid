@@ -19,7 +19,7 @@ certificates, the `faceid` notarytool profile, the Sparkle signing key and
 Xcode command-line tools (swiftc, coremlc). No secret belongs in the repository.
 
 ```bash
-MARKETING_VERSION=1.2.0 BUILD_VERSION=9 bash scripts/build-release.sh
+MARKETING_VERSION=1.4.3 BUILD_VERSION=66 bash scripts/build-release.sh
 ```
 
 The output is `dist/Mugshot.app`, `Mugshot.dmg`, `Mugshot.pkg`, `SHA256SUMS`
@@ -68,7 +68,7 @@ Once the exact source commit has successful CI, prepare the GitHub draft from th
 existing verified artifacts:
 
 ```bash
-bash scripts/release.sh 1.2.0 9 --reuse
+bash scripts/release.sh 1.4.3 66 --reuse
 ```
 
 The draft includes the package, disk image, SHA-256 checksums, provenance manifest
@@ -78,7 +78,7 @@ update signature against the public key in the actual app before uploading.
 After the real-Mac validation, place the reviewed source commit on `main`, then:
 
 ```bash
-bash scripts/release.sh 1.2.0 9 --reuse --publish
+bash scripts/release.sh 1.4.3 66 --reuse --publish
 ```
 
 Publication requires a clean checkout and the exact source commit on remote `main`.

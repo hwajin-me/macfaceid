@@ -115,7 +115,6 @@ enum Cameras {
 enum Brand {
     static let green = Color(red: 0.525, green: 0.910, blue: 0.541)
     static let greenNS = NSColor(red: 0.525, green: 0.910, blue: 0.541, alpha: 1)
-    static let ink = Color(red: 0.06, green: 0.06, blue: 0.07)
     // Surfaces and accents resolve per appearance so semantic (.primary/.secondary)
     // text keeps its contrast in both Light and Dark mode.
     static let statusGreen = adaptive(light: NSColor(red: 0.10, green: 0.40, blue: 0.20, alpha: 1),
@@ -417,27 +416,6 @@ enum Run {
         p.waitUntilExit()
         let data = pipe.fileHandleForReading.readDataToEndOfFile()
         return (p.terminationStatus, String(data: data, encoding: .utf8) ?? "")
-    }
-
-    /// Exécute une commande shell en root via le prompt admin natif de macOS.
-    /// On lance `osascript` comme SOUS-PROCESSUS : le prompt SecurityAgent est
-    /// géré hors de l'app (aucun NSAppleScript in-process, aucun risque de crash).
-    static func admin(_ command: String) -> (ok: Bool, msg: String) {
-        let esc = command
-            .replacingOccurrences(of: "\\", with: "\\\\")
-            .replacingOccurrences(of: "\"", with: "\\\"")
-        let script = "do shell script \"\(esc)\" with administrator privileges"
-        let p = Process()
-        p.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
-        p.arguments = ["-e", script]
-        let pipe = Pipe(); p.standardOutput = pipe; p.standardError = pipe
-        do { try p.run() } catch { return (false, "\(error)") }
-        p.waitUntilExit()
-        let data = pipe.fileHandleForReading.readDataToEndOfFile()
-        let out = (String(data: data, encoding: .utf8) ?? "")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        // code 0 = OK ; sinon annulation (-128) ou erreur du script.
-        return (p.terminationStatus == 0, out)
     }
 
     static func bashUser(_ command: String) -> (code: Int32, out: String) {

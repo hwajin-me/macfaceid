@@ -14,6 +14,6 @@
 ## Checklist
 
 - [ ] `bash tests/native/run-all.sh` passes (includes the native selftest and Core ML parity)
-- [ ] The menu bar app still compiles (`bash scripts/build-app.sh`)
+- [ ] The menu bar app still compiles (`bash scripts/build-standalone.sh`)
 - [ ] I updated `CHANGELOG.md` (Unreleased) if this is user-facing
 - [ ] I did **not** add claims that this is a real security feature

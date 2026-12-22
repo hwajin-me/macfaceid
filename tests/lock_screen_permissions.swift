@@ -1,3 +1,4 @@
+import ApplicationServices
 import Combine
 import Foundation
 
@@ -9,6 +10,8 @@ func AXIsProcessTrusted() -> Bool { axTrusted }
 func CGPreflightPostEventAccess() -> Bool { postTrusted }
 func AXIsProcessTrustedWithOptions(_ options: CFDictionary?) -> Bool {
     precondition(options != nil)
+    // Without the prompt this is only the macOS 27.3 check for all applications.
+    if (options! as NSDictionary)[kAXTrustedCheckOptionPrompt.takeUnretainedValue()] == nil { return axTrusted }
     requests += 1
     return false
 }

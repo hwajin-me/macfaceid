@@ -64,6 +64,9 @@ struct DaemonDependencies {
     }
     /// Set by the app (FACEID_DIALOG_FACE=1) when it scans SecurityAgent dialogs itself.
     var dialogFace: () -> Bool = { ProcessInfo.processInfo.environment["FACEID_DIALOG_FACE"] == "1" }
+    /// macOS would grant this right without asking, on an authentication that already happened
+    /// (Touch ID a second ago). Only ever used to skip a scan, never to grant anything.
+    var alreadyAuthorized: (String) -> Bool = { _ in false }
     /// Prompt order chosen in the settings: off, before the dialog (face-first) or with it.
     var dialogMode: () -> String = { ProcessInfo.processInfo.environment["FACEID_DIALOG_MODE"] ?? "together" }
     /// sudo prompt order: together, face-first, touchid-first or off. Order only, never access.
@@ -134,6 +137,13 @@ final class Daemon {
         if verb == "VERIFY_AUTHZ" && euid == 0 && dependencies.dialogMode() == "off" {
             Log.log("authorization: Face ID is off for dialogs")
             return "FAIL disabled"
+        }
+        // Face ID replaces an authentication, so it never follows one: the original rule accepts.
+        if verb == "VERIFY_AUTHZ" && euid == 0 && parts.count > 1,
+            case let right = parts[1].components(separatedBy: "\t")[0], dependencies.alreadyAuthorized(right)
+        {
+            Log.log("authorization: already authenticated, no scan (\(right))")
+            return "FAIL already-authorized"
         }
         if verb == "VERIFY_AUTHZ" && euid == 0 && dependencies.dialogFace() {
             Log.log("authorization: deferred to the dialog scan")

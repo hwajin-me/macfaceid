@@ -54,6 +54,7 @@
   "lock.setup.intro",
   "lock.setup.camera",
   "lock.setup.waiting",
+  "lock.setup.waiting.override",
   "lock.setup.repair",
   "lock.setup.restart",
   "lock.setup.later",

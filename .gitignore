@@ -1,58 +1,34 @@
-# --- Clé privée Sparkle : NE JAMAIS COMMITER (signe les mises à jour) ---
+# Secrets: never commit
 *private-key*
 *sparkle*key*.txt
+*.p12
+*.provisionprofile
+*.mobileprovision
 
-# --- Dépendances vendues (téléchargées au build) ---
+# Downloaded dependencies
 vendor/
 
-# --- Build artefacts ---
+# Build output
 build/
+dist/
+packaging/build/
+packaging/dist/
 Mugshot.app/
 *.bundle/
-pam/pam_faceid.so
 helpers/faceid-hud
+helpers/gaze-check
+pam/pam_faceid.so
 
-# --- Assets générés (régénérés au build) ---
-assets/faceid-icon.png
-assets/faceid-icon.icns
-assets/appicon-1024.png
+# Generated on every build
 assets/Mugshot.icns
+assets/appicon-1024.png
+assets/faceid-icon.icns
+assets/faceid-icon.png
 i18n/*.lproj/
 i18n/engine.json
 
-# --- Données locales / temporaires ---
-*.log
+# Local
 .DS_Store
 .claude/
-
-# Old local experiments (not part of the build). The authorization plug-in itself lives in
-# authplugin/ and is built by scripts/build-system-components.sh.
-scripts/build-authplugin.sh
-scripts/screensaver-*.sh
-scripts/pam-screensaver-*.sh
-scripts/authplugin-*.sh
-scripts/test-camera-locked.sh
-
-# --- Legacy : remplacé par l'app (login item via SMAppService, caméra via le bundle) ---
-launchagent/
-scripts/install-agent.sh
-scripts/fix-camera-launchd.sh
-
-dist/
-packaging/dist/
-packaging/build/
-
-# Frames intermédiaires du GIF de démo (on garde assets/demo.gif)
-assets/demo_frames/
-
-# Concepts de logo (exploration)
-assets/logos/
-
-packaging/pyinstaller.log
-
-# Local Apple signing profiles and certificate exports
-*.provisionprofile
-*.mobileprovision
-*.p12
-
-helpers/gaze-check
+.venv/
+*.log

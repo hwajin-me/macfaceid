@@ -1,4 +1,4 @@
-# Contributing to FaceID
+# Contributing to Mugshot
 
 Thanks for your interest! This is a small, fun project, contributions are welcome.
 
@@ -14,9 +14,9 @@ Thanks for your interest! This is a small, fun project, contributions are welcom
 Requirements: macOS 14 or later (Apple Silicon), Xcode Command Line Tools.
 
 ```bash
-git clone https://github.com/Lorenzo-Coslado/macos-faceid.git
-cd macos-faceid
-bash scripts/setup.sh && bash scripts/build-app.sh   # native engine, Core ML models, dev package
+git clone https://github.com/hwajin-me/macfaceid.git
+cd macfaceid
+bash scripts/setup.sh && bash scripts/build-standalone.sh   # native engine, Core ML models, app in dist/
 ```
 
 ### Building a release
@@ -37,7 +37,7 @@ FACEID_MODELS_DIR="$PWD/build/models" build/faceid/faceid selftest      # recogn
 build/faceid/faceid diag          # live camera + score diagnostics
 bash scripts/build-helpers.sh              # rebuild the Swift helpers
 make -C pam                                # rebuild the PAM module
-bash scripts/build-app.sh                  # rebuild & install the dev app
+ALLOW_UNSIGNED_PKG=1 bash scripts/build-pkg.sh dist/Mugshot.app dist/Mugshot.pkg   # package to install
 ```
 
 ## Project layout
@@ -46,14 +46,17 @@ bash scripts/build-app.sh                  # rebuild & install the dev app
 |------|------|
 | `engine/` | Swift engine: daemon, enrollment, Core ML YuNet + SFace |
 | `menubar/` | Swift/SwiftUI menu bar app |
-| `helpers/` | Native helpers: Touch ID, choice panel, Dynamic Island HUD |
+| `helpers/` | Native helpers: notch HUD, gaze check |
 | `pam/` | The `pam_faceid` PAM module (C) |
-| `scripts/` | Build, packaging, install/uninstall |
+| `authplugin/` | Authorization plug-in for administrator dialogs (C) |
+| `ctktoken/` | Smart-card extension (CryptoTokenKit) |
+| `helpertool/`, `installer/` | Privileged helper and `mugshotctl` |
+| `scripts/` | Build, packaging, release |
 | `packaging/` | Native engine and app entitlements for the self-contained app |
 
 ## Pull requests
 
-- Make sure `faceid.selftest` passes and the app compiles (CI checks both).
+- Make sure `bash tests/native/run-all.sh` passes and the app compiles (CI checks both).
 - Match the surrounding code style; comments in the code are in French, that's fine.
 - Update the `CHANGELOG.md` under **Unreleased** if the change is user-facing.
 

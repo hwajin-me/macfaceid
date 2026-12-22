@@ -1679,6 +1679,19 @@
       "ru": "Включите Mugshot в разделе Конфиденциальность и безопасность › Универсальный доступ. Это окно обновляется автоматически, пока открыты Системные настройки.",
       "zh-Hans": "在“隐私与安全性 › 辅助功能”中启用 Mugshot。“系统设置”打开时，此窗口会自动更新。"
     },
+    "lock.setup.waiting.override": {
+      "de": "Öffne Datenschutz & Sicherheit › „Umgehen von Schutzfunktionen für System und Apps“, klicke auf +, wähle Mugshot und dann „Schutzfunktionen des Systems umgehen“. Dieses Fenster aktualisiert sich automatisch.",
+      "en": "In Privacy & Security › System & App Protection Override, click +, choose Mugshot, then Bypass System Protections. This window updates automatically.",
+      "es": "En Privacidad y seguridad › Anulación de las protecciones del sistema y las apps, haz clic en +, elige Mugshot y luego «Eludir protecciones del sistema». Esta ventana se actualiza automáticamente.",
+      "fr": "Dans Confidentialité et sécurité › Ignorer les protections du système et des apps, cliquez sur +, choisissez Mugshot, puis « Contourner les protections système ». Cette fenêtre se met à jour automatiquement.",
+      "it": "In Privacy e sicurezza › Ignora protezioni di sistema e app, fai clic su +, scegli Mugshot, poi “Ignora le protezioni di sistema”. Questa finestra si aggiorna automaticamente.",
+      "ja": "プライバシーとセキュリティ ›「システムとアプリの保護の上書き」で+をクリックし、Mugshotを選んでから「システム保護を無視」を選択してください。このウインドウは自動更新されます。",
+      "ko": "개인정보 보호 및 보안 › ‘시스템 및 앱 보호 기능 오버라이드’에서 +를 누르고 Mugshot을 고른 다음 ‘시스템 보호 기능 우회’를 선택하세요. 이 윈도우는 자동으로 업데이트됩니다.",
+      "nl": "Klik bij Privacy en beveiliging › Opheffing systeem- en appbeveiliging op +, kies Mugshot en daarna ‘Negeer systeembeveiligingen’. Dit venster wordt automatisch bijgewerkt.",
+      "pt-BR": "Em Privacidade e Segurança › Ignorar Proteção do Sistema e dos Apps, clique em +, escolha Mugshot e depois “Ignorar Proteções do Sistema”. Esta janela se atualiza automaticamente.",
+      "ru": "В разделе «Конфиденциальность и безопасность» › «Обход защиты системы и приложений» нажмите +, выберите Mugshot, затем «Обойти системные механизмы защиты». Это окно обновляется автоматически.",
+      "zh-Hans": "在“隐私与安全性 › 系统与App保护覆盖”中点按 +，选择 Mugshot，然后选择“绕过系统保护”。此窗口会自动更新。"
+    },
     "menu.capability.lock": {
       "de": "Sperrbildschirm",
       "en": "Lock screen",

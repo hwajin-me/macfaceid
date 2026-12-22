@@ -13,13 +13,19 @@ All notable changes to this project are documented here. The format is based on
 - Settings › Security: press Return yourself in filled dialogs, wait before keychain access, how many failed scans pause Face ID and for how long, recent input and head turn for the smart card, and scanning when the lid opens. Scan and smart-card limits are part of the root-owned seal, so changing them takes an administrator.
 
 ### Changed
+- Shorter README for this fork; the details moved to `docs/usage.md`.
 - The default notarytool profile is named `faceid`.
 - Settings: clearer page and switch names, access conditions greyed out while off, Cmd+, opens the window, the setup sheet is no longer clipped. The notch capsule has shorter text, better contrast and VoiceOver announcements.
 - Settings: one place for each sudo control, neutral buttons (green only means "on"), segmented controls under their labels, Lenient/Strict slider ends, a preview of the lock-screen triggers before setup, and a link that opens Face Library. The main button is dark green in Light mode.
 - Settings window in the macOS 26 design: full-height glass sidebar with coloured icons, page titles in the toolbar, glass main buttons and sheets, menus instead of long sliders, shorter descriptions. macOS 14 and 15 keep the previous look.
 - The menu header fits every language, lists administrator prompts and says when an access condition pauses Face ID.
 
+### Removed
+- `scripts/build-app.sh` (use `build-standalone.sh` and `build-pkg.sh`), the logo generator, an unused preview and old screenshots.
+
 ### Fixed
+- System Settings no longer starts a face scan right after Touch ID or a password: when macOS already accepts the last authentication, Mugshot steps aside without a scan.
+- macOS 27.3 (System & App Protection Override): Mugshot asks for the access it needs by name, checks that exact access, and explains how to add it.
 - The engine restarts when a hung camera driver never gives the camera back, and a full log pipe no longer blocks it.
 - Lock screen: characters typed before a scan started are erased first, so the stored password is no longer added after them.
 - Release builds include the smart card (it was left out when the certificate was given by name), and stop if it cannot be built.

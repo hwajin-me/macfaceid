@@ -7,6 +7,7 @@ enum LockScreenAccessibility {
     static var isTrusted: Bool { false }
     static func request() -> Bool { false }
     static func openSettings() {}
+    static var perApp: Bool { false }
 }
 final class Settings {
     static let shared = Settings()

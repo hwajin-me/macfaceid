@@ -221,7 +221,8 @@ struct LockScreenSetupSheet: View {
             }
             .mugshotPrimary()
         case .accessibility:
-            Text(L("lock.setup.waiting")).font(.callout).fixedSize(horizontal: false, vertical: true)
+            Text(L(LockScreenAccessibility.perApp ? "lock.setup.waiting.override" : "lock.setup.waiting"))
+                .font(.callout).fixedSize(horizontal: false, vertical: true)
             Button(L("set.lockscreen.accessibility")) { LockScreenAccessibility.openSettings() }
                 .mugshotPrimary()
             // Troubleshooting stays folded: most people never need it.

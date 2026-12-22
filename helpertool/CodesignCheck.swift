@@ -4,8 +4,6 @@
 import Foundation
 import Security
 
-let kSecCSDefaultFlags = 0
-
 enum CodesignCheckError: Error {
     case message(String)
 }

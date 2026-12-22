@@ -124,18 +124,8 @@ final class SecurityDialogFace {
     /// Administrator dialogs are filled by the app (and the plug-in defers to it).
     nonisolated static var adminActive: Bool {
         Settings.dialogModeStored == "together"
-            && AXIsProcessTrusted() && userIsAdmin && LoginPasswordStore.isConfigured
+            && LockScreenAccessibility.controlsAllApps && userIsAdmin && LoginPasswordStore.isConfigured
     }
-    nonisolated static var keychainActive: Bool {
-        (UserDefaults.standard.object(forKey: "faceid.dialogKeychain") as? Bool ?? true)
-            && AXIsProcessTrusted() && LoginPasswordStore.isConfigured
-    }
-    /// Password fields of Apple's other system prompts: filled on a match, never submitted.
-    nonisolated static var systemActive: Bool {
-        (UserDefaults.standard.object(forKey: "faceid.autofillSystem") as? Bool ?? true)
-            && AXIsProcessTrusted() && LoginPasswordStore.isConfigured
-    }
-
     /// Seconds an administrator or keychain dialog is left to Touch ID and typing first.
     nonisolated static var graceSeconds: Double {
         min(max(UserDefaults.standard.object(forKey: "faceid.dialogGrace") as? Double ?? 0, 0), 10)
@@ -231,7 +221,7 @@ final class SecurityDialogFace {
     private func currentEligibility() -> (admin: Bool, keychain: Bool, system: Bool, ready: Bool) {
         let now = ProcessInfo.processInfo.systemUptime
         if let e = eligibility, now - e.at < 2 { return (e.admin, e.keychain, e.system, e.ready) }
-        let usable = AXIsProcessTrusted() && passwordStored(now)
+        let usable = LockScreenAccessibility.controlsAllApps && passwordStored(now)
         let defaults = UserDefaults.standard
         let admin = usable && Settings.dialogModeStored == "together" && Self.userIsAdmin
         let keychain = usable && (defaults.object(forKey: "faceid.dialogKeychain") as? Bool ?? true)

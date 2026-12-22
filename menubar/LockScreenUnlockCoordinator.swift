@@ -122,7 +122,28 @@ enum LockScreenAccessibility {
     private static var didRequest = false
     // macOS can report AX=true while PostEvent=false for a valid Accessibility
     // grant. Either positive authorization is sufficient; two negatives block.
-    static var isTrusted: Bool { AXIsProcessTrusted() || CGPreflightPostEventAccess() }
+    static var isTrusted: Bool { controlsAllApps || CGPreflightPostEventAccess() }
+
+    /// macOS 27.3 grants Accessibility per application. The lock screen and Apple's password dialogs
+    /// belong to system processes, so only the grant for all applications helps, and it must be asked
+    /// for by name. macOS may show no prompt: it then offers the app under + in that list instead.
+    /// Looked up at run time for older SDKs.
+    private static let allApps: [String: Any]? = {
+        func constant(_ name: String) -> String? {
+            dlsym(UnsafeMutableRawPointer(bitPattern: -2), name)
+                .map { $0.assumingMemoryBound(to: CFString.self).pointee as String }
+        }
+        guard let key = constant("kAXTrustedCheckOptionTargetBundleIdentifier"),
+              let all = constant("kAXTrustedCheckTargetAllApplications") else { return nil }
+        return [key: all]
+    }()
+
+    static var perApp: Bool { allApps != nil }
+
+    static var controlsAllApps: Bool {
+        guard let allApps else { return AXIsProcessTrusted() }
+        return AXIsProcessTrustedWithOptions(allApps as CFDictionary)
+    }
 
     @discardableResult
     static func request() -> Bool {
@@ -132,10 +153,14 @@ enum LockScreenAccessibility {
         guard !didRequest else { return false }
         didRequest = true
         let prompt = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
-        return AXIsProcessTrustedWithOptions([prompt: true] as CFDictionary)
+        return AXIsProcessTrustedWithOptions((allApps ?? [:]).merging([prompt: true]) { $1 } as CFDictionary)
     }
 
+    /// The person asked for it, so ask macOS again even if this process already did:
+    /// the request is what puts Mugshot in the list that is about to open.
     static func openSettings() {
+        didRequest = false
+        request()
         guard let url = URL(string:
             "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")
         else { return }
@@ -143,7 +168,7 @@ enum LockScreenAccessibility {
     }
 
     static var diagnostic: String {
-        "Accessibility AX=\(AXIsProcessTrusted()); keyboard posting=\(CGPreflightPostEventAccess()); accepted=\(isTrusted); app=\(Bundle.main.bundleURL.path)"
+        "Accessibility AX=\(controlsAllApps); keyboard posting=\(CGPreflightPostEventAccess()); accepted=\(isTrusted); app=\(Bundle.main.bundleURL.path)"
     }
 }
 

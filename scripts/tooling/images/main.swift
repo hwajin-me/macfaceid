@@ -34,20 +34,6 @@ do {
             for spread in [2.5,-2.5] { a.line(362*s,155*s,Double(Int((362+18*cos(angle+spread))*s)),Double(Int((155+18*sin(angle+spread))*s)),9*s,col) }
             let p = out.appendingPathComponent(scale == 1 ? "dmg-background.png" : "dmg-background@2x.png"); try a.save(p); print("wrote \(p.path)")
         }
-    case "make-logos":
-        var images = [Canvas]()
-        for i in 1...6 { let a = Canvas(680,680); a.base(56,132)
-            switch i {
-            case 1: for y in stride(from: 200.0, to: 500, by: 74) { a.line(150,y,530,y,7,dim); a.line(152,y-14,152,y+14,7,dim) }; a.face(340,336,0.94)
-            case 2: a.rect(150,150,530,530,70,26); a.face(340,332,0.82)
-            case 3: a.rect(200,250,452,480,42,32); a.arc(474,330,54,54,-68,68,32); a.line(283,318,283,352,26); a.line(373,318,373,352,26); a.arc(328,372,52,40,25,155,26); for x in [300.0,356] { a.arc(x,210,15,24,90,300,9,dim) }
-            case 4: a.rect(172,258,508,486,44,32); a.rect(236,224,322,260,14,32); a.arc(340,376,90,90,0,360,32); a.face(340,368,0.54); a.dot(455,292,11)
-            case 5: a.face(340,288,0.6); a.rect(210,398,470,502,26,26); for y in [432.0,466] { a.line(250,y,430,y,15) }
-            default: a.brackets(156,160,524,512,58,72,30); a.wink(340,330,1,32)
-            }
-            let names = ["1_mugbook.png","2_frame.png","3_mug.png","4_camera.png","5_placard.png","6_wink.png"]; try a.save(out.appendingPathComponent("logos/"+names[i-1])); images.append(a)
-        }
-        for group in 0...1 { let a = Canvas(1140,360); a.c.setFillColor(rgba([245/255,245/255,245/255,1])); a.c.fill(CGRect(x:0,y:0,width:1140,height:360)); for i in 0..<3 { a.c.saveGState(); a.c.translateBy(x: CGFloat(40+i*370),y:340); a.c.scaleBy(x:1,y:-1); a.c.interpolationQuality = .low; a.c.draw(images[group*3+i].c.makeImage()!,in:CGRect(x:0,y:0,width:320,height:320)); a.c.restoreGState() }; let path = URL(fileURLWithPath: group == 0 ? "/tmp/logos-strip.png" : "/tmp/logos-strip2.png"); try a.save(path) }; print("ok")
     default: throw NSError(domain:"Unknown image tool",code:1)
     }
 } catch { fputs("\(error)\n",stderr); exit(1) }

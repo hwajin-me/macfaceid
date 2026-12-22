@@ -45,8 +45,8 @@ individual is officially representing the community in public spaces.
 
 Instances of abusive, harassing, or otherwise unacceptable behavior may be reported to
 the maintainer via a private report at
-<https://github.com/Lorenzo-Coslado/macos-faceid/security/advisories/new> or by
-contacting [@Lorenzo-Coslado](https://github.com/Lorenzo-Coslado). All complaints will
+<https://github.com/hwajin-me/macfaceid/security/advisories/new> or by
+contacting [@hwajin-me](https://github.com/hwajin-me). All complaints will
 be reviewed and investigated promptly and fairly.
 
 ## Attribution
