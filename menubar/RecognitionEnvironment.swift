@@ -14,6 +14,7 @@ final class RecognitionEnvironment: NSObject, ObservableObject, CLLocationManage
             UserDefaults.standard.set(try? JSONEncoder().encode(rules), forKey: rulesKey)
             configureLocation()
             evaluate()
+            updateTimer()
         }
     }
     @Published private(set) var denial: String? = "cond.checking"
@@ -31,10 +32,19 @@ final class RecognitionEnvironment: NSObject, ObservableObject, CLLocationManage
         }
         configureLocation()
         evaluate()
-        timer = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in self?.evaluate() }
-        timer?.tolerance = 1
+        started = true
+        updateTimer()
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(woke),
             name: NSWorkspace.didWakeNotification, object: nil)
+    }
+
+    private var started = false
+    /// Polls only while there is a rule to poll for.
+    private func updateTimer() {
+        guard started, rules.enabled else { timer?.invalidate(); timer = nil; return }
+        guard timer == nil else { return }
+        timer = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in self?.evaluate() }
+        timer?.tolerance = 1
     }
 
     @objc private func woke() { fix = nil; evaluate() }
@@ -64,7 +74,8 @@ final class RecognitionEnvironment: NSObject, ObservableObject, CLLocationManage
 
     private func evaluate() {
         let authorized = manager.authorizationStatus == .authorizedAlways
-        network = rules.enabled && rules.wifi && authorized ? CWWiFiClient.shared().interface()?.ssid() : nil
+        let ssid = rules.enabled && rules.wifi && authorized ? CWWiFiClient.shared().interface()?.ssid() : nil
+        if network != ssid { network = ssid }
         var distance: Double?
         if rules.location, authorized, let fix, abs(fix.timestamp.timeIntervalSinceNow) < 120,
            fix.horizontalAccuracy >= 0, let lat = rules.latitude, let lon = rules.longitude {

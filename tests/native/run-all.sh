@@ -7,6 +7,31 @@ trap 'rm -rf "$STAGE"' EXIT
 # Never let a test binary (non-protected install) read or write the real ~/Library faceid data or log.
 mkdir -p "$STAGE/home"
 export FACEID_TEST_HOME="$STAGE/home"
+# Tests do not depend on each other: a few run at once, each with its own home and log.
+JOBS="${TEST_JOBS:-4}"
+names=()
+job() {
+ local name="$1"; shift
+ while (( $(jobs -rp | wc -l) >= JOBS )); do sleep 0.1; done
+ names+=("$name")
+ (
+  trap - EXIT
+  export FACEID_TEST_HOME="$STAGE/home-$name"
+  mkdir -p "$FACEID_TEST_HOME"
+  rc=0; ( set -e; "$@" ) >"$STAGE/$name.log" 2>&1 || rc=$?
+  echo "$rc" >"$STAGE/$name.rc"
+ ) &
+}
+finish() {
+ wait
+ local failed=0 name rc
+ for name in "${names[@]}"; do
+  cat "$STAGE/$name.log"
+  rc="$(cat "$STAGE/$name.rc" 2>/dev/null || echo lost)"
+  if [[ "$rc" != 0 ]]; then echo "FAILED: $name (exit $rc)" >&2; failed=1; fi
+ done
+ return "$failed"
+}
 run() { local name="$1"; shift; swiftc -swift-version 5 -parse-as-library "$@" -o "$STAGE/$name"; "$STAGE/$name"; }
 if [[ "${1:-}" == package_setup ]]; then
  run package_setup tests/native/package_setup.swift
@@ -14,44 +39,59 @@ if [[ "${1:-}" == package_setup ]]; then
 fi
 sources=()
 while IFS= read -r f; do sources+=("$f"); done < <(find engine -name '*.swift' ! -name main.swift | sort)
+frameworks=(-framework AVFoundation -framework CoreML -framework CoreVideo -framework Accelerate -framework CryptoKit -framework Security -framework Vision)
 bash scripts/build-engine.sh "$STAGE/faceid" "$STAGE/models"
+
+vision_parity() {
+ swiftc -swift-version 5 -parse-as-library "${sources[@]}" tests/native/vision_parity.swift -o "$STAGE/vision_parity" "${frameworks[@]}"
+ "$STAGE/vision_parity" "$STAGE/models" tests/fixtures/native
+}
+# Native archive interoperability uses the same CLI and an isolated home.
+face_archive() {
+ mkdir -p "$STAGE/archive-home"
+ swiftc menubar/FaceArchive.swift tests/face_archive.swift -o "$STAGE/face-archive" -framework CryptoKit -framework Security -framework Vision
+ "$STAGE/face-archive" "$STAGE/faceid" "$STAGE/archive-home"
+}
+icons() {
+ mkdir -p "$STAGE/icons"
+ swift scripts/make-appicon.swift "$STAGE/icons" >/dev/null
+ swift scripts/make-icon.swift "$STAGE/icons" >/dev/null
+ swiftc tests/image_tooling.swift -o "$STAGE/image_tooling"
+ "$STAGE/image_tooling" "$STAGE/icons"
+}
+# The PAM module and the authorization plug-in, driven like sudo and authorizationhost do.
+c_module() {
+ local name="$1"; shift
+ clang -O1 -Wall -Wextra -Werror "$@" tests/native/c_modules.c -o "$STAGE/$name"
+ "$STAGE/$name"
+}
+# Programs with top-level entry points.
+compile_run() { local name="$1"; shift; swiftc "$@" -o "$STAGE/$name"; "$STAGE/$name"; }
+
 for test in tests/native/*.swift; do
  name="$(basename "$test" .swift)"
  case "$name" in
- package_setup|signing_identity) run "$name" "$test" ;;
- vision_parity)
-  swiftc -swift-version 5 -parse-as-library "${sources[@]}" "$test" -o "$STAGE/$name" -framework AVFoundation -framework CoreML -framework CoreVideo -framework Accelerate -framework CryptoKit -framework Security -framework Vision
-  "$STAGE/$name" "$STAGE/models" tests/fixtures/native ;;
- *) run "$name" "${sources[@]}" "$test" -framework AVFoundation -framework CoreML -framework CoreVideo -framework Accelerate -framework CryptoKit -framework Security -framework Vision ;;
+ package_setup|signing_identity) job "$name" run "$name" "$test" ;;
+ vision_parity) job "$name" vision_parity ;;
+ *) job "$name" run "$name" "${sources[@]}" "$test" "${frameworks[@]}" ;;
  esac
 done
 # Behaviour parity with the former engine (no chooser), and camera/motion checks.
 for test in tests/parity/*.swift; do
  name="parity-$(basename "$test" .swift)"
- swiftc -swift-version 5 -parse-as-library "${sources[@]}" "$test" -o "$STAGE/$name" -framework AVFoundation -framework CoreML -framework CoreVideo -framework Accelerate -framework CryptoKit -framework Security -framework Vision
- if [[ "$name" == parity-behavior ]]; then
-  "$STAGE/$name"
- else
-  "$STAGE/$name"
- fi
+ job "$name" run "$name" "${sources[@]}" "$test" "${frameworks[@]}"
 done
-# Native archive interoperability uses the same CLI and an isolated home.
-mkdir -p "$STAGE/archive-home"
-swiftc menubar/FaceArchive.swift tests/face_archive.swift -o "$STAGE/face-archive" -framework CryptoKit -framework Security -framework Vision
-"$STAGE/face-archive" "$STAGE/faceid" "$STAGE/archive-home"
-# Existing CI Swift programs
-# (they use top-level entry points)
-compile_run() { local name="$1"; shift; swiftc "$@" -o "$STAGE/$name"; "$STAGE/$name"; }
-compile_run peer-proof menubar/PeerProof.swift tests/peer_proof.swift
-compile_run recognition-policy menubar/RecognitionPolicy.swift menubar/PreferenceSync.swift tests/recognition_policy.swift
-compile_run installer-rules installer/PAMConfig.swift installer/AuthorizationRules.swift tests/installer_rules.swift
-compile_run seal-entry -parse-as-library installer/SealEntry.swift tests/seal_entry.swift
-compile_run guard-health -parse-as-library installer/PAMConfig.swift installer/AuthorizationRules.swift installer/SealEntry.swift installer/Guard.swift installer/SystemInstaller.swift tests/guard_health.swift
-mkdir -p "$STAGE/icons"
-swift scripts/make-appicon.swift "$STAGE/icons" >/dev/null
-swift scripts/make-icon.swift "$STAGE/icons" >/dev/null
-swiftc tests/image_tooling.swift -o "$STAGE/image_tooling"
-"$STAGE/image_tooling" "$STAGE/icons"
-compile_run enrollment-stream menubar/EnrollmentStream.swift tests/enrollment_stream.swift
-bash scripts/check-lock-screen-setup.sh
-bash scripts/check-legacy-agent-migration.sh
+job face-archive face_archive
+job pam-module c_module pam-module -DTEST_PAM -framework CoreFoundation -framework Security -framework OpenDirectory -lbsm -lpam
+job auth-plugin c_module auth-plugin -framework CoreFoundation -framework Security -framework SystemConfiguration -lbsm
+job peer-proof compile_run peer-proof menubar/PeerProof.swift tests/peer_proof.swift
+job dialog-signals compile_run dialog-signals menubar/DialogSignals.swift tests/dialog_signals/main.swift
+job recognition-policy compile_run recognition-policy menubar/RecognitionPolicy.swift menubar/PreferenceSync.swift tests/recognition_policy.swift
+job installer-rules compile_run installer-rules installer/PAMConfig.swift installer/AuthorizationRules.swift tests/installer_rules.swift
+job seal-entry compile_run seal-entry -parse-as-library installer/SealEntry.swift tests/seal_entry.swift
+job guard-health compile_run guard-health -parse-as-library installer/PAMConfig.swift installer/AuthorizationRules.swift installer/SealEntry.swift installer/Guard.swift installer/SystemInstaller.swift tests/guard_health.swift
+job enrollment-stream compile_run enrollment-stream menubar/EnrollmentStream.swift tests/enrollment_stream.swift
+job icons icons
+job lock-screen-setup bash scripts/check-lock-screen-setup.sh
+job legacy-agent-migration bash scripts/check-legacy-agent-migration.sh
+finish

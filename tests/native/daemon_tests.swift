@@ -42,6 +42,20 @@ private final class SequenceCapture: DaemonCapture {
             check(daemon.handle(verb, euid: 0) == "OK", verb)
         }
         check(capture.closed, "camera closed")
+        // The answer leaves before the camera and the HUD are put away; until the camera is, the
+        // next scan has to wait for it.
+        let slow = FakeCapture()
+        var pending: [() -> Void] = []
+        var lateDeps = deps
+        lateDeps.capture = { _, _ in slow }
+        lateDeps.afterAnswer = { pending.append($0) }
+        let late = Daemon(dependencies: lateDeps)
+        check(late.handle("VERIFY_LOCK", euid: 0) == "OK" && !slow.closed && !pending.isEmpty, "answer before cleanup")
+        check(late.handle("VERIFY_LOCK", euid: 0) == "ERR camera-busy", "camera still held")
+        pending.forEach { $0() }
+        pending = []
+        check(slow.closed && late.handle("VERIFY_LOCK", euid: 0) == "OK", "camera released after cleanup")
+        pending.forEach { $0() }   // the last answer's cleanup, before the daemon goes away
         deps.snapshot = { throw CoreError.invalid("unsealed") }
         check(Daemon(dependencies: deps).handle("VERIFY_LOCK", euid: 0) == "ERR unsealed", "seal required")
         deps.protectedInstall = { false }

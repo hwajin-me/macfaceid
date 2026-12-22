@@ -9,7 +9,8 @@ final class Log {
         lock.lock()
         defer { lock.unlock() }
         let line = "[faceid] " + message
-        FileHandle.standardOutput.write(Data((line + "\n").utf8))
+        // The throwing form: the other raises an exception (a crash) once the app's end is closed.
+        try? FileHandle.standardOutput.write(contentsOf: Data((line + "\n").utf8))
         do {
             try FileManager.default.createDirectory(
                 at: path.deletingLastPathComponent(), withIntermediateDirectories: true)

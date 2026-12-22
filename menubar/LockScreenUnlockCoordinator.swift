@@ -60,6 +60,7 @@ enum StalePasswordGuard {
     static let key = "faceid.lockPasswordRejected"
     static let limit = 2
     private static var pending: DispatchWorkItem?
+    private static var delivery: (at: TimeInterval, keys: UInt32)?
 
     static var paused: Bool { pending != nil || UserDefaults.standard.integer(forKey: key) >= limit }
 
@@ -68,24 +69,40 @@ enum StalePasswordGuard {
         guard pending == nil else { return }
         let check = DispatchWorkItem {
             pending = nil
-            guard stillLocked() else { return }
-            let count = UserDefaults.standard.integer(forKey: key) + 1
-            UserDefaults.standard.set(count, forKey: key)
-            if count >= limit {
-                NSLog("Mugshot: the saved lock-screen password was rejected \(count) times; auto-typing paused until it is saved again")
-            }
+            if stillLocked() { recordRejection() }
         }
         pending = check
+        delivery = (ProcessInfo.processInfo.systemUptime, LockScreenInput.keyPressCount)
         DispatchQueue.main.asyncAfter(deadline: .now() + 6, execute: check)
     }
 
-    /// Only an unlock that follows our own delivery proves the stored password works;
-    /// a manual unlock after a rejected attempt must not clear the count.
+    private static func recordRejection() {
+        let count = UserDefaults.standard.integer(forKey: key) + 1
+        UserDefaults.standard.set(count, forKey: key)
+        if count >= limit {
+            NSLog("Mugshot: the saved lock-screen password was rejected \(count) times; auto-typing paused until it is saved again")
+        }
+    }
+
+    /// Only an unlock right after our own delivery, with no key pressed since, proves the stored
+    /// password works. One that needed typing means it was rejected: it counts, or a password
+    /// changed elsewhere would cost a failed attempt at every single lock.
     static func unlocked() {
         guard let check = pending, !check.isCancelled else { return }
         check.cancel()
         pending = nil
-        UserDefaults.standard.removeObject(forKey: key)
+        if let d = delivery, ProcessInfo.processInfo.systemUptime - d.at < 3,
+           LockScreenInput.keyPressCount == d.keys {
+            UserDefaults.standard.removeObject(forKey: key)
+        } else {
+            recordRejection()
+        }
+    }
+
+    /// The session left the screen (fast user switching): says nothing about the password.
+    static func abandon() {
+        pending?.cancel()
+        pending = nil
     }
 }
 
@@ -167,6 +184,7 @@ final class LockScreenUnlockCoordinator {
     private var rearmAfter: TimeInterval = 0
     private var lockInputTrigger: LockScreenInputTrigger?
     private var lockInputTimer: Timer?
+    private var lockRequest: EngineRequest?
 
     func start() {
         guard !running else { return }
@@ -187,7 +205,7 @@ final class LockScreenUnlockCoordinator {
                               name: NSWorkspace.screensDidSleepNotification, object: nil)
         workspace.addObserver(self, selector: #selector(receivedScreenLocked),
                               name: NSWorkspace.screensDidWakeNotification, object: nil)
-        workspace.addObserver(self, selector: #selector(receivedScreenUnlocked),
+        workspace.addObserver(self, selector: #selector(receivedSessionResigned),
                               name: NSWorkspace.sessionDidResignActiveNotification, object: nil)
         workspace.addObserver(self, selector: #selector(receivedScreenLocked),
                               name: NSWorkspace.sessionDidBecomeActiveNotification, object: nil)
@@ -198,6 +216,13 @@ final class LockScreenUnlockCoordinator {
             DispatchQueue.main.async { self?.refresh() }
         }
         startObservingLid()
+        // Kept over a stop while locked (an access rule that came and went): only the lock itself
+        // creates it. Its key baseline stays, so text typed meanwhile is still protected.
+        if LockScreenDestination.sessionIsEligible {
+            lockInputTrigger?.resetGesture(after: .current)
+        } else {
+            resetLockInput()
+        }
         refresh()
     }
 
@@ -210,9 +235,11 @@ final class LockScreenUnlockCoordinator {
         settingsObserver = nil
         refreshWork?.cancel()
         stopStandby()
-        resetLockInput()
+        stopLockInputTimer()
+        if !LockScreenDestination.sessionIsEligible { resetLockInput() }
         policy.setLocked(false)
         policy.invalidate()
+        lockRequest?.cancel()
         if lidObserver != 0 { IOObjectRelease(lidObserver); lidObserver = 0 }
         if let lidNotifications { IONotificationPortDestroy(lidNotifications) }
         lidNotifications = nil
@@ -260,11 +287,22 @@ final class LockScreenUnlockCoordinator {
     @objc private func receivedScreenUnlocked() {
         DispatchQueue.main.async {
             StalePasswordGuard.unlocked()
-            self.wakeGraceUntil = 0
-            self.policy.setLocked(false)
-            self.invalidateAppearance()
-            self.resetLockInput()
+            self.sessionEnded()
         }
+    }
+
+    @objc private func receivedSessionResigned() {
+        DispatchQueue.main.async {
+            StalePasswordGuard.abandon()
+            self.sessionEnded()
+        }
+    }
+
+    private func sessionEnded() {
+        wakeGraceUntil = 0
+        policy.setLocked(false)
+        invalidateAppearance()
+        resetLockInput()
     }
 
     @objc private func receivedSystemSleep() {
@@ -296,6 +334,8 @@ final class LockScreenUnlockCoordinator {
 
     private func invalidateAppearance() {
         policy.invalidate()
+        // Its answer no longer counts: free the camera now, not at the end of the scan.
+        lockRequest?.cancel()
         refreshWork?.cancel()
         stopStandby()
         stopLockInputTimer()   // restarted by refresh() once a display is awake again
@@ -406,9 +446,7 @@ final class LockScreenUnlockCoordinator {
                       Settings.shared.hud, FusionDisplay.hasAwakeScreen,
                       let attempt = self.policy.beginManual() else { return }
                 // Fusion may receive a click before the global input timer does.
-                let keyPressCount = Settings.shared.scanOnLockInput
-                    ? (self.lockInputTrigger?.keyPressCountAtLock ?? LockScreenInput.keyPressCount)
-                    : nil
+                let keyPressCount = Settings.shared.scanOnLockInput ? self.lockInputTrigger?.keyPressCountAtLock : nil
                 self.scan(attempt, protectingKeyPressCount: keyPressCount)
             }
         }
@@ -426,35 +464,42 @@ final class LockScreenUnlockCoordinator {
         try? standby.input.fileHandleForWriting.close()
     }
 
+    /// `protectingKeyPressCount`: the key counter while the password field was known untouched.
+    /// By default that is now: a key pressed during the scan always keeps the stored password
+    /// from being typed after the user's own characters.
     private func scan(_ attempt: UInt64, protectingKeyPressCount: UInt32? = nil) {
+        let keys = protectingKeyPressCount ?? LockScreenInput.keyPressCount
         stopStandby()
         stopLockInputTimer()
         if Self.peerStepRequired() { holdDisplayAwake(true) }
-        let env = Settings.shared.env
-        DispatchQueue.global(qos: .userInitiated).async {
-            let result = Run.faceid(["verify", "--lock"], env: env)
+        // Straight to the engine (its signature is checked): no client process to start first, and
+        // an unlock or a sleeping display cancels it at once.
+        let request = EngineRequest()
+        lockRequest = request
+        request.start("VERIFY_LOCK", timeout: Self.peerStepRequired() ? 45 : 7) { reply in
             DispatchQueue.main.async {
-                self.completeScan(attempt, result: result, protectingKeyPressCount: protectingKeyPressCount)
+                if self.lockRequest === request { self.lockRequest = nil }
+                self.completeScan(attempt, matched: reply == "OK", protectingKeyPressCount: keys)
             }
         }
     }
 
-    private func completeScan(_ attempt: UInt64, result: (code: Int32, out: String), protectingKeyPressCount: UInt32?) {
+    private func completeScan(_ attempt: UInt64, matched: Bool, protectingKeyPressCount: UInt32) {
         refresh()
         let current = policy.isCurrent(attempt)
-        if current, result.code == 0,
-           result.out.split(whereSeparator: \.isWhitespace).contains("OK") {
+        if current, matched {
             LockScreenPasswordDelivery.deliver(load: Self.loadUnlessRejected, target: {
                 guard self.policy.isCurrent(attempt), !self.systemSleeping, self.sessionCanScan,
                       FusionDisplay.hasAwakeScreen else { return nil }
                 return LockScreenDestination.current()
             }, canDeliver: {
-                guard let protectingKeyPressCount else { return true }
-                return Settings.shared.scanOnLockInput && LockScreenInput.keyPressCount == protectingKeyPressCount
+                LockScreenInput.keyPressCount == protectingKeyPressCount
             }, post: { data, pid in
-                // Stop typing the moment the screen is no longer locked. (Not the key counter:
-                // the typed chunks themselves may count as key presses.)
-                guard Self.postPassword(data, to: pid, canContinue: { LockScreenDestination.sessionIsEligible })
+                // Stop typing the moment the screen is no longer locked or the user types. (Keys
+                // posted to one process do not move the hardware counter.)
+                guard Self.postPassword(data, to: pid, canContinue: {
+                    LockScreenDestination.sessionIsEligible && LockScreenInput.keyPressCount == protectingKeyPressCount
+                })
                 else { return }
                 StalePasswordGuard.delivered { [weak self] in self?.policy.isLocked ?? false }
             })
@@ -543,18 +588,15 @@ final class LockScreenUnlockCoordinator {
                 down.postToPid(destination)
             }
             // The key is always released, even when the next check stops the typing.
-            CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: false)?
-                .postToPid(destination)
+            CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: false)?.postToPid(destination)
             for index in chunk.indices { chunk[index] = 0 }
             start = end
             usleep(4_000)
         }
         guard submit else { return true }
         guard canContinue() else { return false }
-        CGEvent(keyboardEventSource: source, virtualKey: 36, keyDown: true)?
-            .postToPid(destination)
-        CGEvent(keyboardEventSource: source, virtualKey: 36, keyDown: false)?
-            .postToPid(destination)
+        CGEvent(keyboardEventSource: source, virtualKey: 36, keyDown: true)?.postToPid(destination)
+        CGEvent(keyboardEventSource: source, virtualKey: 36, keyDown: false)?.postToPid(destination)
         return true
     }
 

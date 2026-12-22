@@ -204,6 +204,8 @@ enum PeerSigningKey {
                 self?.suspend()
                 self?.key = PeerSigningKey.rotate()
                 self?.enabled = false
+                // The seal still names the old key: approvals would all be refused.
+                if Self.sealRequiresPeer { HelperManager.shared.scheduleSeal() }
             }
         }
         configure()
@@ -216,6 +218,18 @@ enum PeerSigningKey {
         finish(false)
         account = nil
         status = enabled ? L("ui.paused") : L("ui.off")
+    }
+
+    /// Tries again later after a failure (a login item often starts before the network is up):
+    /// 15 s, doubling to 10 minutes. Any suspend or configure meanwhile replaces it.
+    private var retryDelay: TimeInterval = 15
+    private func retryLater() {
+        let token = generation, delay = retryDelay
+        retryDelay = min(delay * 2, 600)
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+            guard let self, token == self.generation, self.connection == nil else { return }
+            self.configure()
+        }
     }
 
     @objc func configure() {
@@ -251,6 +265,7 @@ enum PeerSigningKey {
                 guard token == generation, available, try await container.userRecordID() == user,
                       token == generation else { return }
                 account = user
+                retryDelay = 15
                 guard self.enabled else { status = L("ui.ready-local"); return }   // outgoing only
                 let server = try NWListener(using: Self.parameters(), on: Self.port)
                 server.newConnectionHandler = { [weak self] c in
@@ -264,7 +279,7 @@ enum PeerSigningKey {
                         guard let self, token == self.generation else { return }
                         switch state {
                         case .ready: self.status = L("ui.ready-local")
-                        case .failed: self.suspend(); self.status = L("ui.listener-unavailable")
+                        case .failed: self.suspend(); self.status = L("ui.listener-unavailable"); self.retryLater()
                         default: break
                         }
                     }
@@ -272,7 +287,7 @@ enum PeerSigningKey {
                 listener = server
                 server.start(queue: .main)
             } catch {
-                if token == generation { suspend(); status = L("ui.check-cloud-profile") }
+                if token == generation { suspend(); status = L("ui.check-cloud-profile"); retryLater() }
             }
         }
     }
@@ -315,6 +330,7 @@ enum PeerSigningKey {
     }
 
     func abortRequest() {
+        waitingNonce = nil
         if completion != nil { finish(false) }
     }
 
@@ -339,6 +355,8 @@ enum PeerSigningKey {
     /// The engine grants ~35 s for this step (VERIFY_LOCK included): at most 5 s to
     /// restart the peer stack, then PeerProof.lifetime (30 s) for the approval itself.
     private static let reconnectBudget: Double = 5
+    /// The request still waiting for the peer stack: withdrawn, it is never sent.
+    private var waitingNonce: Data?
 
     func request(nonce: Data, purpose requestedPurpose: PeerProof.Purpose = .sudo,
                  onStarted: (() -> Void)? = nil, _ reply: @escaping (Bool) -> Void) {
@@ -349,8 +367,11 @@ enum PeerSigningKey {
               requestedPurpose == .unlock ? (unlockAllowed && Self.sealedPeerKey != nil)
                 : ((required || Self.sealRequiresPeer) && LockScreenDestination.peerSessionActive),
               connection == nil else { reply(false); return }
+        waitingNonce = nonce
         whenConnected(within: Self.reconnectBudget) { [weak self] ready in
-            guard let self, ready, self.available, self.account != nil, self.connection == nil,
+            guard let self, self.waitingNonce == nonce else { reply(false); return }
+            self.waitingNonce = nil
+            guard ready, self.available, self.account != nil, self.connection == nil,
                   let ip = LocalSubnet.ipv4(self.address), let target = IPv4Address(self.address),
                   LocalSubnet.interfaces().values.contains(where: { $0.accepts(ip) }) else { reply(false); return }
             self.engineNonce = nonce
@@ -495,6 +516,7 @@ enum PeerSigningKey {
     /// The engine gave up on this request (scan cancelled or timed out): withdraw it, which
     /// closes the other Mac's prompt too.
     func cancel(nonce: Data) {
+        if waitingNonce == nonce { waitingNonce = nil }
         guard connection != nil, engineNonce == nonce, completion != nil else { return }
         finish(false)
     }
@@ -619,12 +641,21 @@ enum PeerSigningKey {
         // Approver side: answer another Mac's lock-screen request only when allowed here.
         if requestedPurpose == .unlock, !unlockEnabled { throw Failure.unavailable }
         let reason = String(format: L("ui.peer-reason"), Self.label(requestedPurpose), PeerProof.name(packet), host, PeerProof.code(packet))
+        // Read ahead for the other Mac's last byte: without a pending read, its hanging up (sudo
+        // interrupted) goes unnoticed and this prompt stays, holding the only connection.
+        let acknowledged = Task { @MainActor [weak self] () throws -> Bool in
+            guard let self else { return false }
+            do { return try await self.receive(1, c) == Data([1]) } catch {
+                if self.connection === c { self.finish(false) }
+                throw error
+            }
+        }
         guard try await auth.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason) else { throw Failure.unavailable }
         try await trusted(sender)
         _ = try check(c)
         guard PeerProof.fresh(packet), requestedPurpose != .unlock || unlockEnabled else { throw Failure.unavailable }
         try await send(PeerProof.approval(packet, by: key), c)
-        guard try await receive(1, c) == Data([1]) else { throw Failure.unavailable }
+        guard try await acknowledged.value else { throw Failure.unavailable }
     }
 }
 

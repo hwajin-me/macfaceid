@@ -73,7 +73,9 @@ final class Camera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
         session.addOutput(output)
     }
     func start() {
+        let began = ProcessInfo.processInfo.systemUptime
         session.startRunning()
+        let took = ProcessInfo.processInfo.systemUptime - began
         // After commitConfiguration: the preset has picked the real device format by now.
         let d = device
         let dimensions = CMVideoFormatDescriptionGetDimensions(d.activeFormat.formatDescription)
@@ -83,8 +85,8 @@ final class Camera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
             String(bytes: [24, 16, 8, 0].map { UInt8((subtype >> $0) & 0xFF) }, encoding: .ascii) ?? "?"
         Log.log(
             String(
-                format: "camera: %@ %dx%d %.0f fps %@ -> BGRA 640x480 (4:3 crop)%@", d.localizedName,
-                dimensions.width, dimensions.height, rate, fourCC, isVirtual ? " virtual" : ""))
+                format: "camera: %@ %dx%d %.0f fps %@ -> BGRA 640x480 (4:3 crop)%@ (start %.2fs)", d.localizedName,
+                dimensions.width, dimensions.height, rate, fourCC, isVirtual ? " virtual" : "", took))
     }
     func stop() {
         session.stopRunning()

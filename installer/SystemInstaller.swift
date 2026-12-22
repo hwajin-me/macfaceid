@@ -759,19 +759,49 @@ enum SystemInstaller {
 
         var backup = loadBackup(paths)
         var wrapped: [String] = []
+        // The shared rule itself is not in `rights` (only its delegators are): read it whenever a
+        // delegator is, or every delegator would be skipped as "shared admin rule is unavailable".
+        // An exact wrapper on it (an older build) already carries Face ID to every delegator.
+        let readsSharedRule = rights.contains(where: AuthorizationRules.sharedAdminRuleRights.contains)
+        var sharedDefinition: [String: Any]? = readsSharedRule ? rightDefinition(AuthorizationRules.sharedAdminRight) : nil
+        var sharedReady = AuthorizationRules.isExactWrapper(sharedDefinition, for: AuthorizationRules.sharedAdminRight)
         for right in rights {
             let current = rightDefinition(right)
-            switch AuthorizationRules.eligibility(right: right, definition: current) {
+            if sharedReady && AuthorizationRules.sharedRuleCovers(right, sharedDefinition: sharedDefinition) {
+                // A wrapper an earlier install gave it goes back to Apple's rule. Recover
+                // from the saved copy when the backup entry was lost, and verify before
+                // deleting the copy.
+                if AuthorizationRules.isWrapper(current, for: right) {
+                    let copyName = AuthorizationRules.originalName(for: right)
+                    guard let original = backup[right] ??
+                        rightDefinition(copyName).map(AuthorizationRules.storedOriginal) else {
+                        report.fail("could not restore \(right): original rule is missing")
+                        continue
+                    }
+                    guard setRight(right, original) == errAuthorizationSuccess,
+                          let restored = rightDefinition(right),
+                          !AuthorizationRules.isWrapper(restored, for: right),
+                          !AuthorizationRules.referencesFaceRight(restored) else {
+                        report.fail("could not restore \(right)")
+                        continue
+                    }
+                    removeRight(copyName)
+                }
+                backup.removeValue(forKey: right)
+                report.note("skipped \(right): Face ID comes through \(AuthorizationRules.sharedAdminRight)")
+                continue
+            }
+            switch AuthorizationRules.eligibility(right: right, definition: current,
+                                                  sharedDefinition: sharedDefinition) {
             case .alreadyWrapped:
                 wrapped.append(right)
             case .skip(let reason):
-                backup.removeValue(forKey: right)
+                // A modified wrapper still needs its original for uninstall.
+                if !AuthorizationRules.referencesFaceRight(current) { backup.removeValue(forKey: right) }
                 report.note("skipped \(right): \(reason)")
             case .wrap:
                 guard let current else { continue }
                 let original = AuthorizationRules.storedOriginal(current)
-                // The right is not wrapped now, so this is the current macOS definition
-                // (a system update may have changed it): that is what uninstall restores.
                 backup[right] = original
                 do { try saveBackup(backup, paths) } catch {
                     report.fail("could not save the authorization backup; \(right) left unchanged")
@@ -780,8 +810,6 @@ enum SystemInstaller {
                 let copyName = AuthorizationRules.originalName(for: right)
                 guard setRight(copyName, original) == errAuthorizationSuccess,
                       rightDefinition(copyName) != nil else {
-                    // macOS may protect a rule from changes; it then simply stays native
-                    // and is not Mugshot's to restore (nor reported as reset).
                     backup[right] = nil
                     try? saveBackup(backup, paths)
                     report.warn("\(right) cannot be changed on this Mac; left native")
@@ -790,11 +818,12 @@ enum SystemInstaller {
                 let status = setRight(right, AuthorizationRules.wrapperDefinition(for: right))
                 if status == errAuthorizationSuccess, AuthorizationRules.isWrapper(rightDefinition(right), for: right) {
                     wrapped.append(right)
+                    if right == AuthorizationRules.sharedAdminRight {
+                        sharedReady = true
+                        sharedDefinition = rightDefinition(right)
+                    }
                 } else {
-                    // e.g. -60005: authd refuses to modify this rule. Nothing changed for it,
-                    // so it keeps the native prompt; only a failed restore is an error.
-                    // A failed read is not proof that the wrapper is absent: only a
-                    // definition that reads back unwrapped lets the delegate copy go.
+                    if right == AuthorizationRules.sharedAdminRight { sharedReady = false }
                     let after = rightDefinition(right)
                     if let after, !AuthorizationRules.isWrapper(after, for: right) {
                         removeRight(copyName)

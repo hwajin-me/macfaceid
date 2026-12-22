@@ -25,6 +25,7 @@ final class Settings: ObservableObject {
 }
 enum Paths {
     static var helpersDir: String { "/nonexistent" }
+    static var supportDir: String { "/nonexistent" }
     static var childEnv: [String: String] { [:] }
 }
 enum Status { static var enrolled: Bool { false } }
@@ -33,12 +34,6 @@ enum LoginPasswordStore {
     static var isConfigured: Bool { false }
     static func load() -> Data? { nil }
 }
-enum Run {
-    static func faceid(_ args: [String], env: [String: String]) -> (code: Int32, out: String) {
-        (1, "FAIL")
-    }
-}
-
 @main
 struct PermissionTests {
     static func main() {

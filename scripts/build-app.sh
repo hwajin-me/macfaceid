@@ -110,6 +110,8 @@ swiftc -O -swift-version 5 \
   "$HERE/menubar/HelperManager.swift" \
   "$HERE/menubar/LoginPasswordStore.swift" \
   "$HERE/menubar/LockScreenUnlockCoordinator.swift" \
+  "$HERE/menubar/DialogSignals.swift" \
+  "$HERE/menubar/EngineRequest.swift" \
   "$HERE/menubar/SecurityDialogFace.swift" \
   "$HERE/menubar/LockScreenTriggerPolicy.swift" "$HERE/helpers/FusionDisplay.swift" \
   "$HERE/menubar/LockScreenSetup.swift" \

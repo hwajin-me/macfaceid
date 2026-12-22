@@ -25,6 +25,7 @@ import Sparkle
                     let line = String(decoding: self.events[..<end], as: UTF8.self)
                     self.events.removeSubrange(...end)
                     let fields = line.split(separator: " ")
+                    if fields == ["AUTHZ_DEFERRED"] { SecurityDialogFace.shared.noteAuthorizationDeferred(); continue }
                     if fields.count == 2, fields[0] == "PEER_CANCEL", let nonce = Data(base64Encoded: String(fields[1])) {
                         PeerApproval.shared.cancel(nonce: nonce)
                         continue
@@ -57,13 +58,30 @@ import Sparkle
 
     var isRunning: Bool { proc?.isRunning ?? false }
 
+    /// Two launchctl runs: once per launch, not at every engine restart.
+    private static var legacyRetired = false
+
+    /// No engine came up: reported like an exit, so the supervisor keeps trying with backoff.
+    private func failedToStart() {
+        output?.readabilityHandler = nil
+        output = nil
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.proc == nil else { return }
+            self.onExit?()
+        }
+    }
+
     func start() {
         guard RecognitionEnvironment.shared.allowed, !isRunning else { return }
-        do {
-            try LegacyAgentMigration.retire()
-        } catch {
-            NSLog("faceid: échec migration ancien service: \(error.localizedDescription)")
-            return
+        if !Self.legacyRetired {
+            do {
+                try LegacyAgentMigration.retire()
+                Self.legacyRetired = true
+            } catch {
+                NSLog("faceid: échec migration ancien service: \(error.localizedDescription)")
+                failedToStart()
+                return
+            }
         }
         let (exe, args) = Run.faceidCmd(["daemon"])
         let p = Process()
@@ -88,7 +106,10 @@ import Sparkle
             }
         }
         do { try p.run(); proc = p }
-        catch { NSLog("faceid: échec démarrage daemon: \(error)") }
+        catch {
+            NSLog("faceid: échec démarrage daemon: \(error)")
+            failedToStart()
+        }
     }
 
     func stop() {
@@ -671,7 +692,7 @@ struct MenuHeader: View {
         let delay = min(30, pow(2, Double(min(daemonFailures, 6) - 1)))
         pendingRestart?.cancel()
         let work = DispatchWorkItem { [weak self] in
-            guard let self, !self.daemon.isRunning else { return }
+            guard let self, !self.daemon.isRunning, RecognitionEnvironment.shared.allowed else { return }
             self.daemonStartedAt = Date()
             self.daemon.env = Settings.shared.env
             self.daemon.start()

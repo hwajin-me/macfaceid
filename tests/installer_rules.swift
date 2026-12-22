@@ -58,10 +58,58 @@ struct InstallerRuleTests {
             check(AuthorizationRules.eligibility(right: right, definition: admin) == .skip("protected right"),
                   "\(right) is never wrapped")
         }
-        for name in AuthorizationRules.defaultRights {
+        for name in AuthorizationRules.defaultRights where name != "com.apple.system-extensions.admin" {
             check(AuthorizationRules.eligibility(right: name, definition: admin) == .wrap,
                   "\(name) is not on the protected list")
         }
+        check(!AuthorizationRules.defaultRights.contains(AuthorizationRules.sharedAdminRight),
+              "shared rule is never a blanket caller of Face ID")
+        check(AuthorizationRules.legacyRights.contains(AuthorizationRules.sharedAdminRight),
+              "legacy shared-rule wrappers are still cleaned up")
+        check(AuthorizationRules.defaultRights.contains("com.apple.system-extensions.admin"),
+              "system extension approval is offered to Face ID")
+        let extensionRule: [String: Any] = ["class": "rule", "rule": ["authenticate-admin-nonshared"]]
+        check(AuthorizationRules.eligibility(right: "com.apple.system-extensions.admin",
+                                             definition: extensionRule) != .wrap,
+              "sole shared-admin delegate needs the shared rule present")
+        check(AuthorizationRules.eligibility(right: "com.apple.system-extensions.admin",
+                                             definition: extensionRule, sharedDefinition: admin) == .wrap,
+              "sole shared-admin delegate is wrapped when shared rule is eligible")
+        check(AuthorizationRules.eligibility(right: "authenticate-admin-nonshared", definition: admin) == .wrap,
+              "plain shared administrator rule is eligible")
+        check(AuthorizationRules.eligibility(right: "com.apple.system-extensions.admin",
+                                             definition: AuthorizationRules.wrapperDefinition(for: "com.apple.system-extensions.admin"),
+                                             sharedDefinition: admin) == .alreadyWrapped,
+              "a reinstall keeps the delegator's wrapper and its backup")
+        var nonshared = admin; nonshared["shared"] = false
+        check(AuthorizationRules.sharedRuleCovers("com.apple.system-extensions.admin", sharedDefinition: nonshared),
+              "a delegator is not wrapped again when the shared rule is")
+        check(AuthorizationRules.sharedRuleCovers("com.apple.system-extensions.admin",
+                                                  sharedDefinition: AuthorizationRules.wrapperDefinition(for: "authenticate-admin-nonshared")),
+              "a delegator is not wrapped again when the shared rule already is")
+        var sharedTrue = admin; sharedTrue["shared"] = true
+        check(AuthorizationRules.eligibility(right: "authenticate-admin-nonshared", definition: sharedTrue) != .wrap,
+              "shared credential rule stays native")
+        check(!AuthorizationRules.sharedRuleCovers("com.apple.system-extensions.admin", sharedDefinition: sharedTrue),
+              "a delegator keeps its own wrapper when the shared rule stays native")
+        var sharedPassword = admin; sharedPassword["password-only"] = true
+        check(AuthorizationRules.eligibility(right: "authenticate-admin-nonshared", definition: sharedPassword) != .wrap,
+              "password-only shared rule stays native")
+        check(AuthorizationRules.eligibility(right: "com.apple.system-extensions.admin",
+                                             definition: extensionRule, sharedDefinition: sharedPassword) != .wrap,
+              "dependent delegate stays native if shared rule needs password only")
+        var sharedExtract = admin; sharedExtract["extract-password"] = true
+        check(AuthorizationRules.eligibility(right: "authenticate-admin-nonshared", definition: sharedExtract) != .wrap,
+              "password-extracting shared rule stays native")
+        check(AuthorizationRules.eligibility(right: "com.apple.system-extensions.admin",
+                                             definition: extensionRule, sharedDefinition: sharedExtract) != .wrap,
+              "dependent delegate stays native if shared rule extracts password")
+        check(AuthorizationRules.eligibility(right: "com.apple.system-extensions.admin",
+                                             definition: ["class": "rule", "rule": ["authenticate-admin-nonshared"], "k-of-n": 2]) != .wrap,
+              "custom rule threshold stays native")
+        check(AuthorizationRules.eligibility(right: "com.apple.system-extensions.admin",
+                                             definition: ["class": "rule", "rule": ["authenticate-admin-nonshared", "is-root"]]) != .wrap,
+              "multi-delegate rule stays native")
         var extract = admin; extract["extract-password"] = true
         check(AuthorizationRules.eligibility(right: "system.preferences", definition: extract) != .wrap,
               "rules that extract the password stay native")

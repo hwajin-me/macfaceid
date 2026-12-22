@@ -33,6 +33,8 @@ enum Helpers {
         var bytes = Data()
         output.fileHandleForReading.readabilityHandler = { handle in
             let chunk = handle.availableData
+            // End of file: the handler would be called again and again until removed.
+            if chunk.isEmpty { handle.readabilityHandler = nil; return }
             lock.lock()
             if bytes.count < 65536 { bytes.append(chunk.prefix(65536 - bytes.count)) }
             lock.unlock()
@@ -77,6 +79,7 @@ final class DaemonHUD: DaemonHUDSession {
     private let process = Process(), input = Pipe(), output = Pipe(), lock = NSLock()
     private var buffer = Data(), stopped = false
     private var cancelValue = false
+    private var shown = ""
     var cancelled: Bool {
         lock.lock()
         defer { lock.unlock() }
@@ -90,6 +93,8 @@ final class DaemonHUD: DaemonHUDSession {
         process.standardError = FileHandle.nullDevice
         output.fileHandleForReading.readabilityHandler = { [weak self] handle in
             let bytes = handle.availableData
+            // The HUD is gone: without this the handler spins a core until the scan ends.
+            if bytes.isEmpty { handle.readabilityHandler = nil; return }
             guard let self = self else { return }
             self.lock.lock()
             defer { self.lock.unlock() }
@@ -110,6 +115,9 @@ final class DaemonHUD: DaemonHUDSession {
         }
     }
     func prompt(_ value: String) {
+        // Called per frame ("TURN" while the head is still): only changes are sent.
+        guard value != shown else { return }
+        shown = value
         try? input.fileHandleForWriting.write(contentsOf: Data((value + "\n").utf8))
     }
     func finish(_ value: String) {

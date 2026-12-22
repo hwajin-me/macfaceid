@@ -120,15 +120,17 @@ final class LockScreenSetupFlow: ObservableObject {
         guard running, !saving else { return }
         // Waiting for Retry: never re-prompt for the administrator password on a poll.
         if step == .seal { return }
+        // A @Published assignment redraws the sheet even when the value is unchanged: on a
+        // twice-a-second poll, only real changes are assigned.
         guard services.protectedInstall() else {
-            step = .reinstall
-            message = L("install.untrusted.detail")
+            if step != .reinstall { step = .reinstall }
+            let detail = L("install.untrusted.detail")
+            if message != detail { message = detail }
             return
         }
         if step == .reinstall { step = .camera; message = "" }
         if !services.cameraGranted() {
-            if step != .camera { message = ""; requestedAccessibility = false }
-            step = .camera
+            if step != .camera { message = ""; requestedAccessibility = false; step = .camera }
             guard !requestingCamera else { return }
             requestingCamera = true
             let expected = generation
@@ -143,8 +145,8 @@ final class LockScreenSetupFlow: ObservableObject {
         }
         requestingCamera = false
         if !services.canPostEvents() {
-            step = .accessibility
-            message = ""
+            if step != .accessibility { step = .accessibility }
+            if !message.isEmpty { message = "" }
             if !requestedAccessibility {
                 requestedAccessibility = true
                 services.requestEvents()

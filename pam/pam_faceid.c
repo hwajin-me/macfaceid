@@ -161,14 +161,6 @@ static int read_reply(int fd, int timeout_s) {
     return PAM_AUTHINFO_UNAVAIL;
 }
 
-/* Sequential: wait for the face verdict, then let PAM continue (screen saver, no terminal). */
-static int ask_daemon(const char *home, uid_t uid, int fast) {
-    int timeout_s = 0;
-    int fd = open_request(home, uid, fast, NULL, &timeout_s);
-    if (fd < 0) return PAM_AUTHINFO_UNAVAIL;
-    return read_reply(fd, timeout_s);
-}
-
 /* ---------- sudo: Face ID and the password at the same time ----------
  *
  * The scan runs while the password prompt is already on screen; whichever succeeds first
@@ -182,10 +174,73 @@ static int ask_daemon(const char *home, uid_t uid, int fast) {
 static volatile sig_atomic_t mugshot_signal = 0;
 static void mugshot_on_signal(int sig) { mugshot_signal = sig; }
 
+/* sudo blocks SIGINT and SIGQUIT around the PAM stack and lets them through only inside its own
+ * password prompt. A module that waits must do the same, or Ctrl-C does nothing. */
+enum { SIGNAL_COUNT = 7 };
+static const int mugshot_signals[SIGNAL_COUNT] = { SIGINT, SIGQUIT, SIGTERM, SIGHUP, SIGTSTP, SIGTTIN, SIGTTOU };
+typedef struct {
+    struct sigaction previous[SIGNAL_COUNT];
+    sigset_t handled, entry;   /* our signals; the caller's mask */
+} mugshot_signal_state;
+
+static void mugshot_signals_begin(mugshot_signal_state *state) {
+    struct sigaction handler;
+    memset(&handler, 0, sizeof(handler));
+    handler.sa_handler = mugshot_on_signal;
+    sigemptyset(&handler.sa_mask);
+    sigemptyset(&state->handled);
+    mugshot_signal = 0;
+    for (int i = 0; i < SIGNAL_COUNT; i++) {
+        sigaddset(&state->handled, mugshot_signals[i]);
+        sigaction(mugshot_signals[i], &handler, &state->previous[i]);
+    }
+    sigprocmask(SIG_UNBLOCK, &state->handled, &state->entry);
+}
+
+/* Call with the handled signals blocked. Returns whether one arrived; it is raised again and
+ * stays pending until the caller's mask lets it through: sudo's own handler (or the default)
+ * then sees it. */
+static bool mugshot_signals_end(const mugshot_signal_state *state) {
+    int sig = mugshot_signal;
+    mugshot_signal = 0;
+    for (int i = 0; i < SIGNAL_COUNT; i++) sigaction(mugshot_signals[i], &state->previous[i], NULL);
+    if (sig) raise(sig);
+    sigprocmask(SIG_SETMASK, &state->entry, NULL);
+    return sig != 0;
+}
+
+/* Sequential, for sudo: wait for the face verdict alone, but give up at once on Ctrl-C. */
+static int wait_reply(int fd, int timeout_s) {
+    mugshot_signal_state signals;
+    mugshot_signals_begin(&signals);
+    int result = PAM_AUTHINFO_UNAVAIL;
+    struct timespec start, now;
+    clock_gettime(CLOCK_MONOTONIC, &start);
+    while (!mugshot_signal && fd < FD_SETSIZE) {
+        clock_gettime(CLOCK_MONOTONIC, &now);
+        if (now.tv_sec - start.tv_sec >= timeout_s) {
+            FACEID_FAIL("daemon did not answer within %ds; falling back to password", timeout_s);
+            break;
+        }
+        fd_set readable;
+        FD_ZERO(&readable);
+        FD_SET(fd, &readable);
+        struct timeval tick = { 0, 250000 };
+        int ready = select(fd + 1, &readable, NULL, NULL, &tick);
+        if (ready < 0 && errno != EINTR) break;
+        if (ready > 0) { result = read_reply(fd, timeout_s); fd = -1; break; }
+    }
+    if (fd >= 0) close(fd);   /* the engine sees the disconnect and stops the scan */
+    sigprocmask(SIG_BLOCK, &signals.handled, NULL);
+    return mugshot_signals_end(&signals) ? PAM_AUTHINFO_UNAVAIL : result;
+}
+
 static bool mugshot_od_verify(const char *user, const char *password) {
     bool ok = false;
     CFStringRef name = CFStringCreateWithCString(kCFAllocatorDefault, user, kCFStringEncodingUTF8);
-    CFStringRef secret = CFStringCreateWithCString(kCFAllocatorDefault, password, kCFStringEncodingUTF8);
+    /* Not copied: the caller wipes its buffer, a copy would stay behind in freed memory. */
+    CFStringRef secret = CFStringCreateWithCStringNoCopy(kCFAllocatorDefault, password,
+                                                         kCFStringEncodingUTF8, kCFAllocatorNull);
     ODNodeRef node = ODNodeCreateWithNodeType(kCFAllocatorDefault, kODSessionDefault,
                                               kODNodeTypeAuthentication, NULL);
     if (name && secret && node) {
@@ -232,25 +287,16 @@ static void mugshot_restore_tty(int tty, const struct termios *saved, int when) 
 
 static int concurrent_sudo(const char *user, int fd, int timeout_s, bool touchid_allowed) {
     int tty = open("/dev/tty", O_RDWR | O_NOCTTY | O_CLOEXEC);
-    if (tty < 0) return read_reply(fd, timeout_s);
+    if (tty < 0) return wait_reply(fd, timeout_s);
     struct termios saved, quiet;
-    if (tcgetattr(tty, &saved) != 0) { close(tty); return read_reply(fd, timeout_s); }
+    if (tcgetattr(tty, &saved) != 0) { close(tty); return wait_reply(fd, timeout_s); }
     quiet = saved;
     quiet.c_lflag &= ~(tcflag_t)(ECHO | ECHONL);
     quiet.c_lflag |= ICANON;
 
     /* Ctrl-C and friends: put the terminal back first, then let sudo handle the signal. */
-    enum { SIGNAL_COUNT = 7 };
-    const int sigs[SIGNAL_COUNT] = { SIGINT, SIGQUIT, SIGTERM, SIGHUP, SIGTSTP, SIGTTIN, SIGTTOU };
-    struct sigaction previous[SIGNAL_COUNT], handler;
-    sigset_t blocked, unblocked;
-    sigemptyset(&blocked);
-    for (int i = 0; i < SIGNAL_COUNT; i++) sigaddset(&blocked, sigs[i]);
-    memset(&handler, 0, sizeof(handler));
-    handler.sa_handler = mugshot_on_signal;
-    sigemptyset(&handler.sa_mask);
-    mugshot_signal = 0;
-    for (int i = 0; i < SIGNAL_COUNT; i++) sigaction(sigs[i], &handler, &previous[i]);
+    mugshot_signal_state signals;
+    mugshot_signals_begin(&signals);
 
     const bool touchid_next = touchid_allowed && mugshot_touchid_next();
     int result = PAM_AUTHINFO_UNAVAIL;
@@ -324,16 +370,11 @@ static int concurrent_sudo(const char *user, int fd, int timeout_s, bool touchid
 
 restore:
     memset_s(line, sizeof(line), 0, sizeof(line));
-    sigprocmask(SIG_BLOCK, &blocked, &unblocked);
+    sigprocmask(SIG_BLOCK, &signals.handled, NULL);
     mugshot_restore_tty(tty, &saved, restore_mode);
     close(tty);
     if (fd >= 0) close(fd);   /* the engine sees the disconnect and stops the scan */
-    int sig = mugshot_signal;
-    mugshot_signal = 0;
-    for (int i = 0; i < SIGNAL_COUNT; i++) sigaction(sigs[i], &previous[i], NULL);
-    if (sig) raise(sig);       /* pending until unblocked: sudo's own handler (or default) sees it */
-    sigprocmask(SIG_SETMASK, &unblocked, NULL);
-    return sig ? PAM_AUTHINFO_UNAVAIL : result;
+    return mugshot_signals_end(&signals) ? PAM_AUTHINFO_UNAVAIL : result;
 }
 
 /* The caller's audit session, set by the kernel and launchd: sshd starts a remote one without
@@ -455,14 +496,26 @@ PAM_EXTERN int pam_sm_authenticate(pam_handle_t *pamh, int flags,
             return PAM_SUCCESS;
         if (mode != SUDO_FACE_FIRST && tty) {
             /* sudo in a terminal: scan and password prompt together. Touch ID already had
-             * its turn when it went first, so it is not offered again after the scan. */
+             * its turn when it went first, so the scan does not hand over to it (an empty or
+             * wrong line still runs the rest of the stack, pam_tid included if configured). */
             int timeout_s = 0;
             int fd = open_request(pw->pw_dir, pw->pw_uid, 0, NULL, &timeout_s);
             if (fd < 0) return PAM_AUTHINFO_UNAVAIL;
             return concurrent_sudo(user, fd, timeout_s, mode != SUDO_TOUCHID_FIRST);
         }
     }
-    return ask_daemon(pw->pw_dir, pw->pw_uid, fast);
+    if (fast) {
+        /* A password already typed at the lock screen is checked right away, not after a scan. */
+        const void *typed = NULL;
+        if (pam_get_item(pamh, PAM_AUTHTOK, &typed) == PAM_SUCCESS && typed && *(const char *)typed) {
+            FACEID_INFO("a password was typed; no scan");
+            return PAM_AUTHINFO_UNAVAIL;
+        }
+    }
+    int timeout_s = 0;
+    int fd = open_request(pw->pw_dir, pw->pw_uid, fast, NULL, &timeout_s);
+    if (fd < 0) return PAM_AUTHINFO_UNAVAIL;
+    return fast ? read_reply(fd, timeout_s) : wait_reply(fd, timeout_s);
 }
 
 PAM_EXTERN int pam_sm_setcred(pam_handle_t *pamh, int flags,

@@ -113,7 +113,8 @@ extension Daemon {
                 capture: { try NativeDaemonCapture(policy: $0, privileged: $1) },
                 turn: Parallax.turn,
                 peer: { gate.approve(key: $0, purpose: $1, budget: $2) },
-                helperDirectory: Config.paths.helpersDirectory))
+                helperDirectory: Config.paths.helpersDirectory,
+                afterAnswer: { work in DispatchQueue.global(qos: .userInitiated).async(execute: work) }))
     }
 }
 

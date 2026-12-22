@@ -264,7 +264,7 @@ final class Settings: ObservableObject {
         dialogMode = Self.dialogModeStored
         sudoMode = d.string(forKey: "faceid.sudoMode") ?? "together"
         dialogKeychain = d.object(forKey: "faceid.dialogKeychain") as? Bool ?? true
-        dialogGrace = d.object(forKey: "faceid.dialogGrace") as? Double ?? 3
+        dialogGrace = d.object(forKey: "faceid.dialogGrace") as? Double ?? 0
         autofillSystem = d.object(forKey: "faceid.autofillSystem") as? Bool ?? true
         lockScreenShortcut = d.data(forKey: "faceid.lockScreenShortcut")
             .flatMap { try? JSONDecoder().decode(LockScreenShortcut.self, from: $0) } ?? .defaultShortcut

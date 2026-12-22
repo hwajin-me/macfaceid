@@ -67,7 +67,9 @@ struct DaemonDependencies {
     var dialogMode: () -> String = { ProcessInfo.processInfo.environment["FACEID_DIALOG_MODE"] ?? "together" }
     /// sudo prompt order: together, face-first, touchid-first or off. Order only, never access.
     var sudoMode: () -> String = { ProcessInfo.processInfo.environment["FACEID_SUDO_MODE"] ?? "together" }
-
+    /// Work left once the answer is known (closing the camera, the HUD's last animation). The
+    /// engine runs it off the request, so the answer leaves at once; in place by default.
+    var afterAnswer: (@escaping () -> Void) -> Void = { $0() }
 }
 final class Daemon {
     let dependencies: DaemonDependencies
@@ -96,6 +98,9 @@ final class Daemon {
         }
         if verb == "VERIFY_AUTHZ" && euid == 0 && dependencies.dialogFace() {
             Log.log("authorization: deferred to the dialog scan")
+            // Tells the app that the SecurityAgent window about to open is this administrator
+            // dialog, for when its Accessibility tree shows nothing.
+            PeerGate.line("AUTHZ_DEFERRED")
             return "FAIL deferred"
         }
         // Only this user's own app asks on behalf of a dialog; root never does.
@@ -172,7 +177,20 @@ final class Daemon {
             return "ERR camera-busy"
         }
         var cameraReleased = false
-        defer { if !cameraReleased { verification.signal() } }
+        var openCamera: DaemonCapture?
+        // The answer never waits for this: stopping the camera takes a few hundred milliseconds
+        // and the HUD about a second, enough to push a late match past its deadline.
+        defer {
+            let camera = openCamera, held = !cameraReleased, verification = self.verification
+            if camera == nil {
+                if held { verification.signal() }
+            } else {
+                dependencies.afterAnswer {
+                    camera?.close()
+                    if held { verification.signal() }
+                }
+            }
+        }
         let hud =
             (privileged || Config.hudEnabled)
             ? dependencies.hud(
@@ -181,8 +199,14 @@ final class Daemon {
         var finalPrompt = "FAIL"
         var learning: (() -> Void)?
         defer {
-            hud?.finish(finalPrompt)
-            if !privileged && !budget.cancelled { learning?() }
+            // Decided now: the request's socket is closed by the time this runs.
+            let last = finalPrompt, learn = !privileged && !budget.cancelled ? learning : nil
+            if hud != nil || learn != nil {
+                dependencies.afterAnswer {
+                    hud?.finish(last)
+                    learn?()
+                }
+            }
         }
         if policy.liveness { hud?.prompt("TURN") }
         let capture: DaemonCapture
@@ -190,7 +214,7 @@ final class Daemon {
             reason = "camera-unavailable"
             return "ERR camera-unavailable"
         }
-        defer { capture.close() }
+        openCamera = capture
         var start = ProcessInfo.processInfo.systemUptime
         let end = scanEnd
         var baseline: ParallaxSample?

@@ -52,6 +52,7 @@ enum UnixSocket {
 final class DaemonServer {
     let daemon: Daemon
     private let slots = DispatchSemaphore(value: 8)
+    private var parentWatch: DispatchSourceProcess?
     init(daemon: Daemon) { self.daemon = daemon }
     func handle(_ fd: Int32) {
         var noSignal: Int32 = 1
@@ -121,15 +122,29 @@ final class DaemonServer {
         // own: leave with the parent. A scan in progress ends with EOF and macOS shows its prompt.
         let parent = getppid()
         if parent != 1 {
-            Thread.detachNewThread {
-                while getppid() == parent { sleep(1) }
+            let leave: @Sendable () -> Void = {
                 Log.log("parent exited; engine stopping")
                 exit(0)
+            }
+            // Told by the kernel, not by waking every second; the slow check is only a net.
+            let source = DispatchSource.makeProcessSource(identifier: parent, eventMask: .exit, queue: .global())
+            source.setEventHandler(handler: leave)
+            source.resume()
+            parentWatch = source
+            Thread.detachNewThread {
+                while getppid() == parent { sleep(30) }
+                leave()
             }
         }
         while true {
             let client = accept(fd, nil, nil)
-            if client >= 0 { handle(client) } else if errno != EINTR { return 1 }
+            if client >= 0 { handle(client); continue }
+            switch errno {
+            case EINTR, ECONNABORTED: continue
+            // Out of descriptors for a moment: not a reason to drop every scan in progress.
+            case EMFILE, ENFILE: usleep(100_000)
+            default: return 1
+            }
         }
     }
 }

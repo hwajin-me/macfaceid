@@ -28,6 +28,9 @@ enum LoginPasswordStore {
         }
     }
 
+    /// Moves on every save or delete, for callers that remember `isConfigured`.
+    private(set) static var changes = 0
+
     static var isConfigured: Bool {
         // Metadata alone can succeed after a signing-identity migration even when
         // the old item's ACL prevents retrieval at the lock screen.
@@ -42,8 +45,6 @@ enum LoginPasswordStore {
 
     static func verifyAndSave(_ password: String) throws {
         guard !password.isEmpty else { throw StoreError.empty }
-        defer { UserDefaults.standard.removeObject(forKey: "faceid.lockPasswordRejected") }
-
         do {
             let node = try ODNode(session: ODSession.default(), type: UInt32(kODNodeTypeLocalNodes))
             let record = try node.record(
@@ -58,6 +59,7 @@ enum LoginPasswordStore {
 
         let data = Data(password.utf8)
         delete()
+        defer { changes &+= 1 }
         var query = dataProtectionQuery
         query[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
         query[kSecValueData as String] = data
@@ -73,6 +75,8 @@ enum LoginPasswordStore {
             status = SecItemAdd(fallback as CFDictionary, nil)
         }
         guard status == errSecSuccess else { throw StoreError.keychain(status) }
+        // Only a verified password that was stored lifts the pause after rejected attempts.
+        UserDefaults.standard.removeObject(forKey: "faceid.lockPasswordRejected")
     }
 
     static func load() -> Data? {
@@ -97,6 +101,7 @@ enum LoginPasswordStore {
 
     @discardableResult
     static func delete() -> Bool {
+        changes &+= 1
         let protectedStatus = SecItemDelete(dataProtectionQuery as CFDictionary)
         let legacyStatus = SecItemDelete(legacyQuery as CFDictionary)
         return [protectedStatus, legacyStatus].allSatisfy {

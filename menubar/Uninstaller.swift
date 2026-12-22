@@ -116,6 +116,7 @@ enum Uninstaller {
         "system.preferences.network", "system.preferences.printing", "system.preferences.sharing",
         "system.preferences.softwareupdate", "system.preferences.startupdisk", "system.preferences.timemachine",
         "system.privilege.admin", "system.install.software", "authenticate-admin-nonshared",
+        "com.apple.system-extensions.admin",
         "com.apple.desktopservices", "com.apple.ServiceManagement.blesshelper",
         "com.apple.backgroundtaskmanagement.manage-daemons", "system.keychain.modify",
         "system.preferences.accessibility", "system.preferences.parental-controls",

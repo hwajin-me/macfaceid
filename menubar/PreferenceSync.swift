@@ -17,14 +17,16 @@ final class PreferenceSync: ObservableObject {
     private var previous: PortablePreferences?
     private var timer: Timer?
     private var busy = false
+    /// The shared file's modification date when it was last reconciled.
+    private var stamp: Date?
     private var generation = 0
     var applied: (() -> Void)?
 
     func start() {
         guard timer == nil else { return }
         poll()
-        timer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in self?.poll() }
-        timer?.tolerance = 2
+        timer = Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { [weak self] _ in self?.poll() }
+        timer?.tolerance = 5
     }
 
     private var snapshot: PortablePreferences {
@@ -36,7 +38,7 @@ final class PreferenceSync: ObservableObject {
     private func poll() {
         guard enabled, !busy else { return }
         busy = true
-        let local = snapshot, baseline = previous, generation = self.generation
+        let local = snapshot, baseline = previous, generation = self.generation, known = stamp
         DispatchQueue.global(qos: .utility).async {
             let result = Result {
                 let fm = FileManager.default
@@ -45,16 +47,26 @@ final class PreferenceSync: ObservableObject {
                     throw CocoaError(.fileNoSuchFile)
                 }
                 let folder = drive.appendingPathComponent("Mugshot")
-                try fm.createDirectory(at: folder, withIntermediateDirectories: true)
                 let url = folder.appendingPathComponent("Preferences-v1.json")
-                return try Self.reconcile(url: url, local: local, previous: baseline)
+                // Nothing changed here or in iCloud since the last pass: no file coordination
+                // (the costly part, a round trip to the file provider) every few seconds.
+                let before = Self.modified(url)
+                if let baseline, baseline == local, before != nil, before == known, Self.settled(url) {
+                    return (baseline, before)
+                }
+                if before == nil { try fm.createDirectory(at: folder, withIntermediateDirectories: true) }
+                let merged = try Self.reconcile(url: url, local: local, previous: baseline)
+                // The date read before: a write from another Mac landing meanwhile changes it, so
+                // the next pass reconciles again (our own write costs one extra pass).
+                return (merged, before)
             }
             DispatchQueue.main.async {
                 self.busy = false
                 guard self.enabled, self.generation == generation, self.snapshot == local else { return }
                 switch result {
-                case .success(let preferences):
+                case .success(let (preferences, modified)):
                     self.previous = preferences
+                    self.stamp = modified
                     if preferences != local {
                         let s = Settings.shared
                         s.modal = preferences.modal
@@ -68,6 +80,19 @@ final class PreferenceSync: ObservableObject {
                 }
             }
         }
+    }
+
+    static func modified(_ url: URL) -> Date? {
+        try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+    }
+
+    /// Downloaded and without conflicts: only then may a pass skip coordination (which also
+    /// starts the download and reports the conflict).
+    static func settled(_ url: URL) -> Bool {
+        guard let values = try? url.resourceValues(forKeys: [.ubiquitousItemDownloadingStatusKey,
+                                                             .ubiquitousItemHasUnresolvedConflictsKey]) else { return false }
+        return values.ubiquitousItemHasUnresolvedConflicts != true
+            && (values.ubiquitousItemDownloadingStatus.map { $0 == .current } ?? true)
     }
 
     static func reconcile(url: URL, local: PortablePreferences, previous: PortablePreferences?) throws -> PortablePreferences {

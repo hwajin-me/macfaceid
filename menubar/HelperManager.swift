@@ -57,6 +57,8 @@ final class HelperManager: ObservableObject {
     }
 
     func refreshSealState() {
+        guard Thread.isMainThread else { DispatchQueue.main.async { self.refreshSealState() }; return }
+        let ownKey = MainActor.assumeIsolated { PeerApproval.shared.ownPublicKey }
         let needed = sealNeeded
         var stale = false
         var failure: String?
@@ -75,7 +77,10 @@ final class HelperManager: ObservableObject {
                 entry["liveness"] as? Bool != Settings.shared.parallax ||
                 entry["camera"] as? String != camera ||
                 entry["peerRequired"] as? Bool != UserDefaults.standard.bool(forKey: "peer.required") ||
-                (entry["minThreshold"] as? Double).map { abs(configured - $0) > 0.005 } != false
+                (entry["minThreshold"] as? Double).map { abs(configured - $0) > 0.005 } != false ||
+                // The engine refuses every approval made with another key than the sealed one.
+                (entry["peerRequired"] as? Bool == true
+                    && entry["requesterKey"] as? String != ownKey)
             // The engine treats a peer requirement without a paired key as unsealed.
             if entry["peerRequired"] as? Bool == true && entry["peerKey"] as? String == nil {
                 failure = L("seal.peer.missing")

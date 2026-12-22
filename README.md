@@ -58,8 +58,11 @@ hover/input triggers sync. Camera, sensitivity,
 environment rules, unlock consent and passwords stay local. Face data uses a separate encrypted manual sync.
 
 Use this build for interactive sudo through the installed PAM module and optional
-unlock of a logged-in session. Keychain, Apple Pay and other apps’ system
-authentication dialogs continue to use macOS authentication.
+unlock of a logged-in session. Administrator dialogs, including system extension
+approval prompts in System Settings, can use Face ID while macOS still checks
+the declared authorization rules. Login-keychain password dialogs are filled with
+the stored login password after a Face ID match (macOS still checks it); Apple Pay
+and other apps’ own authentication dialogs continue to use macOS authentication.
 
 ## Your face, your Mac
 
@@ -228,7 +231,11 @@ In the main window, you can:
   - If your sudoers grants `NOPASSWD`, sudo never asks and Face ID never runs.
 - **Covered:** sudo in a local Terminal session, the screen-saver unlock, and administrator
   prompts (System Settings panes, installers, Finder changes in protected folders, Login Items,
-  privileged helpers, VPN and content filters, Font Book, System keychain changes).
+  privileged helpers, VPN and content filters, Font Book, System keychain changes, and system
+  extension approvals in System Settings and shared administrator authentication rules when
+  those rights are plain administrator checks).
+- True kernel-only gates that do not route through Authorization Services keep their native
+  macOS behavior; the supported Face ID integration is the Authorization Plugin path.
 - **Not covered:** the login window and FileVault, sudo over SSH or without a terminal, and
   keychains whose password differs from the login password.
 - **Anti-spoofing:** with liveness on (the sealed default), two passive cues refuse a scan

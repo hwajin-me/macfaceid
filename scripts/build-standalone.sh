@@ -44,7 +44,7 @@ mkdir -p "$APP/Contents/MacOS" "$RES"
 swiftc -O -swift-version 5 -target "$MUGSHOT_SWIFT_TARGET" -o "$APP/Contents/MacOS/Mugshot" \
   menubar/Branding.swift menubar/MugshotArtwork.swift menubar/Onboarding.swift menubar/EnrollmentStream.swift \
   menubar/FaceArchive.swift menubar/FaceLibraryView.swift menubar/SettingsView.swift menubar/SetupFlow.swift menubar/SetupSheet.swift menubar/Uninstaller.swift \
-  menubar/HelperManager.swift menubar/LoginPasswordStore.swift menubar/LockScreenUnlockCoordinator.swift menubar/SecurityDialogFace.swift menubar/LockScreenSetup.swift \
+  menubar/HelperManager.swift menubar/LoginPasswordStore.swift menubar/LockScreenUnlockCoordinator.swift menubar/DialogSignals.swift menubar/EngineRequest.swift menubar/SecurityDialogFace.swift menubar/LockScreenSetup.swift \
   menubar/LockScreenTriggerPolicy.swift menubar/LockScreenDisplaysView.swift helpers/FusionDisplay.swift \
   menubar/LegacyAgentMigration.swift \
   helpertool/HelperProtocol.swift menubar/RecognitionPolicy.swift menubar/RecognitionEnvironment.swift menubar/PreferenceSync.swift menubar/PeerProof.swift menubar/PeerApproval.swift menubar/FaceIDApp.swift \

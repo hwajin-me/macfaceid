@@ -355,7 +355,7 @@ final class HUD: NSObject, NSApplicationDelegate {
             // Safety net only: outlive the engine's own scan budget (FACEID_TIMEOUT).
             let budget = Double(ProcessInfo.processInfo.environment["FACEID_TIMEOUT"] ?? "") ?? 8
             let lifetime = max(20, min(budget, 120) + 12)
-            DispatchQueue.main.asyncAfter(deadline: .now() + lifetime) { [weak self] in self?.quit() }
+            quit(after: lifetime)
         }
     }
 
@@ -917,6 +917,14 @@ final class HUD: NSObject, NSApplicationDelegate {
         dismiss()
     }
 
+    private var lifetimeEnd: DispatchWorkItem?
+    private func quit(after lifetime: TimeInterval) {
+        lifetimeEnd?.cancel()
+        let work = DispatchWorkItem { [weak self] in self?.quit() }
+        lifetimeEnd = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + lifetime, execute: work)
+    }
+
     // ---------- protocole du daemon (inchangé) ----------
     func command(_ line: String) {
         if standbyMode {
@@ -932,6 +940,7 @@ final class HUD: NSObject, NSApplicationDelegate {
         case "LOOK" where !done:
             setText(requestContext, detail: T("Look at camera", "Regardez la caméra"), color: .systemCyan)
         case "PEER" where !done:
+            quit(after: 45)   // a person decides on the other Mac: longer than the scan
             setText(requestContext, detail: T("Approve on your other Mac", "Approuvez sur votre autre Mac"), color: .systemCyan)
         case "MISMATCH": failed(T("No match", "Visage inconnu"), color: .systemRed)
         case "ATTENTION": failed(T("Check gaze", "Vérifiez le regard"), color: .systemCyan)
