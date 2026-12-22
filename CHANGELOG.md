@@ -89,6 +89,7 @@ All notable changes to this project are documented here. The format is based on
 - The engine restarts when a hung camera driver never gives the camera back, and a full log pipe no longer blocks it.
 - Lock screen: characters typed before a scan started are erased first, so the stored password is no longer added after them.
 - Release builds include the smart card (it was left out when the certificate was given by name), and stop if it cannot be built.
+- A signing certificate present in several keychains no longer stops the build.
 - The app waits for the old engine to exit before starting another.
 - An uninstall stops, instead of going on, when the smart card cannot be unpaired from the account.
 - Lock-screen unlock typed only the first 20 characters of longer login passwords.

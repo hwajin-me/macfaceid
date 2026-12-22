@@ -79,7 +79,8 @@ func externalIdentity() throws -> ([String: String], String?)? {
     if selected == "-" { try fail("Ad-hoc signing is disabled: use the persistent local certificate or an explicit signing identity") }
     var args = ["/usr/bin/security", "find-identity", "-v", "-p", "codesigning"]; let keychain = env["LOCAL_SIGN_KEYCHAIN"]; if let k = keychain, !k.isEmpty { args.append(k) }
     let found = matches("[0-9]+\\) ([A-Fa-f0-9]{40}) \"([^\"]+)\"", try run(args).out).filter { selected.lowercased() == $0[1].lowercased() || selected == $0[2] }
-    guard found.count == 1 else { try fail("LOCAL_SIGN_IDENTITY must name exactly one valid certificate") }; return (["fingerprint": found[0][1], "name": found[0][2]], keychain)
+    // The same certificate may sit in several keychains; only different ones are ambiguous.
+    guard Set(found.map { $0[1].uppercased() }).count == 1 else { try fail("LOCAL_SIGN_IDENTITY must name exactly one valid certificate") }; return (["fingerprint": found[0][1], "name": found[0][2]], keychain)
 }
 func sign(_ path: String, reference: String?, migration: Bool) throws {
     let app = URL(fileURLWithPath: path).resolvingSymlinksInPath().standardizedFileURL
