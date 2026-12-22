@@ -136,7 +136,6 @@ enum PeerSigningKey {
     private var purpose: PeerProof.Purpose = .sudo
     private var incomingRequest = false
     private var replay = PeerReplayCache()
-    private var requestTimes: [TimeInterval] = []
     private var approvalTimes: [TimeInterval] = []
     private var context: LAContext?
     private var statusPanel: NSPanel?

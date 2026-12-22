@@ -95,7 +95,7 @@ private final class SequenceCapture: DaemonCapture {
             let packet = body + (try requester.signature(for: Data("Mugshot.request.v2".utf8) + body))
             return (packet, try approver.signature(for: Data("Mugshot.approve.v2".utf8) + packet))
         }
-        let gate = PeerGate()
+        let gate = PeerGate(requesterKey: { requester.publicKey.rawRepresentation })
         let valid = try packet()
         func approve(_ gate: PeerGate, _ p: (Data, Data), key: Data? = nil, purpose: UInt8 = 1) -> Bool {
             gate.validate(
@@ -106,11 +106,13 @@ private final class SequenceCapture: DaemonCapture {
         check(!approve(gate, valid, purpose: 2), "wrong purpose")
         let old = try packet(expiry: Date().timeIntervalSince1970 - 60)
         check(!approve(gate, old), "expired")
+        check(!approve(PeerGate(requesterKey: { approver.publicKey.rawRepresentation }), valid), "wrong requester")
+        check(!approve(PeerGate(requesterKey: { nil }), valid), "missing requester pin")
         check(approve(gate, valid), "valid approval")
         check(!approve(gate, valid), "replay")
         var corrupt = valid.0
         corrupt[232] ^= 1
-        check(!approve(PeerGate(), (corrupt, valid.1)), "request signature")
+        check(!approve(PeerGate(requesterKey: { requester.publicKey.rawRepresentation }), (corrupt, valid.1)), "request signature")
         // Occupy all eight workers with incomplete commands, then check admission control.
         let server = DaemonServer(daemon: daemon)
         var clients = [Int32]()

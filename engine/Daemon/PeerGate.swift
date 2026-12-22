@@ -4,6 +4,28 @@ import Foundation
 import Security
 
 final class PeerGate {
+    private let requesterKey: () -> Data?
+    init(requesterKey: @escaping () -> Data? = PeerGate.sealedRequesterKey) {
+        self.requesterKey = requesterKey
+    }
+    /// The app owns the private key; privileged verification trusts only its root-sealed public key.
+    private static func sealedRequesterKey() -> Data? {
+        guard Config.paths.isProtectedInstall() else { return nil }
+        let fd = open(Seal.defaultPath.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
+        guard fd >= 0 else { return nil }
+        defer { close(fd) }
+        var info = stat()
+        guard fstat(fd, &info) == 0, info.st_uid == 0, info.st_mode & 0o022 == 0,
+              info.st_mode & S_IFMT == S_IFREG, info.st_size > 0, info.st_size <= 1024 * 1024 else { return nil }
+        var bytes = Data(count: Int(info.st_size))
+        let count = bytes.withUnsafeMutableBytes { Darwin.read(fd, $0.baseAddress, $0.count) }
+        guard count == bytes.count,
+              let plist = try? PropertyListSerialization.propertyList(from: bytes, format: nil) as? [String: Any],
+              let entry = plist[String(getuid())] as? [String: Any],
+              let encoded = entry["requesterKey"] as? String,
+              let key = Data(base64Encoded: encoded), key.count == 32 else { return nil }
+        return key
+    }
     private let lock = NSLock()
     private static let outputLock = NSLock()
     private var buffer = Data()
@@ -37,7 +59,7 @@ final class PeerGate {
         let expiry = packet[97..<105].reduce(UInt64(0)) { ($0 << 8) | UInt64($1) }
         guard Double(expiry) - now > -5, Double(expiry) - now <= 35 else { return false }
         let sender = Data(packet[64..<96])
-        guard sender != key,
+        guard sender == requesterKey(), sender != key,
             let requester = try? Curve25519.Signing.PublicKey(rawRepresentation: sender),
             let approver = try? Curve25519.Signing.PublicKey(rawRepresentation: key),
             requester.isValidSignature(

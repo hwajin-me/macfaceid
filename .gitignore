@@ -25,9 +25,8 @@ i18n/engine.json
 .DS_Store
 .claude/
 
-# --- Expérimental : déverrouillage écran (non supporté, cf. LOCK-SCREEN-PLAN.md) ---
-# Bloqué par macOS (SIP + restrictions Apple). Gardé en local, hors du dépôt public.
-authplugin/
+# Old local experiments (not part of the build). The authorization plug-in itself lives in
+# authplugin/ and is built by scripts/build-system-components.sh.
 scripts/build-authplugin.sh
 scripts/screensaver-*.sh
 scripts/pam-screensaver-*.sh

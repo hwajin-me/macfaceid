@@ -63,12 +63,13 @@ enum SystemInstaller {
     /// `peerKey`: nil keeps the sealed key, "" forgets it (like `camera`), otherwise a
     /// base64 Ed25519 public key. A peer requirement without a key would leave the
     /// engine unsealed, so it is refused here rather than written.
-    static func seal(uid: uid_t, threshold: Double, liveness: Bool, peerRequired: Bool, peerKey: String? = nil, camera: String? = nil, expectedSHA256: String? = nil, carryOver: Bool = false, report: InstallReport) {
+    static func seal(uid: uid_t, threshold: Double, liveness: Bool, peerRequired: Bool, peerKey: String? = nil, requesterKey: String? = nil, camera: String? = nil, expectedSHA256: String? = nil, carryOver: Bool = false, report: InstallReport) {
         sealQueue.sync {
             guard isRoot, uid != 0, threshold.isFinite, let pw = getpwuid(uid) else {
                 return report.fail("invalid seal user or threshold")
             }
             if let peerKey, !peerKey.isEmpty, !SealEntry.isValidPeerKey(peerKey) { return report.fail("invalid peer key") }
+            if let requesterKey, !SealEntry.isValidPeerKey(requesterKey) { return report.fail("invalid requester key") }
             let home = String(cString: pw.pointee.pw_dir)
             let fd = open(home + "/Library/Application Support/faceid/embeddings.npy", O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
             guard fd >= 0 else { return report.fail("cannot open enrollment") }
@@ -123,7 +124,7 @@ enum SystemInstaller {
                     entries = existing
                 }
                 let previous = entries[String(uid)] as? [String: Any] ?? [:]
-                let entry: [String: Any]
+                var entry: [String: Any]
                 do {
                     entry = try SealEntry.make(
                         sha256: SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined(),
@@ -133,6 +134,17 @@ enum SystemInstaller {
                     return report.fail(peerKeyMissing)
                 } catch {
                     return report.fail("invalid seal options")
+                }
+                let localKey = requesterKey ?? previous["requesterKey"] as? String
+                if let localKey, SealEntry.isValidPeerKey(localKey) { entry["requesterKey"] = localKey }
+                if peerRequired && entry["requesterKey"] == nil {
+                    // An upgrade keeps the seal (the engine refuses peer approvals until the
+                    // app reseals with its key); an explicit seal must name it.
+                    if carryOver {
+                        report.warn("peer approval stays off until the app reseals with this Mac's requester key")
+                    } else {
+                        return report.fail("peer approval requires this Mac's requester key; reseal with --requester-key")
+                    }
                 }
                 entries[String(uid)] = entry
                 let data = try PropertyListSerialization.data(fromPropertyList: entries, format: .xml, options: 0)
@@ -322,6 +334,35 @@ enum SystemInstaller {
         return (try? FileManager.default.copyItem(atPath: path, toPath: backup)) != nil
     }
 
+    /// Capture only this component's files; rollback never invokes another component's uninstall.
+    private struct FileSnapshot {
+        let path: String
+        let bytes: Data?
+        let attributes: [FileAttributeKey: Any]?
+        init(_ path: String) throws {
+            self.path = path
+            if FileManager.default.fileExists(atPath: path) {
+                attributes = try FileManager.default.attributesOfItem(atPath: path)
+                guard attributes?[.type] as? FileAttributeType == .typeRegular else {
+                    throw CocoaError(.fileReadUnsupportedScheme)
+                }
+                bytes = try Data(contentsOf: URL(fileURLWithPath: path))
+            } else { bytes = nil; attributes = nil }
+        }
+        func restore() throws {
+            let fm = FileManager.default
+            if let bytes {
+                if path.contains("/pam_faceid.so") || path.hasSuffix(".plist") {
+                    try bytes.write(to: URL(fileURLWithPath: path), options: .atomic)
+                } else {
+                    guard let text = String(data: bytes, encoding: .utf8) else { throw CocoaError(.fileReadCorruptFile) }
+                    try SystemInstaller.writeInPlace(text, to: path, mode: 0o644, makeWritable: true)
+                }
+                if let attributes { try fm.setAttributes(attributes.filter { [.posixPermissions, .ownerAccountID, .groupOwnerAccountID].contains($0.key) }, ofItemAtPath: path) }
+            } else if fm.fileExists(atPath: path) { try fm.removeItem(atPath: path) }
+        }
+    }
+
     // MARK: sudo + screensaver PAM
 
     static func installSudo(_ paths: InstallerPaths, report: InstallReport) {
@@ -329,9 +370,31 @@ enum SystemInstaller {
         guard isRegularFile(source) else { return report.fail("missing PAM module: \(source)") }
         let fm = FileManager.default
         let module = (paths.moduleDir as NSString).appendingPathComponent("pam_faceid.so")
+        let snapshots: [FileSnapshot]
+        do {
+            snapshots = try ([module] + ["sudo_local", "sudo", "screensaver", "sudo.bak-faceid", "screensaver.bak-faceid"].map {
+                (paths.pamDir as NSString).appendingPathComponent($0)
+            }).map { try FileSnapshot($0) }
+        } catch { return report.fail("cannot snapshot PAM installation: \(error)") }
+        var committed = false
+        var changed = false
+        defer {
+            if changed && !committed {
+                var profilesRestored = true
+                for snapshot in snapshots.reversed() {
+                    if snapshot.path == module && !profilesRestored {
+                        report.fail("PAM module kept because profile rollback failed")
+                        continue
+                    }
+                    do { try snapshot.restore() }
+                    catch { profilesRestored = false; report.fail("could not roll back \(snapshot.path): \(error)") }
+                }
+            }
+        }
         do {
             try prepareTrustedDirectory(paths.moduleDir)
             let staged = module + ".new"
+            defer { try? fm.removeItem(atPath: staged) }
             try? fm.removeItem(atPath: staged)
             try fm.copyItem(atPath: source, toPath: staged)
             // sudo loads this module as root. The check runs on the root-owned staged
@@ -344,6 +407,7 @@ enum SystemInstaller {
                 return report.fail("the PAM module is not signed with Mugshot's certificate")
             }
             guard rename(staged, module) == 0 else { throw POSIXError(.init(rawValue: errno) ?? .EIO) }
+            changed = true
         } catch {
             return report.fail("could not install \(module): \(error.localizedDescription)")
         }
@@ -369,10 +433,10 @@ enum SystemInstaller {
                     report.note("added the missing 'auth include sudo_local' to \(sudo)")
                 } catch {
                     try? writeInPlace(original, to: sudo, mode: 0o444, makeWritable: true)
-                    report.warn("could not add the include to \(sudo); restored the original")
+                    return report.warn("could not add the include to \(sudo); restored the original")
                 }
             } else if !PAMConfig.hasSudoLocalInclude(original) {
-                report.warn("\(sudo) has an unexpected layout; left untouched")
+                return report.warn("\(sudo) has an unexpected layout; left untouched")
             }
             // Older versions disabled Touch ID in the main profile with an exact marker.
             if let current = read(sudo), let restored = PAMConfig.restoreTouchID(current, onlyTouchID: true) {
@@ -382,8 +446,10 @@ enum SystemInstaller {
         }
 
         installScreensaverRule(paths, report: report)
+        guard report.ok else { return }
         report.note("sudo: Face ID enabled (password and Touch ID remain)")
         if Guard.anyHook(paths) { Guard.ensure(paths, report: report) }
+        committed = report.ok
     }
 
     private static func installScreensaverRule(_ paths: InstallerPaths, report: InstallReport) {
@@ -635,6 +701,41 @@ enum SystemInstaller {
     static func installAuthorization(_ paths: InstallerPaths, rights: [String] = AuthorizationRules.defaultRights,
                                      report: InstallReport) {
         guard isRoot else { return report.fail("run as root: sudo mugshotctl install --authorization") }
+        let names = Array(Set(rights + rights.map { AuthorizationRules.originalName(for: $0) }
+            + [AuthorizationRules.faceRight, AuthorizationRules.selftestRight]))
+        let originals = names.map { ($0, rightDefinition($0)) }
+        let backupSnapshot: FileSnapshot
+        do { backupSnapshot = try FileSnapshot(paths.backupFile.path) }
+        catch { return report.fail("cannot snapshot authorization backup: \(error)") }
+        let hadPlugin = FileManager.default.fileExists(atPath: paths.pluginBundle.path)
+        var committed = false
+        defer {
+            if !committed {
+                var restored = true
+                for (name, definition) in originals {
+                    if let definition {
+                        if setRight(name, definition) != errAuthorizationSuccess {
+                            report.fail("could not roll back \(name)"); restored = false
+                        }
+                    } else {
+                        removeRight(name)
+                        if rightDefinition(name) != nil {
+                            restored = false; report.fail("could not remove partial right \(name)")
+                        }
+                    }
+                }
+                do { try backupSnapshot.restore() }
+                catch { report.fail("could not roll back authorization backup: \(error)") }
+                let previous = paths.pluginBundle.path + ".previous"
+                if FileManager.default.fileExists(atPath: previous) {
+                    if renamex_np(previous, paths.pluginBundle.path, UInt32(RENAME_SWAP)) == 0 {
+                        try? FileManager.default.removeItem(atPath: previous)
+                    } else { report.fail("could not restore previous authorization plugin") }
+                } else if !hadPlugin && restored {
+                    try? FileManager.default.removeItem(at: paths.pluginBundle)
+                }
+            }
+        }
         guard installPluginBundle(paths, report: report) else { return }
 
         // Prove the plugin loads before any real right depends on it.
@@ -652,8 +753,6 @@ enum SystemInstaller {
             if !anyRightWrapped(paths) { try? FileManager.default.removeItem(at: paths.pluginBundle) }
             return report.fail("authorization plugin self-test failed (\(testStatus)); no right was changed")
         }
-        try? FileManager.default.removeItem(atPath: previous)
-
         guard setRight(AuthorizationRules.faceRight, AuthorizationRules.faceDefinition) == errAuthorizationSuccess else {
             return report.fail("could not register \(AuthorizationRules.faceRight)")
         }
@@ -715,8 +814,11 @@ enum SystemInstaller {
         }
         do { try saveBackup(backup, paths) }
         catch { report.fail("cannot save authorization backup: \(error)") }
+        guard report.ok else { return }
         report.note("authorization: Face ID offered for \(wrapped.count) administrator right(s)")
         if Guard.anyHook(paths) { Guard.ensure(paths, report: report) }
+        committed = report.ok
+        if committed { try? FileManager.default.removeItem(atPath: previous) }
     }
 
     static func uninstallAuthorization(_ paths: InstallerPaths, report: InstallReport) {

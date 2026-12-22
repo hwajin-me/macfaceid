@@ -51,7 +51,8 @@ import Darwin
    let f = try fixture(name); try write(f, "pam.d/screensaver", content)
    if readonly { try fm.setAttributes([.posixPermissions: 0o444], ofItemAtPath: f.appendingPathComponent("pam.d/screensaver").path) }
    _ = try ctlRun(f, action, expected: readonly ? 1 : 0); try check(try read(f, "pam.d/screensaver") == content)
-   if readonly { try check(try read(f, "pam.d/screensaver.bak-faceid") == content) }
+   // A failed install is rolled back whole: no backup of its own is left behind.
+   if readonly { try check(!fm.fileExists(atPath: f.appendingPathComponent("pam.d/screensaver.bak-faceid").path)) }
   }
   print("PASS package setup")
  }

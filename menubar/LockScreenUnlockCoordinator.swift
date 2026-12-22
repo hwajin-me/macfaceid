@@ -361,8 +361,9 @@ final class LockScreenUnlockCoordinator {
         // Nothing to poll while the Mac or every display sleeps (energy).
         guard policy.isLocked, !policy.isBusy, !systemSleeping, FusionDisplay.hasAwakeScreen,
               lockInputTrigger?.isWaiting == true, lockInputTimer == nil else { return }
-        let timer = Timer(timeInterval: 0.025, repeats: true) { [weak self] _ in self?.pollLockInput() }
-        timer.tolerance = 0.005
+        // 20 Hz: a key press still starts the scan within 50 ms, at half the wake-ups.
+        let timer = Timer(timeInterval: 0.05, repeats: true) { [weak self] _ in self?.pollLockInput() }
+        timer.tolerance = 0.01
         lockInputTimer = timer
         RunLoop.main.add(timer, forMode: .common)
     }

@@ -9,6 +9,11 @@ All notable changes to this project are documented here. The format is based on
 ## [1.4.3] - 2026-12-22
 
 ### Changed
+- Autofill sets the password field in one step when Apple's field allows it (verified by length), otherwise types it while the field keeps focus; it submits through the dialog's default button only when the full password is in place. The Touch ID panel's "Use Password" is pressed after the grace period, then filled.
+- Notarization: the release build checks for the Developer ID Installer certificate and the notary profile up front, prints the notary log on rejection, validates every staple, and `scripts/check-signatures.sh` requires a valid signature, hardened runtime, secure timestamp and one team on every Mach-O.
+- Peer-Mac approval only accepts the requester key sealed at enrollment; the helper serializes changes, and the installer rolls back a failed sudo or authorization install whole.
+- Settings changes restart the engine once (debounced) instead of on every sync; lock-screen input polling is lighter.
+- The authorization plug-in sources are now tracked, so a clean clone builds.
 - Anti-spoofing ignores a moving camera: the device cue measures scene motion (block matching outside the face) and only counts a frame that moves with the face against the scene.
 - A peer-Mac request is withdrawn when the scan that asked for it is cancelled or times out (PEER_CANCEL), so the other Mac stops asking.
 - Release signing covers the shipped gaze-check helper; unused helpers (camera-list, touchid-helper, auth-modal), scripts, assets, configuration knobs and 49 unused strings are removed.

@@ -51,6 +51,8 @@ import Sparkle
 
     private var proc: Process?
     var env: [String: String] = [:]
+    /// The paired-Mac requirement the running engine was started with.
+    private(set) var startedPeerRequired = false
     var onExit: (() -> Void)?
 
     var isRunning: Bool { proc?.isRunning ?? false }
@@ -75,6 +77,7 @@ import Sparkle
         e.merge(Paths.childEnv) { _, n in n }
         e.merge(env) { _, n in n }
         e["FACEID_PEER_REQUIRED"] = PeerApproval.shared.required ? "1" : "0"
+        startedPeerRequired = PeerApproval.shared.required
         attachApproval(p)
         p.environment = e
         p.terminationHandler = { [weak self] ended in
@@ -250,9 +253,17 @@ struct MenuHeader: View {
         LockScreenSetupFlow.installIsProtected = { InstallIntegrity.isProtected() }
         LockScreenUnlockCoordinator.peerStepRequired = { PeerApproval.sealRequiresPeer }
         PeerApproval.shared.start()
+        // The engine only trusts peer approvals for this Mac's own sealed key: a seal from before
+        // that pin (or for another key) is resealed once, with an administrator confirmation.
+        if PeerApproval.sealRequiresPeer,
+           HelperManager.sealEntry()?["requesterKey"] as? String != PeerApproval.shared.ownPublicKey {
+            HelperManager.shared.scheduleSeal()
+        }
         SecurityDialogFace.shared.start()
         environment.start()
-        PreferenceSync.shared.applied = { [weak self] in self?.restartDaemon() }
+        // iCloud can deliver several changes in a row, often ones that do not touch the engine:
+        // restart only when its environment changed, once the burst settles.
+        PreferenceSync.shared.applied = { [weak self] in self?.restartDaemonIfChanged() }
         PreferenceSync.shared.start()
         refresh()
 
@@ -635,6 +646,18 @@ struct MenuHeader: View {
         }
         pendingRestart = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.3, execute: work)
+    }
+
+    private var pendingSyncRestart: DispatchWorkItem?
+    func restartDaemonIfChanged() {
+        pendingSyncRestart?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, Settings.shared.env != self.daemon.env
+                    || PeerApproval.shared.required != self.daemon.startedPeerRequired else { return }
+            self.restartDaemon()
+        }
+        pendingSyncRestart = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2, execute: work)
     }
 
     /// Restarts a crashed engine with backoff (1, 2, 4 … 30 s). One that ran for a minute counts as

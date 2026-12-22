@@ -7,6 +7,8 @@ import Foundation
 public protocol MugshotHelperProtocol {
     func prepareSeal(withReply reply: @escaping (Bool, String) -> Void)
     func sealEnrollment(authorization: Data, threshold: Double, liveness: Bool, peerRequired: Bool, peerKey: String?, camera: String?, expectedSHA256: String, reply: @escaping (Bool, String) -> Void)
+    /// Seals this Mac's requester public key alongside the approver key.
+    func sealEnrollment(authorization: Data, threshold: Double, liveness: Bool, peerRequired: Bool, peerKey: String?, requesterKey: String?, camera: String?, expectedSHA256: String, reply: @escaping (Bool, String) -> Void)
     /// Installe le module PAM + écrit /etc/pam.d/sudo_local (exécuté en root).
     func enableSudo(authorization: Data, withReply reply: @escaping (Bool, String) -> Void)
     /// Retire l'intégration sudo (exécuté en root).
@@ -31,4 +33,4 @@ public protocol MugshotHelperProtocol {
 
 /// Nom du service mach + label du daemon (partagé app/helper).
 public let kMugshotHelperMachService = "us.myong.mugshot.Helper"
-public let kMugshotHelperVersion = "11"
+public let kMugshotHelperVersion = "12"

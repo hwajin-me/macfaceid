@@ -26,6 +26,7 @@ func resourcesDir() -> URL {
 final class HelperDelegate: NSObject, NSXPCListenerDelegate, MugshotHelperProtocol {
     // Auto-arrêt après inactivité : un process root ne doit pas traîner, ET ça permet
     // qu'un nouvel octroi TCC (Accès complet au disque) soit pris en compte au relancement.
+    private let stateQueue = DispatchQueue(label: "us.myong.mugshot.Helper.state")
     private let idleQueue = DispatchQueue(label: "us.myong.mugshot.Helper.idle")
     private var idleWork: DispatchWorkItem?
     /// Operations in flight: the idle exit must never interrupt an install.
@@ -62,15 +63,17 @@ final class HelperDelegate: NSObject, NSXPCListenerDelegate, MugshotHelperProtoc
     }
 
     /// Same compiled installer as `mugshotctl` and the package: no shell script.
-    private func perform(_ body: (InstallerPaths, InstallReport) -> Void, reply: @escaping (Bool, String) -> Void) {
+    private func perform(_ body: @escaping (InstallerPaths, InstallReport) -> Void, reply: @escaping (Bool, String) -> Void) {
         idleQueue.sync { busy += 1 }
-        defer {
-            idleQueue.sync { busy -= 1 }
-            resetIdle()
+        stateQueue.async {
+            defer {
+                self.idleQueue.sync { self.busy -= 1 }
+                self.resetIdle()
+            }
+            let report = InstallReport()
+            body(InstallerPaths(resources: resourcesDir()), report)
+            reply(report.ok, report.text)
         }
-        let report = InstallReport()
-        body(InstallerPaths(resources: resourcesDir()), report)
-        reply(report.ok, report.text)
     }
 
     /// sudo, screen lock and administrator prompts (authorization plugin).
@@ -81,6 +84,10 @@ final class HelperDelegate: NSObject, NSXPCListenerDelegate, MugshotHelperProtoc
     }
 
     func sealEnrollment(authorization: Data, threshold: Double, liveness: Bool, peerRequired: Bool, peerKey: String?, camera: String?, expectedSHA256: String, reply: @escaping (Bool, String) -> Void) {
+        sealEnrollment(authorization: authorization, threshold: threshold, liveness: liveness, peerRequired: peerRequired, peerKey: peerKey, requesterKey: nil, camera: camera, expectedSHA256: expectedSHA256, reply: reply)
+    }
+
+    func sealEnrollment(authorization: Data, threshold: Double, liveness: Bool, peerRequired: Bool, peerKey: String?, requesterKey: String?, camera: String?, expectedSHA256: String, reply: @escaping (Bool, String) -> Void) {
         guard let uid = NSXPCConnection.current()?.effectiveUserIdentifier else { reply(false, "missing caller"); return }
         perform({ _, report in
             guard authorization.count == MemoryLayout<AuthorizationExternalForm>.size else { return report.fail("invalid authorization") }
@@ -100,7 +107,7 @@ final class HelperDelegate: NSObject, NSXPCListenerDelegate, MugshotHelperProtoc
                 }
             }
             guard status == errAuthorizationSuccess else { return report.fail("seal authorization denied") }
-            SystemInstaller.seal(uid: uid, threshold: threshold, liveness: liveness, peerRequired: peerRequired, peerKey: peerKey, camera: camera, expectedSHA256: expectedSHA256, report: report)
+            SystemInstaller.seal(uid: uid, threshold: threshold, liveness: liveness, peerRequired: peerRequired, peerKey: peerKey, requesterKey: requesterKey, camera: camera, expectedSHA256: expectedSHA256, report: report)
         }, reply: reply)
     }
 
@@ -188,21 +195,24 @@ final class HelperDelegate: NSObject, NSXPCListenerDelegate, MugshotHelperProtoc
     /// règle PAM n'inclut, donc inerte même s'il survivait à un arrêt brutal.
     func checkAccess(withReply reply: @escaping (Bool, String) -> Void) {
         let probe = "/etc/pam.d/.mugshot-access-probe"
-        let fd = open(probe, O_WRONLY | O_CREAT | O_EXCL, 0o600)
-        if fd >= 0 {
-            close(fd)
-            unlink(probe)
-            reply(true, "write access to /etc/pam.d granted")
-            return
+        stateQueue.async {
+            var fd = open(probe, O_WRONLY | O_CREAT | O_EXCL, 0o600)
+            if fd < 0 && errno == EEXIST {
+                guard unlink(probe) == 0 else {
+                    reply(false, "cannot write to /etc/pam.d: \(String(cString: strerror(errno)))")
+                    return
+                }
+                fd = open(probe, O_WRONLY | O_CREAT | O_EXCL, 0o600)
+            }
+            if fd >= 0 {
+                close(fd)
+                if unlink(probe) == 0 {
+                    reply(true, "write access to /etc/pam.d granted")
+                    return
+                }
+            }
+            reply(false, "cannot write to /etc/pam.d: \(String(cString: strerror(errno)))")
         }
-        // EEXIST : un témoin traîne d'une exécution précédente — donc on avait le
-        // droit d'écrire. On le nettoie et on considère l'accès acquis.
-        if errno == EEXIST {
-            unlink(probe)
-            reply(true, "write access to /etc/pam.d granted")
-            return
-        }
-        reply(false, "cannot write to /etc/pam.d: \(String(cString: strerror(errno)))")
     }
 }
 

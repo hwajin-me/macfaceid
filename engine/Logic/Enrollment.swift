@@ -1,7 +1,6 @@
 import Foundation
 
 enum Enrollment {
-    static let sectors = 8
     static func facePosition(_ face: FaceRow, width: Int, height: Int) -> String {
         let f = face.values
         let side = Float(min(width, height))

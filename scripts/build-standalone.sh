@@ -125,6 +125,9 @@ if [ "${MUGSHOT_ALLOW_DEVELOPMENT_MIGRATION:-0}" = "1" ]; then
   SIGN_ARGS+=(--allow-development-migration)
 fi
 swift "$HERE/scripts/local-signing.swift" "${SIGN_ARGS[@]}"
+# Every Mach-O in the bundle must be signed with the hardened runtime (the release adds
+# timestamps and Developer ID on top): a forgotten binary fails here, not at notarization.
+bash "$HERE/scripts/check-signatures.sh" "$APP"
 
 SIZE=$(du -sh "$APP" | cut -f1)
 echo

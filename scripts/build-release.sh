@@ -34,6 +34,28 @@ DEV_ID="${DEV_ID:-$(security find-identity -v -p codesigning 2>/dev/null \
   | grep 'Developer ID Application' | head -1 | sed -E 's/.*"(.*)"/\1/')}"
 [ -n "$DEV_ID" ] || { echo "❌ Aucun certificat 'Developer ID Application'. Crée-le dans Xcode."; exit 1; }
 echo "Signature avec : $DEV_ID"
+# Preflight: everything notarization needs is checked before anything is built, so a
+# missing certificate or credential fails in seconds instead of after the build.
+if [ "${BUILD_PKG:-1}" != "0" ]; then
+  security find-identity -v 2>/dev/null | grep -q 'Developer ID Installer' \
+    || { echo "❌ No 'Developer ID Installer' certificate (Xcode › Settings › Accounts › Manage Certificates), or set BUILD_PKG=0."; exit 1; }
+fi
+xcrun notarytool history --keychain-profile "$NOTARY_PROFILE" >/dev/null 2>&1 \
+  || { echo "❌ No notarytool profile '$NOTARY_PROFILE': run xcrun notarytool store-credentials $NOTARY_PROFILE --apple-id <id> --team-id <team>."; exit 1; }
+
+# Submits a file, waits, and on anything but Accepted prints Apple's log and stops.
+notarize() {
+  local file="$1" out id status
+  out="$(xcrun notarytool submit "$file" --keychain-profile "$NOTARY_PROFILE" --wait --output-format json)" || true
+  id="$(plutil -extract id raw -o - - <<< "$out" 2>/dev/null || true)"
+  status="$(plutil -extract status raw -o - - <<< "$out" 2>/dev/null || true)"
+  echo "$(basename "$file"): ${status:-no answer} ${id:+($id)}"
+  if [ "$status" != "Accepted" ]; then
+    [ -n "$id" ] && xcrun notarytool log "$id" --keychain-profile "$NOTARY_PROFILE" || echo "$out"
+    echo "❌ Notarization of $(basename "$file") was not accepted" >&2
+    exit 1
+  fi
+}
 
 echo "══ 1  Assemblage de l'app autonome ══"
 LOCAL_SIGN_IDENTITY="$DEV_ID" MUGSHOT_ALLOW_DEVELOPMENT_MIGRATION=1 bash scripts/build-standalone.sh
@@ -78,6 +100,8 @@ fi
 echo "══ 3  Vérification ══"
 codesign --verify --deep --strict --verbose=2 "$APP" 2>&1 | tail -3
 swift "$HERE/scripts/bundle-permissions.swift" "$APP"
+# Every Mach-O, not only the ones listed above: one unsigned helper fails notarization.
+bash "$HERE/scripts/check-signatures.sh" "$APP" --release
 
 echo "══ 4  DMG ══"
 # Ship the /Applications symlink so the window shows the usual drag-to-install layout.
@@ -102,9 +126,9 @@ if [ "$BUILD_PKG" != "0" ]; then
 fi
 
 echo "══ 6  Notarisation (upload + attente Apple) ══"
-xcrun notarytool submit "$DMG" --keychain-profile "$NOTARY_PROFILE" --wait
+notarize "$DMG"
 if [ "$BUILD_PKG" != "0" ]; then
-  xcrun notarytool submit "$PKG" --keychain-profile "$NOTARY_PROFILE" --wait
+  notarize "$PKG"
 fi
 
 echo "══ 7  Staple ══"
@@ -116,6 +140,9 @@ xcrun stapler staple "$DMG"
 if [ "$BUILD_PKG" != "0" ]; then
   xcrun stapler staple "$PKG"
 fi
+for f in "$APP" "$DMG" $( [ "$BUILD_PKG" != "0" ] && echo "$PKG" ); do
+  xcrun stapler validate "$f" >/dev/null || { echo "❌ No valid ticket stapled to $f" >&2; exit 1; }
+done
 
 echo "══ 8  Vérification Gatekeeper ══"
 # Ce que verra quelqu'un qui télécharge : l'app doit être notarisée, l'image et le

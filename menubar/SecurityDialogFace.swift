@@ -23,7 +23,9 @@ import Security
 final class SecurityDialogFace {
     static let shared = SecurityDialogFace()
 
-    enum Kind: String { case admin, keychain, system }
+    /// admin/keychain: SecurityAgent dialogs. system: a focused system password field.
+    /// panel: the Touch ID panel (LocalAuthentication) before its password field is shown.
+    enum Kind: String { case admin, keychain, system, panel }
 
     private var timer: Timer?
     private var scanning: Process?
@@ -131,6 +133,8 @@ final class SecurityDialogFace {
             target = (window, kind, pid)
         } else if system, let (field, pid) = Self.focusedSystemField() {
             target = (field, .system, pid)
+        } else if system, let (panel, pid) = Self.touchIDPanel() {
+            target = (panel, .panel, pid)
         } else {
             cancelScan()
             waiting = nil
@@ -143,7 +147,7 @@ final class SecurityDialogFace {
         if let t = scanningTarget, !CFEqual(t, id) { cancelScan() }
 
         // Typed into, at any moment (also during the scan): the user's input wins for good.
-        if !Self.isEmpty(kind == .system ? id : Self.secureField(in: id)) {
+        if kind != .panel, !Self.isEmpty(kind == .system ? id : Self.secureField(in: id)) {
             if !typedInto.contains(where: { CFEqual($0, id) }) { typedInto.append(id) }
             if let t = scanningTarget, CFEqual(t, id) { cancelScan() }
             waiting = nil
@@ -154,7 +158,8 @@ final class SecurityDialogFace {
               !handled.contains(where: { CFEqual($0.element, id) }) else { return }
 
         if kind != .system {
-            var grace = touchIDAvailable ? Self.graceSeconds : 0
+            // The panel itself offers Touch ID: it always gets the grace period first.
+            var grace = kind == .panel ? max(1, Self.graceSeconds) : touchIDAvailable ? Self.graceSeconds : 0
             if kind == .keychain { grace = max(grace, Self.keychainMinimumGrace) }
             if grace > 0 {
                 guard let w = waiting, CFEqual(w.element, id) else { waiting = (id, Date()); return }
@@ -168,7 +173,11 @@ final class SecurityDialogFace {
             guard let self else { return }
             self.scanningTarget = nil
             guard ok, !self.typedInto.contains(where: { CFEqual($0, id) }) else { return }
-            if kind == .system { self.deliverSystem(to: id, pid: pid) } else { self.deliver(to: id, kind: kind, pid: pid) }
+            switch kind {
+            case .system: self.deliverSystem(to: id, pid: pid)
+            case .panel: self.deliverPanel(to: id, pid: pid)
+            case .admin, .keychain: self.deliver(to: id, kind: kind, pid: pid)
+            }
         }
     }
 
@@ -185,7 +194,7 @@ final class SecurityDialogFace {
     }
 
     private func scan(kind: Kind, _ done: @escaping @MainActor (Bool) -> Void) {
-        let (exe, args) = Run.faceidCmd(["verify", "--dialog-\(kind.rawValue)"])
+        let (exe, args) = Run.faceidCmd(["verify", "--dialog-\(kind == .panel ? "system" : kind.rawValue)"])
         let p = Process()
         p.executableURL = URL(fileURLWithPath: exe)
         p.arguments = args
@@ -236,36 +245,89 @@ final class SecurityDialogFace {
               current == kind, owner == pid,
               let field = Self.secureField(in: window), Self.isEmpty(field),
               AXUIElementSetAttributeValue(field, kAXFocusedAttribute as CFString, kCFBooleanTrue) == .success,
-              Self.isFocused(field),
-              var password = LoginPasswordStore.load() else { return }
+              Self.isFocused(field) else { return }
+        Self.fill(field, in: window, pid: pid, submit: true)
+    }
+
+    /// A system prompt's field: still the focused, empty field. No Return: the user submits.
+    private func deliverSystem(to id: AXUIElement, pid: pid_t) {
+        guard Self.sessionAllowsTyping,
+              let (field, owner) = Self.focusedSystemField(), CFEqual(field, id), owner == pid,
+              Self.isEmpty(field) else { return }
+        Self.fill(field, in: Self.window(of: field), pid: pid, submit: false)
+    }
+
+    /// Touch ID panel (LocalAuthentication): on a match, switch it to its password field and
+    /// fill and submit that, as an administrator dialog. Touch ID had the grace period first.
+    private func deliverPanel(to id: AXUIElement, pid: pid_t) {
+        guard Self.sessionAllowsTyping, let (panel, owner) = Self.touchIDPanel(), CFEqual(panel, id), owner == pid,
+              let button = Self.usePasswordButton(in: panel),
+              AXUIElementPerformAction(button, kAXPressAction as CFString) == .success else { return }
+        // The password field appears and takes focus a moment later.
+        func attempt(_ left: Int) {
+            guard left > 0, Self.sessionAllowsTyping else { return }
+            if let (field, owner) = Self.focusedSystemField(), owner == pid, Self.isEmpty(field) {
+                Self.fill(field, in: Self.window(of: field), pid: pid, submit: true)
+                return
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { attempt(left - 1) }
+        }
+        attempt(15)
+    }
+
+    /// Puts the login password into `field`, then (with `submit`) confirms the prompt.
+    ///
+    /// First by setting the field's value through Accessibility: one atomic change of that very
+    /// element, so no keystroke can land elsewhere if focus moves. Fields that refuse it get
+    /// keystrokes, stopped the moment the field loses focus. Either way the field must then hold
+    /// exactly the password's length before anything is submitted, and submitting presses the
+    /// dialog's default button itself (Return only when it has none, with the field focused).
+    private static func fill(_ field: AXUIElement, in window: AXUIElement?, pid: pid_t, submit: Bool) {
+        guard var password = LoginPasswordStore.load() else { return }
         defer { password.resetBytes(in: 0..<password.count) }
-        // Typing stops if the field loses focus: dialog closed by Touch ID, another window, a
-        // click elsewhere, or the screen locked.
-        let live = { Self.sessionAllowsTyping && Self.isFocused(field) }
-        guard LockScreenUnlockCoordinator.postPassword(password, to: pid, submit: false, canContinue: live) else { return }
-        // Return only once the field holds exactly what was typed: a key the user pressed in
-        // between (more characters) or a field that did not take it all means no submission.
         let expected = LockScreenUnlockCoordinator.utf16Count(password)
+        guard expected > 0 else { return }
+        let live = { sessionAllowsTyping && isFocused(field) }
+
+        var settable: DarwinBoolean = false
+        var placed = false
+        if AXUIElementIsAttributeSettable(field, kAXValueAttribute as CFString, &settable) == .success, settable.boolValue,
+           let text = CFStringCreateWithBytes(nil, [UInt8](password), password.count, CFStringBuiltInEncodings.UTF8.rawValue, false) {
+            placed = AXUIElementSetAttributeValue(field, kAXValueAttribute as CFString, text) == .success
+                && characterCount(field) == expected
+        }
+        if !placed {
+            guard LockScreenUnlockCoordinator.postPassword(password, to: pid, submit: false, canContinue: live) else { return }
+        }
+        guard submit else { return }
+        // A key the user pressed in between (more characters) or a field that did not take it
+        // all means no submission.
         for _ in 0..<20 {
-            guard let n = Self.characterCount(field), n <= expected else { return }
+            guard sessionAllowsTyping, let n = characterCount(field), n <= expected else { return }
             if n == expected {
-                guard live() else { return }
-                LockScreenUnlockCoordinator.postReturn(to: pid)
+                if let window, let button = defaultButton(of: window) {
+                    AXUIElementPerformAction(button, kAXPressAction as CFString)
+                } else if live() {
+                    LockScreenUnlockCoordinator.postReturn(to: pid)
+                }
                 return
             }
             usleep(15_000)
         }
     }
 
-    /// A system prompt's field: still the focused, empty field. No Return: the user submits.
-    private func deliverSystem(to id: AXUIElement, pid: pid_t) {
-        guard Self.sessionAllowsTyping,
-              let (field, owner) = Self.focusedSystemField(), CFEqual(field, id), owner == pid, Self.isEmpty(field),
-              var password = LoginPasswordStore.load() else { return }
-        defer { password.resetBytes(in: 0..<password.count) }
-        LockScreenUnlockCoordinator.postPassword(password, to: pid, submit: false, canContinue: {
-            Self.sessionAllowsTyping && Self.isFocused(field)
-        })
+    static func window(of element: AXUIElement) -> AXUIElement? {
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, kAXWindowAttribute as CFString, &value) == .success,
+              let value, CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
+        return (value as! AXUIElement)
+    }
+
+    static func defaultButton(of window: AXUIElement) -> AXUIElement? {
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(window, kAXDefaultButtonAttribute as CFString, &value) == .success,
+              let value, CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
+        return (value as! AXUIElement)
     }
 
     // MARK: other Apple system prompts
@@ -303,6 +365,45 @@ final class SecurityDialogFace {
               let window, CFGetTypeID(window) == AXUIElementGetTypeID(),
               descendants(of: window as! AXUIElement).filter(isSecureField).count == 1 else { return nil }
         return (field, pid)
+    }
+
+    /// The Touch ID panel of LocalAuthentication while it shows Touch ID (no password field
+    /// yet) and offers its password button.
+    static func touchIDPanel() -> (AXUIElement, pid_t)? {
+        guard let agent = NSRunningApplication.runningApplications(
+                withBundleIdentifier: "com.apple.LocalAuthentication.UIAgent").first(where: { !$0.isTerminated })
+        else { return nil }
+        let pid = agent.processIdentifier
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, 0.25)
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &value) == .success,
+              let windows = value as? [AXUIElement], !windows.isEmpty,
+              appleIdentifier(pid) == "com.apple.LocalAuthentication.UIAgent" else { return nil }
+        for window in windows {
+            let all = descendants(of: window)
+            guard !all.isEmpty, !all.contains(where: isSecureField), usePasswordButton(among: all) != nil else { continue }
+            return (window, pid)
+        }
+        return nil
+    }
+
+    /// The panel's one button that switches to the password ("Use Password…"), by its title or
+    /// description in the app's languages. None, or several, means no button.
+    static func usePasswordButton(in window: AXUIElement) -> AXUIElement? {
+        usePasswordButton(among: descendants(of: window))
+    }
+
+    private static let passwordWords = ["password", "passwort", "contraseña", "mot de passe", "wachtwoord",
+                                        "senha", "пароль", "パスワード", "암호", "비밀번호", "密码", "密碼"]
+
+    private static func usePasswordButton(among elements: [AXUIElement]) -> AXUIElement? {
+        let buttons = elements.filter { role($0) == kAXButtonRole as String }.filter { button in
+            let label = [string(button, kAXTitleAttribute), string(button, kAXDescriptionAttribute)]
+                .compactMap { $0?.lowercased() }.joined(separator: " ")
+            return passwordWords.contains { label.contains($0) }
+        }
+        return buttons.count == 1 ? buttons[0] : nil
     }
 
     /// Signing identifiers of Apple platform processes, per process instance (pid and start

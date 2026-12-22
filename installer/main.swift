@@ -5,7 +5,7 @@
 //   sudo mugshotctl uninstall --all [--delete-data] [--keep-app]
 //        mugshotctl status    [--json]
 //   sudo mugshotctl guard     (safety net, run by the us.myong.mugshot.guard LaunchDaemon)
-//   sudo mugshotctl seal [--user NAME] [--threshold X] [--peer-key B64] [--camera ID]
+//   sudo mugshotctl seal [--user NAME] [--threshold X] [--peer-key B64] [--requester-key B64] [--camera ID]
 //        (--peer-key "" forgets the paired Mac; a required peer without a key is refused)
 //
 // Without a part flag, install/uninstall act on both. Copies of this binary also serve
@@ -24,7 +24,7 @@ func usage() -> Never {
            sudo mugshotctl uninstall --all [--delete-data] [--keep-app]
                 mugshotctl status    [--json]
            sudo mugshotctl guard
-           sudo mugshotctl seal [--user NAME] [--threshold X] [--peer-key B64] [--camera ID]
+           sudo mugshotctl seal [--user NAME] [--threshold X] [--peer-key B64] [--requester-key B64] [--camera ID]
            (--peer-key "" forgets the paired Mac; --camera "" forgets the camera)
     Test-only (refused as root): --pam-dir DIR --module-dir DIR
 
@@ -38,16 +38,18 @@ var options = Set<String>()
 var paths = InstallerPaths.forRunningBinary()
 var sealUser: String?
 var sealThreshold: Double?
+var sealRequesterKey: String?
 var sealPeerKey: String?
 var sealCamera: String?
 var index = 2
 while index < arguments.count {
     let option = arguments[index]
     switch option {
-    case "--user", "--threshold", "--peer-key", "--camera":
+    case "--user", "--threshold", "--peer-key", "--requester-key", "--camera":
         guard command == "seal", index + 1 < arguments.count else { usage() }
         index += 1
         if option == "--user" { sealUser = arguments[index] }
+        else if option == "--requester-key" { sealRequesterKey = arguments[index] }
         else if option == "--peer-key" { sealPeerKey = arguments[index] }
         else if option == "--camera" { sealCamera = arguments[index] }
         else {
@@ -116,7 +118,7 @@ case "seal":
     else { uid = PackageScripts.consoleUser()?.uid }
     guard let uid else { fputs("no enrollment user\n", stderr); exit(1) }
     let report = InstallReport()
-    SystemInstaller.seal(uid: uid, threshold: sealThreshold ?? PackageScripts.threshold(uid), liveness: PackageScripts.liveness(uid), peerRequired: PackageScripts.peerRequired(uid), peerKey: sealPeerKey, camera: sealCamera, report: report)
+    SystemInstaller.seal(uid: uid, threshold: sealThreshold ?? PackageScripts.threshold(uid), liveness: PackageScripts.liveness(uid), peerRequired: PackageScripts.peerRequired(uid), peerKey: sealPeerKey, requesterKey: sealRequesterKey, camera: sealCamera, report: report)
     print(report.text)
     exit(report.ok ? 0 : 1)
 case "guard":

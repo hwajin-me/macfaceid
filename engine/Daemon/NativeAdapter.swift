@@ -121,19 +121,42 @@ extension Daemon {
 /// first predictions per request cost most of the 4.5 s lock-screen budget. A privileged request
 /// only uses an engine whose models were loaded while the install was protected (root-owned).
 enum SharedFaceEngine {
-    private static let lock = NSLock()
+    private static let condition = NSCondition()
     private static var engine: FaceEngine?
     private static var loadedProtected = false
+    private static var loading = false
     static func get(privileged: Bool) throws -> FaceEngine {
-        lock.lock()
-        defer { lock.unlock() }
-        if let engine, !privileged || loadedProtected { return engine }
-        let protected = Config.paths.isProtectedInstall()
-        let fresh = try FaceEngine(modelsDirectory: Config.paths.modelsDirectory)
-        try? fresh.warmUp()
-        engine = fresh
-        loadedProtected = protected
-        return fresh
+        condition.lock()
+        while true {
+            if let engine, !privileged || loadedProtected {
+                condition.unlock()
+                return engine
+            }
+            if loading { condition.wait(); continue }
+            loading = true
+            condition.unlock()
+            do {
+                let protected = Config.paths.isProtectedInstall()
+                let fresh = try FaceEngine(modelsDirectory: Config.paths.modelsDirectory)
+                try? fresh.warmUp()
+                if privileged && !protected { throw CocoaError(.fileReadNoPermission) }
+                condition.lock()
+                loading = false
+                if !privileged || protected {
+                    engine = fresh
+                    loadedProtected = protected
+                }
+                condition.broadcast()
+                condition.unlock()
+                return fresh
+            } catch {
+                condition.lock()
+                loading = false
+                condition.broadcast()
+                condition.unlock()
+                throw error
+            }
+        }
     }
     /// Called once when the daemon starts listening, off the accept loop.
     static func preload() {

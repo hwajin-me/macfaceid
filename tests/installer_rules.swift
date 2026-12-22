@@ -13,6 +13,42 @@ struct InstallerRuleTests {
                                     "shared": false, "allow-root": true, "session-owner": false,
                                     "created": 1.0, "modified": 2.0, "version": 0]
 
+        #if INSTALLER_TRANSACTION_TESTS
+        // Non-root fixture code is deliberately unsigned; never touch real PAM or authorization rights.
+        if geteuid() != 0 {
+            let fm = FileManager.default
+            let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            defer { try? fm.removeItem(at: root) }
+            do {
+                let pam = root.appendingPathComponent("pam")
+                let modules = root.appendingPathComponent("modules")
+                let resources = root.appendingPathComponent("resources")
+                try fm.createDirectory(at: pam, withIntermediateDirectories: true)
+                try fm.createDirectory(at: modules, withIntermediateDirectories: true)
+                try fm.createDirectory(at: resources.appendingPathComponent("pam"), withIntermediateDirectories: true)
+                try Data("new module".utf8).write(to: resources.appendingPathComponent("pam/pam_faceid.so"))
+                let module = modules.appendingPathComponent("pam_faceid.so")
+                let sudo = "auth include sudo_local\nauth required pam_opendirectory.so\n"
+                try sudo.write(to: pam.appendingPathComponent("sudo"), atomically: true, encoding: .utf8)
+                try "unexpected screensaver layout\n".write(to: pam.appendingPathComponent("screensaver"), atomically: true, encoding: .utf8)
+                var paths = InstallerPaths(resources: resources)
+                paths.pamDir = pam.path; paths.moduleDir = modules.path
+                paths.stateDir = root.appendingPathComponent("state").path
+                for existing in [false, true] {
+                    if existing { try Data("old module".utf8).write(to: module) }
+                    let report = InstallReport()
+                    SystemInstaller.installSudo(paths, report: report)
+                    check(!report.ok, "late screensaver failure reported")
+                    check(!fm.fileExists(atPath: pam.appendingPathComponent("sudo_local").path), "new sudo_local rolled back")
+                    check(!fm.fileExists(atPath: pam.appendingPathComponent("screensaver.bak-faceid").path), "new screensaver backup rolled back")
+                    if existing { check((try Data(contentsOf: module)) == Data("old module".utf8), "prior module restored") }
+                    else { check(!fm.fileExists(atPath: module.path), "new module removed") }
+                    check((try String(contentsOf: pam.appendingPathComponent("sudo"), encoding: .utf8)) == sudo, "sudo remains original")
+                }
+            } catch { check(false, "transaction fixture: \(error)") }
+        }
+        #endif
+
         // ---- eligibility ----
         check(AuthorizationRules.eligibility(right: "system.preferences", definition: admin) == .wrap,
               "plain administrator rule is wrapped")

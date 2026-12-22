@@ -9,13 +9,6 @@ func L(_ key: String) -> String {
     Bundle.main.localizedString(forKey: key, value: key, table: nil)
 }
 
-/// Exécute une closure sur le thread principal (obligatoire pour AppKit /
-/// NSAppleScript avec privilèges admin) et retourne son résultat.
-func onMain<T>(_ work: @escaping () -> T) -> T {
-    if Thread.isMainThread { return work() }
-    return DispatchQueue.main.sync(execute: work)
-}
-
 enum Paths {
     static let bundleRes = Bundle.main.resourceURL
 
@@ -45,9 +38,6 @@ enum Paths {
     static var assetsDir: String { bundled ? res("assets") : "\(root)/assets" }
     static var modelsDir: String { bundled ? res("models") : "\(supportDir)/models" }
     static var scriptsDir: String { bundled ? res("scripts") : "\(root)/scripts" }
-    static var pamModule: String {
-        bundled ? res("pam/pam_faceid.so") : "\(root)/pam/pam_faceid.so"
-    }
 
     static var i18nDir: String { bundled ? res("i18n") : "\(root)/i18n" }
 
@@ -138,8 +128,6 @@ enum Brand {
                                dark: NSColor(red: 0.16, green: 0.25, blue: 0.19, alpha: 1))
     static let mist = adaptive(light: NSColor(red: 0.87, green: 0.95, blue: 0.92, alpha: 0.48),
                                dark: NSColor(red: 0.20, green: 0.36, blue: 0.27, alpha: 0.30))
-    static let cardFill = adaptive(light: NSColor(white: 1, alpha: 0.65),
-                                   dark: NSColor(white: 1, alpha: 0.07))
 
     static func adaptive(light: NSColor, dark: NSColor) -> Color {
         Color(nsColor: NSColor(name: nil) { appearance in

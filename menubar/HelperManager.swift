@@ -202,7 +202,7 @@ final class HelperManager: ObservableObject {
                 }
                 let data = withUnsafeBytes(of: &form) { Data($0) }
                 DispatchQueue.main.async {
-                    self.call({ $0.sealEnrollment(authorization: data, threshold: threshold, liveness: liveness, peerRequired: peerRequired, peerKey: peerKey, camera: Cameras.sealedID(index: Settings.shared.cameraIndex) ?? "", expectedSHA256: expected, reply: $1) }) { ok, message in
+                    self.call({ $0.sealEnrollment(authorization: data, threshold: threshold, liveness: liveness, peerRequired: peerRequired, peerKey: peerKey, requesterKey: PeerApproval.shared.ownPublicKey, camera: Cameras.sealedID(index: Settings.shared.cameraIndex) ?? "", expectedSHA256: expected, reply: $1) }) { ok, message in
                         AuthorizationFree(auth, [.destroyRights])
                         finish(ok, message)
                     }
