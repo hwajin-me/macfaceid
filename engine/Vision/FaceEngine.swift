@@ -15,7 +15,9 @@ enum Cosine {
         }
         return Float(dot / (sqrt(aa * bb) + 1e-9))
     }
-    static func best(_ v: [Float], _ set: [[Float]]) -> Float { set.map { similarity(v, $0) }.max() ?? -1 }
+    static func best(_ v: [Float], _ set: [[Float]]) -> Float {
+        set.lazy.map { similarity(v, $0) }.max() ?? -1
+    }
 }
 final class FaceEngine {
     let detector: YuNet

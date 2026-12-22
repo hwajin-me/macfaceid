@@ -8,8 +8,14 @@ enum Library {
     static func key(_ vector: [Float]) -> String { LogicStorage.hash(LogicStorage.vectorBytes([vector])) }
     /// The descriptions are absent (an old enrollment) or readable, not damaged.
     static var describable: Bool {
-        guard let data = try? Data(contentsOf: LogicStorage.path("samples.json")) else { return true }
-        return (try? JSONSerialization.jsonObject(with: data)) is [[String: Any]]
+        do {
+            let data = try Data(contentsOf: LogicStorage.path("samples.json"))
+            return (try? JSONSerialization.jsonObject(with: data)) is [[String: Any]]
+        } catch CocoaError.fileReadNoSuchFile {
+            return true
+        } catch {
+            return false
+        }
     }
     static func read() throws -> [[String: Any]] {
         let path = LogicStorage.path("embeddings.npy")

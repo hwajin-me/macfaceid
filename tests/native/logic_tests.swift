@@ -39,6 +39,10 @@ import Foundation
                 "dark", "normal", "normal", "bright",
             ], "lighting bucket boundaries")
         let vector: [Float] = [Float](repeating: 1, count: 128)
+        for rows: [[Float]] in [[], [vector], [vector.map { -$0 }, vector], [vector.map { -$0 }]] {
+            check(Cosine.best(vector, rows) == (rows.map { Cosine.similarity(vector, $0) }.max() ?? -1),
+                  "streamed best score preserves empty, negative and positive results")
+        }
         for _ in 0..<8 { Robustness.learn(vector, enrolled: [vector], bucket: "normal") }
         let adaptive =
             try JSONSerialization.jsonObject(with: Data(contentsOf: LogicStorage.path("adaptive.json")))
@@ -82,6 +86,21 @@ import Foundation
             try LogicStorage.atomic(Data("{".utf8), to: LogicStorage.path("samples.json"))
             check(try Library.read().count == 5 && !Library.describable, "damaged descriptions keep the vectors")
             check((try? FaceDataCommand.addLearned()) == nil, "but nothing is added on top of them")
+            let samples = LogicStorage.path("samples.json")
+            try FileManager.default.removeItem(at: samples)
+            check(Library.describable, "missing descriptions remain supported for legacy enrollment")
+            try FileManager.default.createDirectory(at: samples, withIntermediateDirectories: false)
+            let before = try Data(contentsOf: LogicStorage.path("embeddings.npy"))
+            try LogicStorage.atomic(JSONSerialization.data(withJSONObject: [
+                "version": 1, "identity": Robustness.identity(all),
+                "templates": [["bucket": "normal", "vector": look(7, 0.3)]],
+            ]), to: LogicStorage.path("adaptive.json"))
+            check(!Robustness.promotable(all, original: all).isEmpty, "unreadable metadata fixture has a promotable look")
+            check(!Library.describable, "unreadable descriptions are not absent descriptions")
+            check((try? FaceDataCommand.addLearned()) == nil, "unreadable descriptions block promotion")
+            check(try Data(contentsOf: LogicStorage.path("embeddings.npy")) == before,
+                  "failed promotion preserves enrollment bytes")
+            try FileManager.default.removeItem(at: samples)
             ScanHistory.add(ScanRecord(verb: "VERIFY_SUDO", dialog: nil, ok: false, reason: "mismatch best=0.120 frames=9", seconds: 1.234))
             for _ in 0..<60 { ScanHistory.add(ScanRecord(verb: "VERIFY_LOCK", dialog: nil, ok: true, reason: "score=0.700", seconds: 0.4)) }
             check(ScanHistory.read().count == ScanHistory.limit, "history is bounded")
