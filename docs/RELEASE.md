@@ -54,9 +54,10 @@ existing verified artifacts in `dist/`. Substitute the chosen marketing version 
 bash scripts/release.sh VERSION BUILD --reuse
 ```
 
-The draft includes the package, disk image, SHA-256 checksums, provenance manifest
-and changelog. It does not update the public Sparkle feed. The script verifies the
-update signature against the public key in the actual app before uploading.
+The draft includes the package, disk image, SHA-256 checksums, provenance manifest,
+`appcast.xml` (the Sparkle feed), `mugshot.rb` (the Homebrew cask) and changelog. Nobody
+receives it yet: the app and the tap only read the latest public release. The script
+verifies the update signature against the public key in the actual app before uploading.
 
 After the real-Mac validation, place the reviewed source commit on `main`, then:
 
@@ -65,17 +66,28 @@ bash scripts/release.sh VERSION BUILD --reuse --publish
 ```
 
 Publication requires a clean checkout and the exact source commit on remote `main`.
-It publishes the release, commits the generated appcast and pushes that feed.
+It publishes the release; installed apps then find `appcast.xml` at
+`releases/latest/download/`, and the script starts the tap's workflow.
 Never replace artifacts in an existing public release. Ship a new version instead.
 
-## Homebrew cask
+## Automatic updates
 
-`scripts/release.sh` writes `dist/mugshot.rb` for every release with
-`scripts/make-cask.sh`, which refuses a package that is not Developer ID Installer
-signed, stapled and accepted by Gatekeeper. With `--publish` it clones the tap
-(`RELEASE_TAP`, default `hwajin-me/homebrew-tap`), writes `Casks/mugshot.rb` and pushes it.
-Users then run `brew install --cask hwajin-me/tap/mugshot`.
+Release builds carry `SUFeedURL` and `SUPublicEDKey` (`MUGSHOT_UPDATES=1`, set by
+`scripts/build-release.sh`); local builds have neither and never update themselves. The
+private EdDSA key is in the login keychain of the release Mac, account `ed25519`. Keep a
+backup outside the repository: `vendor/sparkle/bin/generate_keys -x FILE` exports it, `-f FILE`
+imports it. Without it, installed apps refuse every further update.
+
+macOS asks for an administrator when the update replaces the app. If the PAM module or the
+plug-in changed, the app then offers to update the system components.
+
+## Homebrew
+
+`scripts/make-cask.sh` writes `dist/mugshot.rb` and refuses a package that is not Developer ID
+Installer signed, stapled and accepted by Gatekeeper. The cask is attached to the release. The
+`update-cask` workflow of the tap (`RELEASE_TAP`, default `hwajin-me/homebrew-tap`) copies it
+from the latest release, after checking its version and checksum. It runs when a release is
+published with the script, and every hour.
 
 Releases go to `RELEASE_REPO` (default `hwajin-me/macfaceid`); its CI must have passed on
-the exact commit. Without `SUFeedURL` in the app there is no Sparkle feed: the appcast step
-is skipped and updates come through Homebrew (`brew upgrade --cask mugshot`) or a new package.
+the exact commit.

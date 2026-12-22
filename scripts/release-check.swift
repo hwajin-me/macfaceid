@@ -19,7 +19,9 @@ case "entitlements":
  let row = try PropertyListSerialization.propertyList(from: FileHandle.standardInput.readDataToEndOfFile(), format: nil) as! [String: Any]
  require((row["com.apple.developer.icloud-services"] as? [String] ?? []).contains("CloudKit") && row["com.apple.developer.icloud-container-environment"] as? String == "Production", "Production CloudKit entitlement required")
 case "monotonic":
- let doc = try xml("appcast.xml")
+ // The feed of the latest public release; none exists before the first one.
+ guard FileManager.default.fileExists(atPath: a[3]) else { break }
+ let doc = try xml(a[3])
  let versions = try nodes(doc, "//*[local-name()='version']").compactMap { Int($0.stringValue ?? "") }
  require(Int(a[2])! > (versions.max() ?? 0), "Build number must increase")
 case "appcast":

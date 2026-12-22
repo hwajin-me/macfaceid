@@ -55,15 +55,17 @@ cask "mugshot" do
   pkg "Mugshot.pkg"
 
   # System components first (authorization rules, PAM module, guard), with the app's own
-  # uninstaller, so sudo and administrator prompts are back to stock before files go.
+  # uninstaller, so sudo and administrator prompts are back to stock before files go. Not
+  # --all: Homebrew runs this for an upgrade too, which must keep the enrolled face, the
+  # stored password and the permissions.
   uninstall early_script: {
               executable:   "/Applications/Mugshot.app/Contents/MacOS/mugshotctl",
-              args:         ["uninstall", "--all", "--keep-app"],
+              args:         ["uninstall"],
               sudo:         true,
               must_succeed: true,
             },
             launchctl:    "us.myong.mugshot.guard",
-            quit:         "us.myong.mugshot",
+            signal:       ["TERM", "us.myong.mugshot"],
             pkgutil:      "us.myong.mugshot.app",
             delete:       "/Applications/Mugshot.app"
 
@@ -75,6 +77,9 @@ cask "mugshot" do
   caveats <<~EOS
     Open Mugshot once to enroll your face. Touch ID and your password keep working:
     Face ID only replaces them when it recognises you.
+
+    To also erase the stored login password and your faces, use "Uninstall Mugshot..." in
+    the app before you uninstall the cask.
   EOS
 end
 EOF

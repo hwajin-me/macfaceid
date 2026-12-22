@@ -21,7 +21,7 @@ done
 [[ "$BUILD" =~ ^[1-9][0-9]*$ ]] || { echo 'Expected a positive build number' >&2; exit 1; }
 [ -z "$(git status --porcelain)" ] || { echo 'Commit all release sources before building or publishing' >&2; exit 1; }
 REPO="${RELEASE_REPO:-hwajin-me/macfaceid}"
-# Homebrew tap that serves Casks/mugshot.rb (a clone of it, to publish the cask).
+# Homebrew tap: its update-cask workflow copies mugshot.rb from the latest release.
 TAP="${RELEASE_TAP:-hwajin-me/homebrew-tap}"
 # The source checked, the release and the appcast must all be the same repository.
 case "$(git remote get-url origin)" in
@@ -51,24 +51,25 @@ if [ "$REUSE" = false ]; then
 fi
 swift scripts/verify-release.swift "$MARKETING" "$BUILD"
 # Updating must be monotonic; never offer a lower Sparkle build to existing users.
-swift scripts/release-check.swift monotonic "$BUILD"
+LIVE="$HERE/dist/live-appcast.xml"
+rm -f "$LIVE"
+gh release download --repo "$REPO" --pattern appcast.xml --output "$LIVE" 2>/dev/null \
+  || [ "$(gh release list --repo "$REPO" --exclude-drafts --json tagName --jq length)" = 0 ] \
+  || { echo 'Could not read the feed of the latest release' >&2; exit 1; }
+swift scripts/release-check.swift monotonic "$BUILD" "$LIVE"
 STAGE="$HERE/dist/appcast-stage"
-# Builds without a Sparkle feed (SUFeedURL) update through Homebrew or the package only.
-FEED=false
-/usr/libexec/PlistBuddy -c "Print :SUFeedURL" "$HERE/dist/Mugshot.app/Contents/Info.plist" >/dev/null 2>&1 && FEED=true
-if [ "$FEED" = true ]; then
-  rm -rf "$STAGE"
-  mkdir -p "$STAGE"
-  cp "$DMG" "$STAGE/"
-  "$SPARKLE_BIN/generate_appcast" --download-url-prefix "https://github.com/$REPO/releases/download/$TAG/" "$STAGE"
-  # Validate the signature against the public key embedded in the actual app.
-  swiftc scripts/verify-update.swift -o dist/verify-update
-  swift scripts/release-check.swift appcast "$STAGE/appcast.xml" "$MARKETING" "$BUILD"
-fi
+rm -rf "$STAGE"
+mkdir -p "$STAGE"
+cp "$DMG" "$STAGE/"
+"$SPARKLE_BIN/generate_appcast" --download-url-prefix "https://github.com/$REPO/releases/download/$TAG/" "$STAGE"
+# Validate the signature against the public key embedded in the actual app.
+swiftc scripts/verify-update.swift -o dist/verify-update
+swift scripts/release-check.swift appcast "$STAGE/appcast.xml" "$MARKETING" "$BUILD"
 # The cask is generated (and checked: Developer ID, stapled, Gatekeeper) for every release.
 bash scripts/make-cask.sh "$MARKETING" "$PKG" "$HERE/dist/mugshot.rb"
 swift scripts/release-check.swift notes "$MARKETING"
-ASSETS=("$DMG" "$PKG" "$HERE/dist/SHA256SUMS" "$HERE/dist/release-manifest.json")
+ASSETS=("$DMG" "$PKG" "$HERE/dist/SHA256SUMS" "$HERE/dist/release-manifest.json"
+        "$STAGE/appcast.xml" "$HERE/dist/mugshot.rb")
 if [ -n "$EXISTING" ]; then
   gh release upload "$TAG" "${ASSETS[@]}" --repo "$REPO" --clobber
   gh release edit "$TAG" --repo "$REPO" --notes-file "$HERE/dist/release-notes.md"
@@ -78,21 +79,10 @@ else
 fi
 if [ "$PUBLISH" = true ]; then
   gh release edit "$TAG" --repo "$REPO" --draft=false --latest
-  if [ "$FEED" = true ]; then
-    cp "$STAGE/appcast.xml" appcast.xml
-    git add appcast.xml
-    git commit -m "Release $MARKETING (build $BUILD): publish verified appcast"
-    git push origin HEAD:main
-  fi
-  # Publish the cask in the tap (Casks/mugshot.rb), from a clean clone of it.
-  TAP_DIR="$HERE/dist/tap"
-  rm -rf "$TAP_DIR"
-  gh repo clone "$TAP" "$TAP_DIR" -- --depth 1
-  mkdir -p "$TAP_DIR/Casks"
-  cp "$HERE/dist/mugshot.rb" "$TAP_DIR/Casks/mugshot.rb"
-  git -C "$TAP_DIR" add Casks/mugshot.rb
-  git -C "$TAP_DIR" commit -m "mugshot $MARKETING"
-  git -C "$TAP_DIR" push origin HEAD
+  # The app reads appcast.xml and the tap reads mugshot.rb from the latest release. The tap also
+  # looks by itself every hour; this only makes it immediate.
+  gh workflow run update-cask.yml --repo "$TAP" \
+    || echo "The tap could not be started now; it updates itself within the hour." >&2
   TAP_USER="${TAP%%/*}"; TAP_NAME="${TAP#*/homebrew-}"
   echo "Mugshot $MARKETING is public: brew install --cask $TAP_USER/$TAP_NAME/mugshot"
 else

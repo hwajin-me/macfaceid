@@ -42,6 +42,9 @@ A Touch ID sheet that macOS shows by itself cannot be answered by another app.
 brew install --cask hwajin-me/tap/mugshot
 ```
 
+Mugshot checks for new versions by itself (switch in **Overview**). `brew upgrade` works too: both
+follow this repository's releases.
+
 Or download and open `Mugshot.pkg` from [GitHub Releases](../../releases).
 
 ## Set up

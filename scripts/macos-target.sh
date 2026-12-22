@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Shared deployment target for every native component in the app bundle.
-# Keep this in sync with Info.plist, appcast.xml, README, and CI.
+# Keep this in sync with Info.plist, README, and CI.
 : "${MACOSX_DEPLOYMENT_TARGET:=14.0}"
 : "${MUGSHOT_SWIFT_TARGET:=arm64-apple-macosx${MACOSX_DEPLOYMENT_TARGET}}"
 

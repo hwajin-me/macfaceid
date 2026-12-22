@@ -11,6 +11,7 @@ All notable changes to this project are documented here. The format is based on
 ## [1.4.3] - 2026-12-22
 
 ### Added
+- Automatic updates from this repository's GitHub releases, signed with EdDSA on top of Developer ID; the switch is in Overview. The Homebrew tap follows the same releases.
 - Face ID as a smart card (CryptoTokenKit extension), off by default: `sudo mugshotctl token on`. Apple's own sudo and administrator dialogs then accept a face match (PIN left empty) or the login password in the PIN field; no password is stored or typed. The key stays in the Secure Enclave behind a keychain group only the extension and its host app may use, which needs a Developer ID provisioning profile; builds without one leave the extension out. `token off` and a full uninstall restore the account exactly.
 - Settings: "Face ID as a smart card" switch under System Components.
 - Face ID pauses for two minutes after five scans in a row that saw someone else or a picture; the password and Touch ID keep working.
@@ -86,6 +87,7 @@ All notable changes to this project are documented here. The format is based on
 - `scripts/build-app.sh`, the logo generator, an unused preview and old screenshots.
 
 ### Fixed
+- `brew upgrade` keeps the enrolled face, the stored password and the permissions.
 - System Settings no longer starts a face scan right after Touch ID or a password: when macOS already accepts the last authentication, Mugshot steps aside without a scan.
 - macOS 27.3 (System & App Protection Override): Mugshot asks for the access it needs by name, checks that exact access, and explains how to add it.
 - The engine restarts when a hung camera driver never gives the camera back, and a full log pipe no longer blocks it.

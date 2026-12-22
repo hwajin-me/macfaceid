@@ -1887,6 +1887,19 @@
       "ru": "Проверить распознавание",
       "zh-Hans": "测试识别"
     },
+    "set.update.auto": {
+      "de": "Automatisch nach Updates suchen",
+      "en": "Check for updates automatically",
+      "es": "Buscar actualizaciones automáticamente",
+      "fr": "Rechercher les mises à jour automatiquement",
+      "it": "Verifica automaticamente gli aggiornamenti",
+      "ja": "アップデートを自動的に確認",
+      "ko": "업데이트 자동 확인",
+      "nl": "Automatisch controleren op updates",
+      "pt-BR": "Buscar atualizações automaticamente",
+      "ru": "Проверять обновления автоматически",
+      "zh-Hans": "自动检查更新"
+    },
     "menu.update": {
       "de": "Nach Updates suchen…",
       "en": "Check for Updates…",

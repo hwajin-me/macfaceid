@@ -57,6 +57,16 @@ swiftc -O -swift-version 5 -target "$MUGSHOT_SWIFT_TARGET" -o "$APP/Contents/Mac
 bash "$HERE/scripts/build-system-components.sh" "$APP"
 
 echo "══ 4/6  Info.plist ══"
+# Only a release updates itself: a local build must not replace itself with the public one.
+# The feed is an asset of the latest GitHub release. The private half of the key stays in the
+# release Mac's keychain (vendor/sparkle/bin/generate_keys).
+UPDATE_KEYS=""
+if [ "${MUGSHOT_UPDATES:-0}" = "1" ]; then
+  UPDATE_KEYS="  <key>SUFeedURL</key><string>https://github.com/${RELEASE_REPO:-hwajin-me/macfaceid}/releases/latest/download/appcast.xml</string>
+  <key>SUPublicEDKey</key><string>E8X+WnrZTks/v9yjVE4jhWoeyfL6UwAKPdVmlXkBqVI=</string>
+  <key>SUEnableAutomaticChecks</key><true/>
+  <key>SUVerifyUpdateBeforeExtraction</key><true/>"
+fi
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -81,6 +91,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>NSBluetoothAlwaysUsageDescription</key><string>Check the signal of your selected paired iPhone.</string>
   <key>NSCameraUsageDescription</key>
   <string>Reconnaissance faciale locale pour sudo et le déverrouillage de l’écran.</string>
+${UPDATE_KEYS}
 </dict>
 </plist>
 PLIST

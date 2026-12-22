@@ -198,16 +198,27 @@ struct MenuHeader: View {
     }
 }
 
+// ---------- mises à jour ----------
+extension AppController: SPUUpdaterDelegate {
+    // The installer quits the app: the "sudo will ask for the password" warning would hold it back.
+    nonisolated func updater(_ updater: SPUUpdater, willInstallUpdate item: SUAppcastItem) {
+        DispatchQueue.main.async { AppController.suppressQuitWarning = true }
+    }
+    nonisolated func updaterWillRelaunchApplication(_ updater: SPUUpdater) {
+        MainActor.assumeIsolated { AppController.suppressQuitWarning = true }
+    }
+}
+
 // ---------- contrôleur principal ----------
 @MainActor final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     let daemon = DaemonController()
     let lockScreenUnlock = LockScreenUnlockCoordinator()
     let enroll = EnrollController()
-    // Auto-update : démarre le vérificateur (check périodique via SUEnableAutomaticChecks).
-    let updater = Bundle.main.object(forInfoDictionaryKey: "SUFeedURL") == nil ? nil :
-        SPUStandardUpdaterController(startingUpdater: true,
-                                               updaterDelegate: nil, userDriverDelegate: nil)
+    /// Updates from the GitHub releases (scripts/release.sh). nil in local builds, which have no feed.
+    private(set) lazy var updater: SPUStandardUpdaterController? =
+        Bundle.main.object(forInfoDictionaryKey: "SUFeedURL") == nil ? nil :
+        SPUStandardUpdaterController(startingUpdater: true, updaterDelegate: self, userDriverDelegate: nil)
     var onboardingWC: NSWindowController?
     var settingsWC: NSWindowController?
 
@@ -284,6 +295,7 @@ struct MenuHeader: View {
             HelperManager.shared.scheduleSeal()
         }
         SecurityDialogFace.shared.start()
+        _ = updater   // starts the scheduled checks
         environment.start()
         // iCloud can deliver several changes in a row, often ones that do not touch the engine:
         // restart only when its environment changed, once the burst settles.

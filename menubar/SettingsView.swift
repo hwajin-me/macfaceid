@@ -33,6 +33,7 @@ struct SettingsView: View {
     @State private var showingLockSetup = false
     @State private var testResult: TestResult?
     @State private var isTesting = false
+    @State private var autoUpdate = true
     @State private var accessibilityTrusted = LockScreenAccessibility.isTrusted
     @State private var hasPassword = false
     // Root-owned bundle (installer package): the engine refuses privileged checks otherwise.
@@ -896,6 +897,11 @@ struct SettingsView: View {
 
     private var supportSection: some View {
         Section {
+            if let updater = (NSApp.delegate as? AppController)?.updater {
+                Toggle(L("set.update.auto"), isOn: $autoUpdate)
+                    .onAppear { autoUpdate = updater.updater.automaticallyChecksForUpdates }
+                    .onChange(of: autoUpdate) { _, on in updater.updater.automaticallyChecksForUpdates = on }
+            }
             HStack {
                 Button(L("set.diagnose")) { copyDiagnostics() }
                 Spacer()
