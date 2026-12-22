@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [1.4.3] - 2026-12-22
+
 ### Added
 - Face ID as a smart card (CryptoTokenKit extension), off by default: `sudo mugshotctl token on`. Apple's own sudo and administrator dialogs then accept a face match (PIN left empty) or the login password in the PIN field; no password is stored or typed. The key stays in the Secure Enclave behind a keychain group only the extension and its host app may use, which needs a Developer ID provisioning profile; builds without one leave the extension out. `token off` and a full uninstall restore the account exactly.
 - Settings: "Face ID as a smart card" switch under System Components.
@@ -19,27 +21,6 @@ All notable changes to this project are documented here. The format is based on
 - Settings: one place for each sudo control, neutral buttons (green only means "on"), segmented controls under their labels, Lenient/Strict slider ends, a preview of the lock-screen triggers before setup, and a link that opens Face Library. The main button is dark green in Light mode.
 - Settings window in the macOS 26 design: full-height glass sidebar with coloured icons, page titles in the toolbar, glass main buttons and sheets, menus instead of long sliders, shorter descriptions. macOS 14 and 15 keep the previous look.
 - The menu header fits every language, lists administrator prompts and says when an access condition pauses Face ID.
-
-### Removed
-- `scripts/build-app.sh` (use `build-standalone.sh` and `build-pkg.sh`), the logo generator, an unused preview and old screenshots.
-
-### Fixed
-- System Settings no longer starts a face scan right after Touch ID or a password: when macOS already accepts the last authentication, Mugshot steps aside without a scan.
-- macOS 27.3 (System & App Protection Override): Mugshot asks for the access it needs by name, checks that exact access, and explains how to add it.
-- The engine restarts when a hung camera driver never gives the camera back, and a full log pipe no longer blocks it.
-- Lock screen: characters typed before a scan started are erased first, so the stored password is no longer added after them.
-- Release builds include the smart card (it was left out when the certificate was given by name), and stop if it cannot be built.
-- The app waits for the old engine to exit before starting another.
-- An uninstall stops, instead of going on, when the smart card cannot be unpaired from the account.
-
-### Security
-- The app is signed without `disable-library-validation`: a copy with a replaced framework could run foreign code under Mugshot's identity.
-- The smart card only signs when the session is on screen and unlocked and the keyboard or mouse was just used (not over SSH, not for an unattended `sudo -S`).
-- Turning the smart card on is limited to the user at the screen and refuses an app replaced meanwhile.
-
-## [1.4.3] - 2026-12-22
-
-### Changed
 - Terminal sudo: Ctrl-C and Ctrl-\ work at the "Password or Face ID" prompt and during a scan (sudo blocks both around PAM, so they were ignored for up to 300 s). A password already typed at the lock screen is checked at once instead of after a scan.
 - The authorization plug-in scans on a worker thread: cancelling a dialog stops the scan at once, and other authorizations in the same host no longer wait for it.
 - Lock screen: a scan never types after keys the user pressed, stops when the screen is unlocked another way, and a rejected stored password is counted even when the user then unlocks by hand (it was tried again at every lock).
@@ -99,7 +80,17 @@ All notable changes to this project are documented here. The format is based on
   paired Mac's sealed key. Pair a Mac from Settings before requiring it; the
   lock screen and the HUD now wait for the approval ("Approve on your other Mac").
 
+### Removed
+- `scripts/build-app.sh` (use `build-standalone.sh` and `build-pkg.sh`), the logo generator, an unused preview and old screenshots.
+
 ### Fixed
+- System Settings no longer starts a face scan right after Touch ID or a password: when macOS already accepts the last authentication, Mugshot steps aside without a scan.
+- macOS 27.3 (System & App Protection Override): Mugshot asks for the access it needs by name, checks that exact access, and explains how to add it.
+- The engine restarts when a hung camera driver never gives the camera back, and a full log pipe no longer blocks it.
+- Lock screen: characters typed before a scan started are erased first, so the stored password is no longer added after them.
+- Release builds include the smart card (it was left out when the certificate was given by name), and stop if it cannot be built.
+- The app waits for the old engine to exit before starting another.
+- An uninstall stops, instead of going on, when the smart card cannot be unpaired from the account.
 - Lock-screen unlock typed only the first 20 characters of longer login passwords.
 - Approval requests to another Mac failed when "Allow requests from my Macs" was off although a peer was required.
 - PAM profiles are replaced atomically; uninstall restores the screen-saver profile and /etc/pam.d/sudo byte for byte and removes a sudo_local that only held Mugshot.
@@ -112,6 +103,11 @@ All notable changes to this project are documented here. The format is based on
   result; a threshold changed but not sealed is reported.
 - Uninstall removes the seal and its authorization right for every setup.
 - The app icon and Face ID glyph render green on dark again.
+
+### Security
+- The app is signed without `disable-library-validation`: a copy with a replaced framework could run foreign code under Mugshot's identity.
+- The smart card only signs when the session is on screen and unlocked and the keyboard or mouse was just used (not over SSH, not for an unattended `sudo -S`).
+- Turning the smart card on is limited to the user at the screen and refuses an app replaced meanwhile.
 
 ## [1.4.2] - 2026-12-11
 
