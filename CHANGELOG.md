@@ -6,7 +6,17 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Added
+- Settings › Face holds everything about the face in one place: enrolled faces and library, camera, sensitivity and model self-test, security, and what was learned and stored, with a history of the last 50 scans and a way to erase each.
+- Learned looks can be listed, forgotten one by one, or added to your faces once an administrator confirms.
+- "Require attention": the face must be turned to the camera with the eyes open.
+- "Always for administrator rights": sudo and administrator dialogs can require a head turn on their own.
+- Two failed scans in a row make the next one ask for a head turn.
+
 ### Changed
+- A frontal face now authenticates at once. The head turn is asked only when something looks wrong (an outline or glare around the face, or failed scans). Until an administrator confirms the new setting, an existing installation keeps asking every time; **Settings › Face › Security › Head turn › Always** keeps it that way.
+- Someone smaller in the background no longer stops a scan.
+- Changed settings are no longer reported as "paused": Face ID keeps working with the previous ones until they are confirmed.
 - Refreshed the documentation and added app screenshots from Mugshot 1.4.3.
 
 ### Fixed

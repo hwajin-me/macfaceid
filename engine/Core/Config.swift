@@ -21,6 +21,7 @@ enum Config {
     }
     static let gazeEnabled = flag("FACEID_GAZE", false)
     static let parallaxEnabled = flag("FACEID_PARALLAX", false)
+    static let historyEnabled = flag("FACEID_HISTORY", true)
     static let hudEnabled = flag("FACEID_HUD", true)
     static let defaultCosineThreshold: Float = 0.36
     static let cosineThreshold = Float(number("FACEID_THRESHOLD", Double(defaultCosineThreshold)))

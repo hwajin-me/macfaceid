@@ -70,7 +70,7 @@ enum Robustness {
     }
     /// One open, regular file only, never more than 128 KiB: a swapped, growing or special file
     /// cannot stall recognition or exceed the cap between the check and the read.
-    private static func boundedRead(_ path: String, limit: Int = 131072) -> (Data, stat)? {
+    static func boundedRead(_ path: String, limit: Int = 131072) -> (Data, stat)? {
         let fd = open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
         guard fd >= 0 else { return nil }
         defer { close(fd) }
@@ -165,19 +165,56 @@ enum Robustness {
                     let vector = row["vector"] as? [NSNumber] else { return false }
                 return Cosine.similarity(v, vector.map(\.floatValue)) > 0.995
             }) else { return }
-            rows.append(["bucket": bucket, "vector": v])
+            rows.append(["bucket": bucket, "vector": v, "date": Date().timeIntervalSince1970.rounded()])
             var counts: [String: Int] = [:]
             rows = rows.reversed().filter { row in
                 let b = row["bucket"] as! String
                 counts[b, default: 0] += 1
                 return counts[b]! <= 4
             }.reversed()
-            let data = try JSONSerialization.data(withJSONObject: [
-                "version": 1, "identity": identity(enrolled), "templates": Array(rows.suffix(12)),
-            ])
-            try LogicStorage.atomic(data, to: LogicStorage.path("adaptive.json"))
-            cacheStamp = nil
+            try store(rows, enrolled: enrolled)
         }
+    }
+    /// What was learned, for Settings › Face: never the vectors themselves.
+    static func summary(_ enrolled: [[Float]]) -> [[String: Any]] {
+        lock.lock()
+        defer { lock.unlock() }
+        return read(enrolled).map { row in
+            let vector = (row["vector"] as? [NSNumber])?.map(\.floatValue) ?? []
+            var item: [String: Any] = ["id": Library.key(vector), "bucket": row["bucket"] ?? "normal",
+                                       "score": Double(Cosine.best(vector, enrolled))]
+            if let date = row["date"] { item["date"] = date }
+            return item
+        }
+    }
+    /// Forgets one learned look.
+    static func forget(_ id: String, enrolled: [[Float]]) throws {
+        lock.lock()
+        defer { lock.unlock() }
+        try LogicStorage.locked("adaptive.lock") {
+            let rows = read(enrolled).filter { row in
+                Library.key((row["vector"] as? [NSNumber])?.map(\.floatValue) ?? []) != id
+            }
+            try store(rows, enrolled: enrolled)
+        }
+    }
+    private static func store(_ rows: [[String: Any]], enrolled: [[Float]]) throws {
+        let data = try JSONSerialization.data(withJSONObject: [
+            "version": 1, "identity": identity(enrolled), "templates": Array(rows.suffix(12)),
+        ])
+        try LogicStorage.atomic(data, to: LogicStorage.path("adaptive.json"))
+        cacheStamp = nil
+    }
+    /// Learned looks that may join the enrollment: close to the faces the user enrolled, one by
+    /// one. `original` leaves out looks added this way before, so repeated additions cannot walk
+    /// the enrollment towards someone else.
+    static func promotable(_ enrolled: [[Float]], original: [[Float]]) -> [[Float]] {
+        guard original.count >= 3 else { return [] }
+        lock.lock()
+        defer { lock.unlock() }
+        let bar = max(Config.defaultCosineThreshold, Config.cosineThreshold) + Float(Config.adaptiveMargin)
+        return read(enrolled).compactMap { ($0["vector"] as? [NSNumber])?.map(\.floatValue) }
+            .filter { corroborated($0, enrolled: original) >= bar }
     }
     static func reset() throws {
         lock.lock()

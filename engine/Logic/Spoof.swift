@@ -31,8 +31,11 @@ enum SceneMotion: Equatable {
 }
 
 enum Spoof {
-    /// Glare covering this share of the face cells, on `framesToDeny` frames, refuses.
+    /// Glare covering this share of the face cells asks for a head turn. Strong light on real skin
+    /// reaches it too (3 of 24 flash-lit studio portraits), so it takes more to refuse.
     static let glareLimit: Float = 0.14
+    /// This much, on `framesToDeny` frames in a row, refuses.
+    static let glareRefusal: Float = 0.3
     static let framesToDeny = 3
     /// A device must be seen moving with the face this many times.
     static let coMovesToDeny = 3
@@ -120,28 +123,9 @@ enum Spoof {
     /// three face sizes around it. Image coordinates, top-left origin.
     static func rectangles(_ img: BGRImage, face box: CGRect) -> [CGRect] {
         let side = max(box.width, box.height) * 3
-        let crop = CGRect(x: box.midX - side / 2, y: box.midY - side / 2, width: side, height: side)
-            .intersection(CGRect(x: 0, y: 0, width: img.width, height: img.height)).integral
-        guard crop.width >= 64, crop.height >= 64 else { return [] }
-        // Downscaled to about 224 pixels a side: edges of a device survive, the cost drops.
-        let scale = max(1, Int((max(crop.width, crop.height) / 224).rounded(.up)))
-        let cw = Int(crop.width) / scale, ch = Int(crop.height) / scale
-        var grey = [UInt8](repeating: 0, count: cw * ch)
-        for y in 0..<ch {
-            let row = (Int(crop.minY) + y * scale) * img.width
-            for x in 0..<cw {
-                let i = (row + Int(crop.minX) + x * scale) * 3
-                let b = 29 * Int(img.pixels[i])
-                let g = 150 * Int(img.pixels[i + 1])
-                let r = 77 * Int(img.pixels[i + 2])
-                grey[y * cw + x] = UInt8((b + g + r) >> 8)
-            }
-        }
-        guard let provider = CGDataProvider(data: Data(grey) as CFData),
-              let image = CGImage(width: cw, height: ch, bitsPerComponent: 8, bitsPerPixel: 8, bytesPerRow: cw,
-                                  space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGBitmapInfo(rawValue: 0),
-                                  provider: provider, decode: nil, shouldInterpolate: false,
-                                  intent: .defaultIntent) else { return [] }
+        // About 224 pixels a side: edges of a device survive, the cost drops.
+        let area = CGRect(x: box.midX - side / 2, y: box.midY - side / 2, width: side, height: side)
+        guard let (image, crop) = greyCrop(img, area, longest: 224) else { return [] }
         let request = VNDetectRectanglesRequest()
         request.minimumAspectRatio = 0.3
         request.maximumAspectRatio = 1.0
@@ -158,6 +142,31 @@ enum Spoof {
                           y: crop.minY + (1 - b.maxY) * crop.height,
                           width: b.width * crop.width, height: b.height * crop.height)
         }
+    }
+
+    /// A grey part of the frame for Vision, downscaled by a whole factor to about `longest`.
+    static func greyCrop(_ img: BGRImage, _ area: CGRect, longest: CGFloat) -> (CGImage, CGRect)? {
+        let crop = area.intersection(CGRect(x: 0, y: 0, width: img.width, height: img.height)).integral
+        guard crop.width >= 64, crop.height >= 64 else { return nil }
+        let scale = max(1, Int((max(crop.width, crop.height) / longest).rounded(.up)))
+        let cw = Int(crop.width) / scale, ch = Int(crop.height) / scale
+        var grey = [UInt8](repeating: 0, count: cw * ch)
+        img.pixels.withUnsafeBufferPointer { pixels in
+            for y in 0..<ch {
+                let row = (Int(crop.minY) + y * scale) * img.width
+                for x in 0..<cw {
+                    let i = (row + Int(crop.minX) + x * scale) * 3
+                    let b = 29 * Int(pixels[i]), g = 150 * Int(pixels[i + 1]), r = 77 * Int(pixels[i + 2])
+                    grey[y * cw + x] = UInt8((b + g + r) >> 8)
+                }
+            }
+        }
+        guard let provider = CGDataProvider(data: Data(grey) as CFData),
+              let image = CGImage(width: cw, height: ch, bitsPerComponent: 8, bitsPerPixel: 8, bytesPerRow: cw,
+                                  space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGBitmapInfo(rawValue: 0),
+                                  provider: provider, decode: nil, shouldInterpolate: false,
+                                  intent: .defaultIntent) else { return nil }
+        return (image, crop)
     }
 
     /// A rectangle that frames this face the way a held device or print does: the face lies
@@ -243,6 +252,12 @@ enum Spoof {
         private var lastDevice: (face: CGRect, rect: CGRect)?
         /// Scene motion since `lastDevice`, nil when part of it could not be measured.
         private var sceneSinceDevice: CGPoint? = .zero
+        /// Rectangle checks in a row that must be clean before a suspicion is dropped.
+        static let clearAfter = 4
+        private var doubt = 0
+
+        /// One look is enough to ask for more proof (a head turn); refusing takes `verdict`.
+        var suspicious: Bool { doubt > 0 }
 
         /// Why the scan must be refused, if it must.
         var verdict: String? {
@@ -252,8 +267,14 @@ enum Spoof {
         }
 
         mutating func add(_ reading: SpoofReading) {
+            let framed = reading.rectangles.contains { Spoof.frames($0, face: reading.face) }
+            if framed || (reading.glare ?? 0) >= Spoof.glareLimit {
+                doubt = Self.clearAfter
+            } else if reading.scene != .notChecked {
+                doubt = max(0, doubt - 1)
+            }
             // Consecutive frames only: a passing reflection does not add up over a scan.
-            if let glare = reading.glare { glareFrames = glare >= Spoof.glareLimit ? glareFrames + 1 : 0 }
+            if let glare = reading.glare { glareFrames = glare >= Spoof.glareRefusal ? glareFrames + 1 : 0 }
             switch reading.scene {
             case .notChecked: break
             case .unknown: sceneSinceDevice = nil

@@ -288,7 +288,7 @@ extension AppController: SPUUpdaterDelegate {
         }
         LockScreenSetupFlow.sealIsCurrent = {
             HelperManager.shared.refreshSealState()
-            return HelperManager.shared.sealState == .sealed
+            return HelperManager.shared.sealUsable
         }
         LockScreenSetupFlow.installIsProtected = { InstallIntegrity.isProtected() }
         LockScreenUnlockCoordinator.peerStepRequired = { PeerApproval.sealRequiresPeer }
@@ -461,7 +461,7 @@ extension AppController: SPUUpdaterDelegate {
         // sudo, administrator prompts and the lock screen are only ready when the engine
         // would accept a privileged check: protected install and current seal.
         let protectedInstall = InstallIntegrity.isProtected()
-        let privilegedReady = protectedInstall && HelperManager.shared.sealState == .sealed
+        let privilegedReady = protectedInstall && HelperManager.shared.sealUsable
         let lockScreenReady = enrolled
             && Settings.shared.screenUnlockEnabled
             && LoginPasswordStore.isConfigured

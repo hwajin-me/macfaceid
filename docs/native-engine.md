@@ -86,9 +86,13 @@ Privileged = `VERIFY_SUDO`, `VERIFY_AUTHZ`, `VERIFY_LOCK`, or a client with euid
    `minThreshold`, `liveness`, `peerRequired`, optional `peerKey` (base64 Curve25519 signing
    public key of the approving Mac) and optional `camera` (AVCaptureDevice.uniqueID).
    Missing/invalid → `ERR unsealed` without opening the camera.
-3. **Policy from the seal:** threshold = max(default 0.36, minThreshold); liveness on if sealed
-   true (missing key = true); peer required if sealed true; required matches ≥ 2; no adaptive
-   score lift; no learning.
+3. **Policy from the seal:** threshold = max(default 0.36, minThreshold); head turn on every
+   scan if `liveness` is sealed true (missing key = true), else only when `limits` ask for it:
+   `stepUp` (an outline or glare around the face, or two strangers in a row; default on),
+   `adminTurn` (sudo and administrator rights), `tokenLiveness`; `limits.attention` (default on)
+   needs a frontal face with open eyes; peer required if sealed true. Two consecutive matches at
+   least 0.08 above the threshold, four below that. No adaptive score lift: looks learned from a
+   match only count once added to the enrollment and sealed.
 4. **Camera:** never a virtual device (`transportType` 'virt' or non-physical device types are
    refused); if the seal names a camera, only that device.
 5. **Peer approval is verified by the engine**, not trusted from the app. The engine sends the

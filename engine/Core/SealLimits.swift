@@ -1,6 +1,6 @@
 import Foundation
 
-/// How strict Face ID is, chosen under Settings › Security. Part of the root-owned seal: changing
+/// How strict Face ID is, chosen under Settings › Face › Security. Part of the root-owned seal: changing
 /// it takes an administrator, so a program running as the user cannot relax it. Shared by the
 /// engine (reads), the installer (writes) and the app (shows).
 struct SealLimits: Equatable {
@@ -11,6 +11,14 @@ struct SealLimits: Equatable {
     /// Scans in a row that saw someone else before Face ID pauses; 0 never pauses.
     var failures = 5
     var pauseMinutes = 2
+    /// A head turn is asked only when something looks wrong: a screen or print outline, glare, or
+    /// scans that just saw someone else. Without it such a scan goes on as if nothing was seen.
+    var stepUp = true
+    /// Administrator rights and sudo always need the head turn: it shows the request is wanted,
+    /// where a glance at the screen would also approve one another program made.
+    var adminTurn = false
+    /// The face must be towards the camera with the eyes open, as Face ID requires attention.
+    var attention = true
 
     static let key = "limits"
     static let idleRange = 3...60, failureRange = 0...20, pauseRange = 1...60
@@ -23,9 +31,19 @@ struct SealLimits: Equatable {
               let idle = d["tokenIdle"], Self.idleRange.contains(idle),
               let count = d["failures"], Self.failureRange.contains(count),
               let pause = d["pauseMinutes"], Self.pauseRange.contains(pause) else { return nil }
+        // Newer entries: a seal written before them has their default.
+        func flag(_ name: String, _ fallback: Bool) -> Bool? {
+            guard let v = d[name] else { return fallback }
+            return (0...1).contains(v) ? v == 1 : nil
+        }
+        guard let step = flag("stepUp", true), let look = flag("attention", true),
+              let admin = flag("adminTurn", false) else { return nil }
         (tokenLiveness, tokenIdle, failures, pauseMinutes) = (live == 1, idle, count, pause)
+        (stepUp, attention, adminTurn) = (step, look, admin)
     }
     var dictionary: [String: Int] {
-        ["tokenLiveness": tokenLiveness ? 1 : 0, "tokenIdle": tokenIdle, "failures": failures, "pauseMinutes": pauseMinutes]
+        ["tokenLiveness": tokenLiveness ? 1 : 0, "tokenIdle": tokenIdle, "failures": failures,
+         "pauseMinutes": pauseMinutes, "stepUp": stepUp ? 1 : 0, "attention": attention ? 1 : 0,
+         "adminTurn": adminTurn ? 1 : 0]
     }
 }

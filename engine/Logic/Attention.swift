@@ -3,6 +3,7 @@ import Darwin
 import Foundation
 import ImageIO
 import UniformTypeIdentifiers
+import Vision
 
 // Shared, memory-only codecs. No captured image is persisted outside the library.
 enum LogicImage {
@@ -112,5 +113,75 @@ enum Attention {
         return p.terminationStatus == 0
             && String(data: output.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8)?
                 .trimmingCharacters(in: .whitespacesAndNewlines) == "ATTENTIVE"
+    }
+}
+
+/// Face ID's attention, in process and on every match candidate: the face is towards the camera
+/// and the eyes are open, so nobody unlocks this Mac with a sleeping or averted face.
+enum Facing {
+    /// Frontal enough to authenticate at once: judged on the five detector landmarks, about the
+    /// tolerance of someone sitting in front of the screen (a camera above or below included).
+    static func frontal(_ face: FaceRow) -> Bool {
+        let f = face.values.map(Double.init)
+        guard f.count >= 14, f.prefix(14).allSatisfy(\.isFinite) else { return false }
+        let eyes = CGPoint(x: (f[4] + f[6]) / 2, y: (f[5] + f[7]) / 2)
+        let mouth = CGPoint(x: (f[10] + f[12]) / 2, y: (f[11] + f[13]) / 2)
+        let dx = f[6] - f[4], dy = f[7] - f[5]
+        let width = hypot(dx, dy)
+        guard width >= 12, abs(atan2(dy, dx)) <= 0.6 else { return false }   // 34 degrees of tilt
+        // Along and across the eye line, so a tilted head is measured like an upright one.
+        let ax = dx / width, ay = dy / width
+        let nx = f[8] - eyes.x, ny = f[9] - eyes.y
+        let yaw = (nx * ax + ny * ay) / width
+        let height = (mouth.x - eyes.x) * -ay + (mouth.y - eyes.y) * ax
+        guard height >= width * 0.45 else { return false }
+        let pitch = (nx * -ay + ny * ax) / height
+        return abs(yaw) <= 0.32 && (0.2...0.85).contains(pitch)
+    }
+
+    /// Below this height-to-width ratio an eye is shut. Measured on public portraits: open eyes
+    /// 0.22 to 0.36, eyes looking down from 0.15, shut eyes 0.04 to 0.14.
+    static let shut: Double = 0.14
+
+    /// False only when both eyes are clearly shut. Unknown (dark glasses, no landmarks) passes:
+    /// this check refuses sleeping faces, it does not prove anything.
+    static func eyesOpen(_ img: BGRImage, _ face: FaceRow) -> Bool {
+        guard let ratios = eyeRatios(img, face) else { return true }
+        return max(ratios.0, ratios.1) >= shut
+    }
+
+    static func eyeRatios(_ img: BGRImage, _ face: FaceRow) -> (Double, Double)? {
+        let box = face.rect
+        let area = box.insetBy(dx: -box.width * 0.25, dy: -box.height * 0.25)
+        guard let (image, crop) = Spoof.greyCrop(img, area, longest: 256) else { return nil }
+        // Vision: normalised, bottom-left origin. Given the box, it does not look for faces again.
+        let known = VNFaceObservation(boundingBox: CGRect(
+            x: (box.minX - crop.minX) / crop.width, y: 1 - (box.maxY - crop.minY) / crop.height,
+            width: box.width / crop.width, height: box.height / crop.height))
+        let request = VNDetectFaceLandmarksRequest()
+        request.inputFaceObservations = [known]
+        do { try VNImageRequestHandler(cgImage: image, options: [:]).perform([request]) } catch { return nil }
+        guard let found = request.results?.first, let marks = found.landmarks,
+              let left = marks.leftEye, let right = marks.rightEye else { return nil }
+        let size = CGSize(width: crop.width, height: crop.height)
+        guard let l = ratio(left.pointsInImage(imageSize: size)), let r = ratio(right.pointsInImage(imageSize: size))
+        else { return nil }
+        return (l, r)
+    }
+
+    /// Height over width of an eye outline, measured along the line between its two far corners.
+    static func ratio(_ points: [CGPoint]) -> Double? {
+        guard points.count >= 4 else { return nil }
+        var ends = (points[0], points[1]), width = 0.0
+        for (i, a) in points.enumerated() {
+            for b in points[(i + 1)...] {
+                let d = Double(hypot(a.x - b.x, a.y - b.y))
+                if d > width { width = d; ends = (a, b) }
+            }
+        }
+        guard width > 0 else { return nil }
+        let ux = Double(ends.1.x - ends.0.x) / width, uy = Double(ends.1.y - ends.0.y) / width
+        let across = points.map { -uy * Double($0.x - ends.0.x) + ux * Double($0.y - ends.0.y) }
+        return (across.max()! - across.min()!) / width
     }
 }

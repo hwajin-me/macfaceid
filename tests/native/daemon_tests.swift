@@ -19,6 +19,12 @@ private final class SequenceCapture: DaemonCapture {
     func next() throws -> DaemonObservation? { rows.isEmpty ? nil : rows.removeFirst() }
     func close() {}
 }
+private final class PromptHUD: DaemonHUDSession {
+    var seen = [String]()
+    var cancelled: Bool { false }
+    func prompt(_ value: String) { if seen.last != value { seen.append(value) } }
+    func finish(_ value: String) {}
+}
 @main struct DaemonTests {
     static func check(_ value: @autoclosure () -> Bool, _ message: String) {
         if !value() {
@@ -91,6 +97,9 @@ private final class SequenceCapture: DaemonCapture {
         let stranger = [DaemonObservation](repeating: DaemonObservation(score: 0.1, brightness: 100), count: 320)
         let owner = [DaemonObservation](repeating: DaemonObservation(score: 0.9, brightness: 100), count: 20)
         limitDeps.now = { limitClock }
+        var counting = SealLimits()
+        counting.stepUp = false   // the head turn after two failures has its own check below
+        limitDeps.snapshot = { DaemonPolicy(enrolled: [[1]], liveness: false, limits: counting) }
         limitDeps.capture = { _, _ in SequenceCapture(rows) }
         let limited = Daemon(dependencies: limitDeps)
         func scans(_ kind: [DaemonObservation], _ count: Int) -> [String] {
@@ -104,7 +113,7 @@ private final class SequenceCapture: DaemonCapture {
         check(scans(stranger, 4).last == "FAIL", "four more")
         limitClock += 601
         check(scans(stranger, 1) == ["FAIL"] && scans(owner, 1) == ["OK"], "old failures are forgotten")
-        var custom = SealLimits()
+        var custom = counting
         (custom.failures, custom.pauseMinutes) = (3, 5)
         limitDeps.snapshot = { DaemonPolicy(enrolled: [[1]], liveness: false, limits: custom) }
         let strict = Daemon(dependencies: limitDeps)
@@ -114,6 +123,83 @@ private final class SequenceCapture: DaemonCapture {
         check(strictScan(owner) == "FAIL paused", "sealed count and pause")
         custom.failures = 0
         check(strictScan(owner) == "OK", "no limit")
+        // Face ID by default: a frontal face authenticates at once; more is asked only when needed.
+        var quickDeps = deps
+        var records = [ScanRecord]()
+        var frames = [DaemonObservation](), last: SequenceCapture?
+        let prompts = PromptHUD()
+        quickDeps.hud = { _, _, _ in prompts }
+        quickDeps.record = { records.append($0) }
+        quickDeps.capture = { _, _ in last = SequenceCapture(frames); return last! }
+        quickDeps.turn = { a, b in b.nose.x > a.nose.x ? 1 : 0 }
+        func quick(_ rows: [DaemonObservation], _ limits: SealLimits = SealLimits()) -> String {
+            var d = quickDeps
+            d.snapshot = { DaemonPolicy(enrolled: [[1]], liveness: false, limits: limits) }
+            prompts.seen = []
+            let warm = DaemonObservation(score: -1, brightness: 100)
+            frames = [warm, warm] + rows
+            return Daemon(dependencies: d).handle("VERIFY_LOCK", euid: 0)
+        }
+        func seen(_ score: Float, facing: Bool = true, framed: Bool = false, nose: CGFloat = 0) -> DaemonObservation {
+            let face = CGRect(x: 200, y: 150, width: 150, height: 150)
+            var row = DaemonObservation(score: score, brightness: 100)
+            row.facing = facing
+            row.parallax = ParallaxSample(hull: [], nose: CGPoint(x: nose, y: 0), brightness: 100)
+            row.spoof = SpoofReading(glare: 0, rectangles: framed ? [face.insetBy(dx: -30, dy: -30)] : [], face: face,
+                                     scene: .shift(.zero))
+            return row
+        }
+        check(quick([seen(0.8), seen(0.8), seen(0.8)]) == "OK" && last?.rows.count == 1 && prompts.seen.isEmpty,
+              "two clear frontal frames, no gesture asked")
+        check(records.last?.outcome == "ok" && records.last?.kind == "lock" && records.last?.score == 0.8, "scan recorded")
+        check(quick([DaemonObservation](repeating: seen(0.38), count: 6)) == "OK" && last?.rows.count == 2, "a close match holds four frames")
+        let turnedAway = [DaemonObservation](repeating: seen(0.8, facing: false), count: 20)
+        check(quick(turnedAway) != "OK" && prompts.seen == ["LOOK"], "eyes shut or averted: no match")
+        check(quick([seen(0.8), seen(0.8, facing: false), seen(0.8)]) == "OK", "a blink only skips its frame")
+        var lax = SealLimits()
+        lax.attention = false
+        check(quick(turnedAway, lax) == "OK", "attention is a setting")
+        check(quick([DaemonObservation](repeating: seen(0.8, framed: true), count: 60)) != "OK" && prompts.seen.first == "TURN",
+              "a face inside a frame has to turn")
+        let still = [DaemonObservation](repeating: seen(0.8, framed: true), count: 2)
+        let turnedHead = [DaemonObservation](repeating: seen(0.8, framed: true, nose: 1), count: 4)
+        check(quick(still + turnedHead) == "OK", "and passes once it does")
+        lax.stepUp = false
+        check(quick([DaemonObservation](repeating: seen(0.8, framed: true), count: 3), lax) == "OK", "step-up is a setting")
+        var admin = SealLimits()
+        admin.adminTurn = true
+        check(quick([seen(0.8), seen(0.8), seen(0.8)], admin) == "OK", "the lock screen stays fast")
+        var adminDeps = quickDeps
+        adminDeps.snapshot = { DaemonPolicy(enrolled: [[1]], liveness: false, limits: admin) }
+        adminDeps.capture = { _, _ in SequenceCapture([DaemonObservation](repeating: seen(0.8), count: 40)) }
+        for (verb, uid) in [("VERIFY_SUDO", uid_t(0)), ("VERIFY_DIALOG admin", getuid())] {
+            check(Daemon(dependencies: adminDeps).handle(verb, euid: uid) != "OK", "administrator rights ask for a turn")
+        }
+        check(Daemon(dependencies: adminDeps).handle("VERIFY_DIALOG keychain", euid: getuid()) == "OK", "a keychain dialog does not")
+        // Two scans of someone else: the next one asks for the turn as well.
+        var doubtRows = stranger
+        var doubtDeps = quickDeps
+        doubtDeps.snapshot = { DaemonPolicy(enrolled: [[1]], liveness: false) }
+        doubtDeps.capture = { _, _ in SequenceCapture(doubtRows) }
+        let doubting = Daemon(dependencies: doubtDeps)
+        for _ in 0..<2 { check(doubting.handle("VERIFY_DIALOG admin", euid: getuid()) == "FAIL", "stranger") }
+        doubtRows = [DaemonObservation](repeating: seen(0.8), count: 40)
+        prompts.seen = []
+        check(doubting.handle("VERIFY_DIALOG admin", euid: getuid()) != "OK" && prompts.seen.contains("TURN"), "doubt asks for a turn")
+        // Bad light during that turn does not hide someone else from the count.
+        var hidden = doubtDeps
+        hidden.now = { 9000 }
+        let counted = Daemon(dependencies: hidden)
+        doubtRows = stranger
+        for _ in 0..<5 { _ = counted.handle("VERIFY_DIALOG admin", euid: getuid()) }
+        check(counted.handle("VERIFY_DIALOG admin", euid: getuid()) == "FAIL paused", "strangers count while a turn is asked")
+        // Exposure that only drifts does not hold the first match back.
+        var warmup = CaptureWarmup(limit: 8, delta: 1.5)
+        _ = warmup.consume(110)
+        check(warmup.consume(114) && warmup.finished, "well exposed after two frames")
+        warmup = CaptureWarmup(limit: 8, delta: 1.5)
+        _ = warmup.consume(10)
+        check(!warmup.consume(14), "still dark")
         deps.snapshot = { throw CoreError.invalid("unsealed") }
         check(Daemon(dependencies: deps).handle("VERIFY_LOCK", euid: 0) == "ERR unsealed", "seal required")
         deps.protectedInstall = { false }

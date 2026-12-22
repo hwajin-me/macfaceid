@@ -32,8 +32,13 @@ if [ "${ALLOW_UNSIGNED_PKG:-0}" != "1" ]; then
   codesign --verify --strict -R '=anchor apple generic and certificate leaf[field.1.2.840.113635.100.6.1.13] exists' "$APP" \
     || { echo "Distribution requires a Developer ID Application signature (local tests: ALLOW_UNSIGNED_PKG=1)." >&2; exit 1; }
 fi
-IDENTITY="$(security find-identity -v 2>/dev/null \
-            | sed -n 's/.*"\(Developer ID Installer: [^"]*\)".*/\1/p' | head -1)"
+# A local package stays unsigned unless an identity is named: productbuild waits without a word
+# on a keychain dialog nobody may be there to answer.
+IDENTITY=""
+if [ "${ALLOW_UNSIGNED_PKG:-0}" != "1" ]; then
+  IDENTITY="$(security find-identity -v 2>/dev/null \
+              | sed -n 's/.*"\(Developer ID Installer: [^"]*\)".*/\1/p' | head -1)"
+fi
 if [ -n "${MUGSHOT_INSTALLER_IDENTITY:-}" ]; then
   IDENTITY="$MUGSHOT_INSTALLER_IDENTITY"
 fi

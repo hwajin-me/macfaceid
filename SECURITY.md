@@ -2,8 +2,9 @@
 
 ## Threat model
 
-Mugshot uses a 2D RGB webcam. A convincing photo or video can fool the camera,
-even with liveness checks enabled. Use the regular macOS authentication options
+Mugshot uses a 2D RGB webcam. By default it favours speed: a frontal face is enough unless a
+screen, a print or glare is noticed. A convincing photo or video can fool the camera, even when
+the head turn is always required. Use the regular macOS authentication options
 when you need stronger protection. The default sudo integration keeps the
 password fallback available.
 

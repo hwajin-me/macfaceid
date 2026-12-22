@@ -47,6 +47,64 @@ import Foundation
         check(
             Robustness.match(vector, enrolled: [vector], bucket: "normal", adaptive: false)
                 == Cosine.best(vector, [vector]), "adaptive disabled score")
+        // Learned looks: listed without vectors, forgotten one by one, and added to the enrollment
+        // only when they are close to the faces the user enrolled.
+        do {
+            func look(_ seed: Int, _ noise: Float) -> [Float] {
+                (0..<128).map { 1 + noise * (($0 * 7 + seed * 13) % 11 < 5 ? 1 : -1) }
+            }
+            let rows: [[String: Any]] = (0..<4).map { ["id": "e\($0)", "group": "own", "vector": look($0, 0.1), "face": "AA=="] }
+            try Library.write(rows)
+            let enrolled = (0..<4).map { look($0, 0.1) }
+            Robustness.learn(look(5, 0.3), enrolled: enrolled, bucket: "normal")
+            Robustness.learn(look(6, 0.3), enrolled: enrolled, bucket: "dark")
+            var info = try FaceDataCommand.summary()
+            let learned = info["learned"] as? [[String: Any]] ?? []
+            check(learned.count == 2 && learned[0]["vector"] == nil && learned[0]["date"] != nil, "learned looks listed")
+            check(info["promotable"] as? Int == 2 && info["images"] as? Int == 4, "face data summary")
+            try Robustness.forget(learned[0]["id"] as! String, enrolled: enrolled)
+            check(Robustness.summary(enrolled).count == 1, "one look forgotten")
+            try FaceDataCommand.clearImages()
+            info = try FaceDataCommand.summary()
+            check(info["images"] as? Int == 0 && info["vectors"] as? Int == 4 && (info["learned"] as? [Any])?.count == 1,
+                  "images go, vectors and learning stay")
+            try FaceDataCommand.addLearned()
+            info = try FaceDataCommand.summary()
+            check(info["vectors"] as? Int == 5 && info["added"] as? Int == 1 && info["enrollments"] as? Int == 1
+                && (info["learned"] as? [Any])?.isEmpty == true, "a learned look joins the enrollment")
+            // A planted look of someone else is never offered.
+            let all = try Library.read().compactMap { ($0["vector"] as? [NSNumber])?.map(\.floatValue) }
+            let other: [Float] = (0..<128).map { $0 % 2 == 0 ? 1 : -1 }
+            try LogicStorage.atomic(JSONSerialization.data(withJSONObject: [
+                "version": 1, "identity": Robustness.identity(all), "templates": [["bucket": "normal", "vector": other]],
+            ]), to: LogicStorage.path("adaptive.json"))
+            check(Robustness.promotable(all, original: enrolled).isEmpty, "a stranger's look cannot be added")
+            ScanHistory.add(ScanRecord(verb: "VERIFY_SUDO", dialog: nil, ok: false, reason: "mismatch best=0.120 frames=9", seconds: 1.234))
+            for _ in 0..<60 { ScanHistory.add(ScanRecord(verb: "VERIFY_LOCK", dialog: nil, ok: true, reason: "score=0.700", seconds: 0.4)) }
+            check(ScanHistory.read().count == ScanHistory.limit, "history is bounded")
+            try FaceDataCommand.erase()
+            info = try FaceDataCommand.summary()
+            check(info["vectors"] as? Int == 0 && (info["history"] as? [Any])?.isEmpty == true, "everything erased")
+        }
+        // Attention: pose from the five landmarks, whatever the tilt.
+        do {
+            func face(nose: CGPoint, tilt: Double = 0) -> FaceRow {
+                let points = [CGPoint(x: -30, y: -20), CGPoint(x: 30, y: -20), nose, CGPoint(x: -22, y: 40), CGPoint(x: 22, y: 40)]
+                var v: [Float] = [220, 160, 160, 160]
+                for p in points {
+                    v.append(Float(300 + p.x * cos(tilt) - p.y * sin(tilt)))
+                    v.append(Float(240 + p.x * sin(tilt) + p.y * cos(tilt)))
+                }
+                return FaceRow(values: v + [0.9])
+            }
+            let ahead = CGPoint(x: 0, y: 12)
+            check(Facing.frontal(face(nose: ahead)) && Facing.frontal(face(nose: ahead, tilt: 0.4)), "frontal, upright or tilted")
+            check(!Facing.frontal(face(nose: CGPoint(x: 28, y: 12))), "turned away")
+            check(!Facing.frontal(face(nose: ahead, tilt: 1.2)), "lying down")
+            let open = Facing.ratio([CGPoint(x: 0, y: 0), CGPoint(x: 5, y: 3), CGPoint(x: 10, y: 0), CGPoint(x: 5, y: -3)])
+            let shut = Facing.ratio([CGPoint(x: 0, y: 0), CGPoint(x: 5, y: 0.4), CGPoint(x: 10, y: 0), CGPoint(x: 5, y: -0.4)])
+            check(abs((open ?? 0) - 0.6) < 0.01 && (shut ?? 1) < Facing.shut, "eye height over width")
+        }
         do {
             func unit(_ i: Int, _ w: Float = 1) -> [Float] { var v = [Float](repeating: 0.05, count: 128); v[i] = w; return v }
             let close = [unit(0), unit(0, 0.9), unit(1, 0.2).enumerated().map { $0.offset == 0 ? 0.95 : $0.element }]

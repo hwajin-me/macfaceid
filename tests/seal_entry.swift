@@ -79,6 +79,11 @@ import Foundation
         }
         let limited: [String: Any] = ["sha256": "old", "limits": strict.dictionary]
         check(try limits(strict.dictionary, previous: [:]) == strict, "limits sealed")
+        // Entries added later keep their default in an older seal, and are read strictly.
+        let older = ["tokenLiveness": 0, "tokenIdle": 10, "failures": 5, "pauseMinutes": 2]
+        check(SealLimits(older) == SealLimits(), "an older seal has the defaults")
+        check(SealLimits(older.merging(["stepUp": 2]) { $1 }) == nil, "a malformed flag is refused")
+        check(SealLimits(older.merging(["stepUp": 0, "attention": 0, "adminTurn": 1]) { $1 })?.attention == false, "flags are read")
         check(try limits(nil, previous: limited) == strict, "nil keeps the sealed limits")
         check(try limits(SealLimits().dictionary, previous: limited, carryOver: true) == strict, "automatic re-seal keeps the limits")
         check(try limits(nil, previous: ["limits": ["failures": 999]]) == SealLimits(), "damaged limits fall back to the defaults")

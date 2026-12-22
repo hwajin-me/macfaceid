@@ -21,8 +21,9 @@ case "adaptive-reset":
         fputs("adaptive-reset failed\n", stderr)
         status = 1
     }
+case "face-data": status = FaceDataCommand.run(rest)
 default:
-    fputs("usage: faceid {daemon|enroll|library|verify|selftest|adaptive-reset|diag|benchmark}\n", stderr)
+    fputs("usage: faceid {daemon|enroll|library|verify|selftest|adaptive-reset|face-data|diag|benchmark}\n", stderr)
     status = 2
 }
 exit(status)

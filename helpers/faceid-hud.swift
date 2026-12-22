@@ -944,6 +944,8 @@ final class HUD: NSObject, NSApplicationDelegate {
         case "SUCCESS", "OK": succeed()
         case "LIGHT" where !done:
             setText(requestContext, detail: T("Use even lighting", "Éclairage uniforme"), color: AMBER)
+        case "SCAN" where !done:   // back to the plain scan after a hint
+            setText(requestContext, detail: "", color: .white)
         case "TURN" where !done:
             setText(requestContext, detail: T("Turn your head slightly", "Tournez un peu la tête"), color: .white)
         case "LOOK" where !done:

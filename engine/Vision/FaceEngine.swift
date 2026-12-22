@@ -57,6 +57,13 @@ final class FaceEngine {
     static func largestFace(_ faces: [FaceRow]) -> FaceRow? {
         faces.max { $0.values[2] * $0.values[3] < $1.values[2] * $1.values[3] }
     }
+    /// The one face in front of the camera: alone, or much closer than whoever else is in view.
+    /// Two of about the same size are ambiguous, so neither counts.
+    static func dominantFace(_ faces: [FaceRow]) -> FaceRow? {
+        guard let face = largestFace(faces) else { return nil }
+        let near = faces.filter { $0.values[2] >= face.values[2] * 0.6 }
+        return near.count == 1 ? face : nil
+    }
     func align(_ image: BGRImage, face: FaceRow) -> BGRImage { Align.crop(image, face: face) }
     func feature(_ image: BGRImage, face: FaceRow) -> [Float] {
         do { return try embedder.feature(align(image, face: face)) } catch {

@@ -28,7 +28,6 @@ struct SettingsView: View {
     @State private var guardActive = Status.guardActive
     @State private var componentBusy: Int?
     @State private var note = ""
-    @State private var confirmingReset = false
     @State private var showingSetup = false
     @State private var showingLockSetup = false
     @State private var testResult: TestResult?
@@ -43,7 +42,6 @@ struct SettingsView: View {
     @State private var componentsStale = false
     @State private var tokenActive = false
     @State private var page: Page? = .overview
-    @AppStorage("faceid.keepAnalysis") private var keepAnalysis = false
     @ObservedObject private var sync = PreferenceSync.shared
     // Listé une fois : brancher un iPhone pendant que la fenêtre est ouverte est rare,
     // et ré-interroger AVFoundation à chaque rendu réveillerait le téléphone.
@@ -53,14 +51,13 @@ struct SettingsView: View {
     struct TestResult { let ok: Bool; let detail: String; var failure: String? = nil }
 
     private enum Page: String, Hashable, CaseIterable {
-        case overview, face, session, terminal, camera, security, notch, conditions, devices
+        case overview, face, session, terminal, security, notch, conditions, devices
         var title: String {
             switch self {
             case .overview: return L("ui.overview")
             case .face: return L("home.face")
             case .session: return L("home.session")
             case .terminal: return L("page.prompts")
-            case .camera: return L("ui.recognition")
             case .security: return L("page.security")
             case .notch: return L("ui.notch-motion")
             case .conditions: return L("ui.access-conditions")
@@ -73,7 +70,6 @@ struct SettingsView: View {
             case .face: return "faceid"
             case .session: return "lock.display"
             case .terminal: return "terminal"
-            case .camera: return "camera"
             case .security: return "checkmark.shield"
             case .notch: return "macbook"
             case .conditions: return "location"
@@ -82,7 +78,7 @@ struct SettingsView: View {
         }
         var color: Color {
             switch self {
-            case .overview, .camera: return .gray
+            case .overview: return .gray
             case .face: return .green
             case .session: return .indigo
             case .terminal: return Color(white: 0.28)
@@ -103,16 +99,16 @@ struct SettingsView: View {
 
     @ObservedObject private var sealHelper = HelperManager.shared
     @State private var confirmingLockDisable = false
-    @State private var resettingLearning = false
+    @State private var faceSection = FaceSection.faces
     /// Set by a link to Face Library: the Face page then opens scrolled to it.
     @State private var showLibrary = false
 
     var body: some View {
         NavigationSplitView {
             List(selection: $page) {
-                links([.overview])
-                Section(L("ui.authentication")) { links([.face, .session, .terminal]) }
-                Section(L("ui.settings")) { links([.camera, .security, .conditions, .notch, .devices]) }
+                links([.overview, .face])
+                Section(L("ui.authentication")) { links([.session, .terminal, .security, .conditions]) }
+                Section(L("ui.settings")) { links([.notch, .devices]) }
             }
             .listStyle(.sidebar)
             .navigationSplitViewColumnWidth(min: 200, ideal: 220, max: 280)
@@ -181,9 +177,8 @@ struct SettingsView: View {
                 case .face: facePage
                 case .session: lockScreenPage
                 case .terminal: terminalPage
-                case .camera: cameraPage
                 case .security:
-                    SecurityOptions(token: Status.tokenAvailable || tokenActive, apply: applyDaemon)
+                    SecurityOptions(token: Status.tokenAvailable || tokenActive)
                 case .notch: notchPage
                 case .conditions: RecognitionOptions()
                 case .devices: devicesPage
@@ -350,7 +345,7 @@ struct SettingsView: View {
         settings.screenUnlockEnabled && hasPassword
     }
     /// The engine would accept sudo, lock-screen and administrator checks right now.
-    private var privilegedReady: Bool { protectedInstall && sealHelper.sealState == .sealed }
+    private var privilegedReady: Bool { protectedInstall && sealHelper.sealUsable }
     private var lockReady: Bool { enrolled && lockConfigured && accessibilityTrusted && privilegedReady }
     /// Something privileged is set up but the engine would refuse it (seal or install).
     private var privilegedBlocked: Bool { enrolled && (sudoActive || lockConfigured) && !privilegedReady }
@@ -398,6 +393,22 @@ struct SettingsView: View {
     // ---- visage ----
     @ViewBuilder private var facePage: some View {
         Section {
+            Picker(L("home.face"), selection: $faceSection) {
+                ForEach(FaceSection.allCases) { Text($0.title).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+        }
+        switch faceSection {
+        case .faces: facesSection
+        case .recognition: recognitionSection
+        case .security: FaceSecurityOptions(apply: applyDaemon)
+        case .data: FaceDataSection(changed: { refreshStatus(); applyDaemon() }, apply: applyDaemon)
+        }
+    }
+
+    @ViewBuilder private var facesSection: some View {
+        Section {
             LabeledContent {
                 Button(enrolled ? L("set.face.reenroll") : L("set.face.setup")) { onEnroll(false) }
             } label: {
@@ -415,27 +426,6 @@ struct SettingsView: View {
                 .frame(maxWidth: .infinity)
             }
             if let r = testResult { testResultRow(r) }
-        }
-
-        Section {
-            if enrolled {
-                // Adaptive templates learned from strong matches (per lighting bucket).
-                // Enrolled faces are never changed by learning; this only clears what was learned.
-                LabeledContent {
-                    Button(L("set.face.adaptive.reset")) { confirmingReset = true }
-                        .disabled(resettingLearning)
-                        .confirmationDialog(L("set.face.adaptive.reset"), isPresented: $confirmingReset) {
-                            Button(L("set.face.adaptive.reset"), role: .destructive, action: resetLearning)
-                            Button(L("ui.cancel-action"), role: .cancel) {}
-                        } message: { Text(L("ui.reset-help")) }
-                } label: {
-                    SettingLabel(title: L("set.face.adaptive"), detail: L("set.face.adaptive.help"))
-                }
-            }
-            Toggle(isOn: $keepAnalysis) {
-                SettingLabel(title: L("ui.keep-analysis-images-for-future-enrollments"),
-                             detail: L("ui.saves-face-crops-eye-regions-model-inputs-lighting-and-motion-maps-locally-existing-vectors-have-no-"))
-            }
         }
 
         Section { FaceLibraryView { refreshStatus(); applyDaemon() } }.id("library")
@@ -457,19 +447,6 @@ struct SettingsView: View {
                     .textSelection(.enabled)
             }
             Spacer(minLength: 0)
-        }
-    }
-
-    private func resetLearning() {
-        guard !resettingLearning else { return }
-        resettingLearning = true
-        let env = settings.env
-        DispatchQueue.global(qos: .userInitiated).async {
-            let result = Run.faceid(["adaptive-reset"], env: env)
-            DispatchQueue.main.async {
-                resettingLearning = false
-                note = result.code == 0 ? L("set.face.adaptive.cleared") : result.out
-            }
         }
     }
 
@@ -758,7 +735,7 @@ struct SettingsView: View {
     }
 
     // ---- reconnaissance ----
-    @ViewBuilder private var cameraPage: some View {
+    @ViewBuilder private var recognitionSection: some View {
         Section {
             if cameras.isEmpty {
                 Label(L("set.behavior.camera.none"), systemImage: "video.slash")
@@ -788,8 +765,9 @@ struct SettingsView: View {
         }
         .onAppear { cameras = Cameras.list() }
 
-        // sudo, the lock screen and administrator prompts use the sealed policy instead
-        // (fixed short budgets, HUD always on, no gaze check): these only shape the Test.
+        FaceModelSection()
+
+        // sudo, the lock screen and administrator prompts have their own short, fixed budgets.
         Section {
             LabeledContent(L("set.recognition.timeout")) {
                 HStack(spacing: 10) {
@@ -804,13 +782,10 @@ struct SettingsView: View {
                         .accessibilityHidden(true)
                 }
             }
-            Toggle(isOn: $settings.gaze.onChange(applyDaemon)) {
-                SettingLabel(title: L("ui.require-gaze-toward-camera"), detail: L("ui.gaze.desc"))
-            }
         } header: {
             Text(L("set.testonly.header"))
         } footer: {
-            Text(L("set.testonly.footer"))
+            Text(L("face.timeout.desc"))
         }
 
         Section {
@@ -887,7 +862,7 @@ struct SettingsView: View {
             Toggle(isOn: $sync.enabled) {
                 SettingLabel(title: L("ui.sync-preferences-via-icloud-drive"), detail: sync.status)
             }
-            Button(L("ui.manage-encrypted-face-sync")) { showLibrary = true; page = .face }
+            Button(L("ui.manage-encrypted-face-sync")) { showLibrary = true; faceSection = .faces; page = .face }
                 .buttonStyle(.link)
         } footer: {
             Text(L("ui.sync.desc"))

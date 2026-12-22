@@ -36,13 +36,14 @@ The [README](../README.md) covers installation and first setup.
   macOS behavior; the supported Face ID integration is the Authorization Plugin path.
 - **Not covered:** the login window and FileVault, sudo over SSH or without a terminal, and
   keychains whose password differs from the login password.
-- **Anti-spoofing:** with liveness on (the sealed default), two passive cues refuse a scan
-  on top of the head-turn challenge: broad glare or cool sheen over the face (a screen or glossy
-  print) on three frames, or a rectangle that tightly frames the face and moves with it (a
-  phone, tablet or printed photo). They only refuse, never accept, and abstain when the face is
-  too dark, too bright or too small. A frame in the background (monitor, door) does not move
-  with your head and is ignored. A webcam still sees a flat image: a good video replay is not
-  reliably stopped, so Face ID stays a convenience, with Touch ID and the password unchanged.
+- **Anti-spoofing:** by default a frontal face with open eyes authenticates at once, as Face ID
+  does. Two passive cues are judged on every scan. A screen or print outline around the face, or
+  glare over it, makes the scan ask for a slight head turn; so do two scans in a row of someone
+  else. An outline that moves with the face, or broad glare on three frames, refuses the scan.
+  **Settings › Face › Security** can ask for the turn every time (most resistant), or only for
+  administrator rights and sudo. A webcam sees a flat image: a photo or video that shows no
+  outline and no glare can pass the default, and a good replay is not reliably stopped by any
+  setting. Face ID stays a convenience, with Touch ID and the password unchanged.
 - **Failures:** if the engine, the app or the notch display stops, macOS shows its own prompt at
   once; the app restarts a crashed engine. A root guard (`us.myong.mugshot.guard`) puts back a
   missing PAM module within seconds, and restores the original macOS administrator rules when the
@@ -152,11 +153,9 @@ private CloudKit database. Compare the request code on the two displays. The
 request does not identify the shell command. The normal sudo password fallback
 and credential cache remain in effect.
 
-The optional lighting and head turn check compares nose movement against the
-plane estimated from the eyes and mouth. It rejects poorly exposed samples and
-requires another matching frame after slight movement. It adds latency and may
-reject genuine users. It cannot measure physical depth or guarantee protection
-against photos or video. See [local inference measurements](recognition-performance.md).
+The head turn compares nose movement against the plane estimated from the eyes and
+mouth. It rejects poorly exposed samples and adds a second or two. It cannot measure
+physical depth or guarantee protection against photos or video. See [local inference measurements](recognition-performance.md).
 
 ## System integration (sudo, screen lock, administrator prompts)
 
@@ -185,16 +184,20 @@ framework has no authentication extension point; Authorization Plugins are the s
 mechanism.
 
 Face recognition is weaker than a password: anyone who looks like you, or a convincing
-replica, may pass. Because there is no chooser, the sealed liveness check (a deliberate head
-turn the HUD asks for) is what shows intent: keep it on so a program cannot get administrator
-rights just because you are sitting in front of the camera.
+replica, may pass. There is no chooser, and by default a look at the camera is enough: while you
+sit in front of this Mac, a request another program makes is approved as fast as your own. Turn on
+**Settings › Face › Security › Always for administrator rights** to answer those with a deliberate
+head turn, or **Security › Press Return yourself** to confirm filled dialogs.
 
 ## Privacy and security
 
 Recognition runs on your Mac using OpenCV’s **YuNet** face detector and **SFace**
 recognition model. Enrolled embeddings and local engine data live in
 `~/Library/Application Support/faceid`. Face images are optional and off by default. **Face → Face library**
-requires macOS authentication. It shows individual vectors, eye crops, aligned model
+requires macOS authentication. **Face → Learning & Data** lists what is stored, what was
+learned and the last 50 scans (what asked, when, the result; never an image), and erases any of
+it. Learned looks only help the test until you add them to your faces, which an administrator
+confirms. The library shows individual vectors, eye crops, aligned model
 inputs, lighting and relative motion from new guided enrollments when saved.
 A color map of motion between views cannot measure physical depth. Old vectors
 are grouped under Legacy and have no recoverable photo.

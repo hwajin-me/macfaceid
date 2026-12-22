@@ -31,8 +31,8 @@ final class NativeDaemonCapture: DaemonCapture {
         let brightness = signature.mean
         if warmingUp { return DaemonObservation(score: -1, brightness: brightness) }
         let faces = engine.detect(image, threshold: privileged ? 0.7 : Config.detectConfidence)
-        let requireSingle = policy.liveness || (!privileged && Config.gazeEnabled)
-        guard !requireSingle || faces.count == 1, let face = FaceEngine.largestFace(faces) else {
+        guard let face = FaceEngine.dominantFace(faces) else {
+            spoofFrame = 0   // the next face starts with a full check
             return DaemonObservation(
                 score: -1, brightness: brightness, singleFace: false, anyFace: !faces.isEmpty)
         }
@@ -44,22 +44,26 @@ final class NativeDaemonCapture: DaemonCapture {
         let score =
             vector.count == 128
             ? Robustness.match(vector, enrolled: policy.enrolled, bucket: bucket, adaptive: !privileged) : -1
+        // The eyes (Vision, a few milliseconds) only matter on a frame that could match.
+        let facing = !policy.limits.attention || score < policy.threshold ? true
+            : Facing.frontal(face) && Facing.eyesOpen(image, face)
         return DaemonObservation(
             score: score, brightness: brightness,
             attentive: privileged || !Config.gazeEnabled ? true : Attention.attentive(image, face),
+            facing: facing,
             occluded: Robustness.occlusionReason(face) != nil,
-            parallax: policy.liveness ? Parallax.sample(image, face) : nil,
-            spoof: policy.liveness ? spoofReading(image, face) : nil,
-            learn: privileged
-                ? nil : { Robustness.learn(vector, enrolled: self.policy.enrolled, bucket: bucket) })
+            parallax: Parallax.sample(image, face),
+            spoof: spoofReading(image, face),
+            learn: { Robustness.learn(vector, enrolled: self.policy.enrolled, bucket: bucket) })
     }
-    /// Glare every frame (about 2 ms); rectangles every third frame (Vision, about 10 ms).
+    /// Glare every frame (about 2 ms); rectangles on the first frame of a face, before it can
+    /// match, then every third (Vision, about 10 ms).
     private func spoofReading(_ image: BGRImage, _ face: FaceRow) -> SpoofReading {
         spoofFrame += 1
         let box = face.rect
         var reading = SpoofReading(glare: Spoof.glare(image, face: box, eyes: Array(face.landmarks.prefix(2))),
                                    face: box)
-        guard spoofFrame % 3 == 0 else { return reading }
+        guard spoofFrame % 3 == 1 else { return reading }
         reading.rectangles = Spoof.rectangles(image, face: box)
         // Scene motion since the last check, leaving out where the face was and is now.
         let thumbnail = Spoof.thumbnail(image)
@@ -111,7 +115,8 @@ extension Daemon {
                     }
                     return DaemonPolicy(
                         enrolled: rows, threshold: Config.cosineThreshold, liveness: Config.parallaxEnabled,
-                        peerRequired: Config.flag("FACEID_PEER_REQUIRED", false))
+                        peerRequired: Config.flag("FACEID_PEER_REQUIRED", false),
+                        limits: (try? Seal().snapshot(required: false))?.limits ?? SealLimits())
                 },
                 capture: { try NativeDaemonCapture(policy: $0, privileged: $1) },
                 turn: Parallax.turn,
@@ -120,6 +125,7 @@ extension Daemon {
                 alreadyAuthorized: { PriorAuthentication.covers($0) },
                 afterAnswer: { work in DispatchQueue.global(qos: .userInitiated).async(execute: work) },
                 stuck: { exit(EX_SOFTWARE) },
+                record: { ScanHistory.add($0) },
                 atTheMac: { Presence.atTheMac(within: $0) }))
     }
 }

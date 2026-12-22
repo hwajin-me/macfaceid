@@ -242,16 +242,22 @@ final class Settings: ObservableObject {
 
     @Published var timeout: Double { didSet { d.set(timeout, forKey: "faceid.timeout") } }
     @Published var threshold: Double { didSet { d.set(threshold, forKey: "faceid.threshold") } }
-    // Liveness (lighting + head-turn parallax) is on unless the user turned it off:
-    // without it a printed photo or a screen can pass an RGB-only match.
-    @Published var parallax = UserDefaults.standard.object(forKey: "faceid.parallax") as? Bool ?? true {
+    // Off by default, as Face ID: a frontal face authenticates at once and the head turn is asked
+    // when something looks wrong (SealLimits.stepUp). On: every scan asks for it.
+    @Published var parallax = UserDefaults.standard.object(forKey: "faceid.parallax") as? Bool ?? false {
         didSet { d.set(parallax, forKey: "faceid.parallax") }
     }
     // No longer shown or sent to the engine: Face ID now replaces the password prompt
     // without a chooser. Kept only because Preferences-v1.json (iCloud Drive) requires the
     // field, so older Mugshot versions on other Macs can still decode it.
     @Published var modal: Bool { didSet { d.set(modal, forKey: "faceid.modal") } }
+    // Neither shown nor sent any more: SealLimits.attention applies to every scan. Kept, like
+    // `modal`, for the preferences file shared with older versions.
     @Published var gaze: Bool { didSet { d.set(gaze, forKey: "faceid.gaze") } }
+    /// Keep looks from clear matches (engine/Logic/Robustness.swift).
+    @Published var adaptive: Bool { didSet { d.set(adaptive, forKey: "faceid.adaptive") } }
+    /// Keep the outcome of the last scans (engine/Logic/ScanHistory.swift).
+    @Published var history: Bool { didSet { d.set(history, forKey: "faceid.history") } }
     @Published var hud: Bool { didSet { d.set(hud, forKey: "faceid.hud") } }
     @Published var screenUnlockEnabled: Bool {
         didSet { d.set(screenUnlockEnabled, forKey: "faceid.screenUnlock") }
@@ -291,6 +297,8 @@ final class Settings: ObservableObject {
         threshold = d.object(forKey: "faceid.threshold") as? Double ?? 0.36
         modal = d.object(forKey: "faceid.modal") as? Bool ?? true
         gaze = d.bool(forKey: "faceid.gaze")
+        adaptive = d.object(forKey: "faceid.adaptive") as? Bool ?? true
+        history = d.object(forKey: "faceid.history") as? Bool ?? true
         hud = d.object(forKey: "faceid.hud") as? Bool ?? true
         screenUnlockEnabled = d.object(forKey: "faceid.screenUnlock") as? Bool ?? false
         scanOnHover = d.object(forKey: "faceid.scanOnHover") as? Bool ?? false
@@ -313,7 +321,8 @@ final class Settings: ObservableObject {
     var env: [String: String] {
         var e = ["FACEID_TIMEOUT": String(timeout),
                  "FACEID_THRESHOLD": String(format: "%.2f", threshold),
-                 "FACEID_GAZE": gaze ? "1" : "0",
+                 "FACEID_ADAPTIVE": adaptive ? "1" : "0",
+                 "FACEID_HISTORY": history ? "1" : "0",
                  "FACEID_PARALLAX": parallax ? "1" : "0",
                  "FACEID_HUD": hud ? "1" : "0",
                  FusionDisplay.preferenceKey: lockHUDDisplay]

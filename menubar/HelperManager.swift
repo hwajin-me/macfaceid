@@ -13,19 +13,23 @@ final class HelperManager: ObservableObject {
     static let sealChanged = Notification.Name("MugshotSealChanged")
     /// `unneeded`: no seal file matters because neither sudo/administrator prompts nor
     /// lock-screen unlock are set up (or no face is enrolled). Neutral, not a warning.
-    enum SealState: Equatable { case sealed, unneeded, pending, paused, failed(String) }
+    /// `outdated`: the sealed face is current and Face ID works, with the settings sealed before.
+    enum SealState: Equatable { case sealed, unneeded, outdated, pending, paused, failed(String) }
     @Published private(set) var sealState: SealState = .unneeded
     private var sealWork: DispatchWorkItem?
     private var sealGeneration = UUID()
     private var sealInFlight = false
     private var sealQueue: [(Double, String?, (Bool, String) -> Void)] = []
     var sealPending: Bool { sealState == .pending }
+    /// The engine accepts this seal, whether or not the latest settings are in it.
+    var sealUsable: Bool { sealState == .sealed || sealState == .outdated }
     /// Something privileged depends on the seal and it is not current.
     var sealNeedsAttention: Bool { sealState != .sealed && sealState != .unneeded }
     var sealMessage: String {
         switch sealState {
         case .sealed, .unneeded: return ""
         case .pending: return L("seal.pending")
+        case .outdated: return L("seal.outdated")
         case .paused: return L("seal.paused")
         case .failed(let message): return String(format: L("seal.error"), message)
         }
@@ -60,7 +64,8 @@ final class HelperManager: ObservableObject {
         guard Thread.isMainThread else { DispatchQueue.main.async { self.refreshSealState() }; return }
         let ownKey = MainActor.assumeIsolated { PeerApproval.shared.ownPublicKey }
         let needed = sealNeeded
-        var stale = false
+        var stale = false      // the engine refuses: no seal for this enrollment
+        var outdated = false   // it works, with older settings
         var failure: String?
         var info = stat()
         if !Status.enrolled {
@@ -74,14 +79,14 @@ final class HelperManager: ObservableObject {
             let configured = Self.sealedThreshold(UserDefaults.standard.double(forKey: "faceid.threshold"))
             let camera = Cameras.sealedID(index: Settings.shared.cameraIndex)
             stale = digest == nil || entry["sha256"] as? String != digest ||
-                entry["liveness"] as? Bool != Settings.shared.parallax ||
-                entry["camera"] as? String != camera ||
-                SealLimits(entry[SealLimits.key]) != Settings.shared.limits ||
-                entry["peerRequired"] as? Bool != UserDefaults.standard.bool(forKey: "peer.required") ||
-                (entry["minThreshold"] as? Double).map { abs(configured - $0) > 0.005 } != false ||
                 // The engine refuses every approval made with another key than the sealed one.
                 (entry["peerRequired"] as? Bool == true
                     && entry["requesterKey"] as? String != ownKey)
+            outdated = entry["liveness"] as? Bool != Settings.shared.parallax ||
+                entry["camera"] as? String != camera ||
+                SealLimits(entry[SealLimits.key]) != Settings.shared.limits ||
+                entry["peerRequired"] as? Bool != UserDefaults.standard.bool(forKey: "peer.required") ||
+                (entry["minThreshold"] as? Double).map { abs(configured - $0) > 0.005 } != false
             // The engine treats a peer requirement without a paired key as unsealed.
             if entry["peerRequired"] as? Bool == true && entry["peerKey"] as? String == nil {
                 failure = L("seal.peer.missing")
@@ -93,15 +98,15 @@ final class HelperManager: ObservableObject {
         }
         if sealInFlight { sealState = .pending }
         else if let failure { sealState = needed ? .failed(failure) : .unneeded }
-        else if !stale { sealState = .sealed }
-        else { sealState = needed ? .paused : .unneeded }
+        else if !stale && !outdated { sealState = .sealed }
+        else { sealState = !needed ? .unneeded : stale ? .paused : .outdated }
         NotificationCenter.default.post(name: Self.sealChanged, object: nil)
     }
 
     /// One line for the Test button: whether privileged checks would trust this seal.
     var sealSummary: String {
         if Paths.bundled && !InstallIntegrity.isProtected() { return L("test.seal.untrusted") }
-        return sealState == .sealed ? L("test.seal.sealed") : L("test.seal.unsealed")
+        return sealUsable ? L("test.seal.sealed") : L("test.seal.unsealed")
     }
 
     func scheduleSeal(threshold: Double = UserDefaults.standard.double(forKey: "faceid.threshold")) {
