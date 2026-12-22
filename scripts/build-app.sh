@@ -102,7 +102,7 @@ swiftc -O -swift-version 5 \
   "$HERE/menubar/MugshotArtwork.swift" \
   "$HERE/menubar/Onboarding.swift" \
   "$HERE/menubar/EnrollmentStream.swift" \
-  "$HERE/menubar/FaceArchive.swift" "$HERE/menubar/FaceLibraryView.swift" "$HERE/menubar/SettingsView.swift" \
+  "$HERE/menubar/FaceArchive.swift" "$HERE/menubar/FaceLibraryView.swift" "$HERE/menubar/SettingsView.swift" "$HERE/menubar/SecuritySettings.swift" "$HERE/engine/Core/SealLimits.swift" \
   "$HERE/menubar/LockScreenDisplaysView.swift" \
   "$HERE/menubar/SetupFlow.swift" \
   "$HERE/menubar/SetupSheet.swift" \

@@ -260,11 +260,13 @@ struct OnboardingView: View {
             VStack(spacing: 8) {
                 Text(title).font(.system(size: 20, weight: .semibold))
                     .multilineTextAlignment(.center)
-                Text(detail).font(.system(size: 13))
-                    .foregroundStyle(.white.opacity(0.62))
-                    .multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(minHeight: 36, alignment: .top)
+                // The island has a fixed height: a long message scrolls instead of pushing the
+                // buttons out.
+                ViewThatFits(in: .vertical) {
+                    detailText
+                    ScrollView { detailText }
+                }
+                .frame(minHeight: 36, alignment: .top)
             }
             .accessibilityElement(children: .combine)
             Spacer(minLength: 0)
@@ -285,6 +287,14 @@ struct OnboardingView: View {
         }
         .onExitCommand(perform: onCancel)
         .onChange(of: c.phase) { _, _ in announcePhase() }
+    }
+
+    private var detailText: some View {
+        Text(detail).font(.system(size: 13))
+            .foregroundStyle(.white.opacity(0.7))
+            .multilineTextAlignment(.center)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity)
     }
 
     private var scanner: some View {
@@ -351,8 +361,7 @@ struct OnboardingView: View {
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(String(format: L("onb.scan.pass"), c.passIndex))
             .accessibilityValue(Text(c.progress, format: .percent.precision(.fractionLength(0))))
-            Button(L("onb.scan.cancel"), action: onCancel).padding(8).contentShape(Rectangle()).buttonStyle(.plain)
-                .font(.system(size: 12)).foregroundStyle(.white.opacity(0.5))
+            Button(L("onb.scan.cancel"), action: onCancel).buttonStyle(QuietButton())
         case .betweenPasses:
             action(L("onb.scan.continue"), c.continueScan)
             privacy
@@ -360,7 +369,7 @@ struct OnboardingView: View {
             ProgressView().tint(.white)
         case .sealPaused:
             action(L("seal.confirm"), c.confirmSeal)
-            Button(L("onb.close"), action: onCancel).keyboardShortcut(.cancelAction)
+            Button(L("onb.close"), action: onCancel).buttonStyle(QuietButton()).keyboardShortcut(.cancelAction)
         case .done:
             action(L("onb.done.btn"), onFinish)
             privacy
@@ -374,8 +383,7 @@ struct OnboardingView: View {
             } else {
                 action(L("onb.retry")) { c.reset(); c.begin() }
             }
-            Button(L("onb.close"), action: onCancel).padding(8).contentShape(Rectangle()).buttonStyle(.plain)
-                .font(.system(size: 12)).foregroundStyle(.white.opacity(0.5))
+            Button(L("onb.close"), action: onCancel).buttonStyle(QuietButton())
         }
     }
 
@@ -392,9 +400,24 @@ struct OnboardingView: View {
     private func action(_ label: String, _ run: @escaping () -> Void) -> some View {
         Button(action: run) {
             Text(label).font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(.black).frame(maxWidth: .infinity).frame(height: 38)
+                .foregroundStyle(Brand.actionInk).frame(maxWidth: .infinity).frame(height: 38)
                 .background(Brand.actionFill, in: RoundedRectangle(cornerRadius: 9))
         }
         .buttonStyle(.plain).keyboardShortcut(.defaultAction)
+    }
+}
+
+/// Cancel and Close on the black island: clearly a button, never the main one.
+private struct QuietButton: ButtonStyle {
+    @State private var hovering = false
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: 12, weight: .medium))
+            .foregroundStyle(.white.opacity(0.85))
+            .padding(.horizontal, 14).padding(.vertical, 6)
+            .background(.white.opacity(configuration.isPressed ? 0.24 : hovering ? 0.18 : 0.1), in: Capsule())
+            .overlay { Capsule().strokeBorder(.white.opacity(0.18)) }
+            .contentShape(Capsule())
+            .onHover { hovering = $0 }
     }
 }

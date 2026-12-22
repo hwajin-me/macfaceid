@@ -13,6 +13,13 @@ PROFILES="${MUGSHOT_TOKEN_PROFILE_DIR:-$HOME/Library/Developer/Xcode/UserData/Pr
 WORK="$(mktemp -d)"; trap 'rm -rf "$WORK"' EXIT
 rm -rf "$HOST"
 
+# The identity may be given by name (build-release.sh) or by fingerprint: certificates are found by
+# fingerprint below.
+case "${LOCAL_SIGN_IDENTITY:-}" in
+  "" | [0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f]*) ;;
+  *) LOCAL_SIGN_IDENTITY="$(security find-identity -v -p codesigning | awk -F'"' -v name="$LOCAL_SIGN_IDENTITY" '
+       $2 == name { split($1, part, " "); if (id == "") id = part[2] } END { print id }')" ;;
+esac
 TEAM=""
 [ -z "${LOCAL_SIGN_IDENTITY:-}" ] || TEAM="$(security find-certificate -a -Z -p | awk -v id="$LOCAL_SIGN_IDENTITY" '
   /^SHA-1 hash:/ { hit = ($3 == toupper(id)) } hit && /BEGIN CERT/ { on = 1 } on { print } on && /END CERT/ { on = 0; hit = 0; id = "-" }' \
@@ -34,6 +41,8 @@ if [ -n "$TEAM" ]; then
 fi
 if [ -z "$host_profile" ] || [ -z "$ext_profile" ]; then
   echo "Token extension left out: no Developer ID provisioning profiles for this signing identity."
+  # A release must not lose the feature without anyone noticing.
+  [ "${MUGSHOT_REQUIRE_TOKEN:-0}" != 1 ] || { echo "Set MUGSHOT_REQUIRE_TOKEN=0 to release without it." >&2; exit 1; }
   exit 0
 fi
 

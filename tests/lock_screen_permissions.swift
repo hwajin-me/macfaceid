@@ -19,6 +19,7 @@ final class Settings: ObservableObject {
     var hud = false
     var scanOnHover = false
     var scanOnLockInput = false
+    var scanOnLidOpen = true
     var lockScreenShortcut = LockScreenShortcut.defaultShortcut
     var lockHUDDisplay = FusionDisplay.automatic
     var env: [String: String] { [:] }
@@ -37,6 +38,11 @@ enum LoginPasswordStore {
 @main
 struct PermissionTests {
     static func main() {
+        precondition(LockScreenUnlockCoordinator.erasures(from: nil, to: 9) == 0
+            && LockScreenUnlockCoordinator.erasures(from: 7, to: 9) == 2
+            && LockScreenUnlockCoordinator.erasures(from: .max, to: 1) == 2
+            && LockScreenUnlockCoordinator.erasures(from: 9, to: 7) > LockScreenUnlockCoordinator.mostErasures,
+                     "Only keys pressed since the lock are erased, and a reset counter types nothing")
         precondition(!LockScreenAccessibility.isTrusted, "No permission must remain blocked")
         _ = LockScreenAccessibility.request()
         _ = LockScreenAccessibility.request()

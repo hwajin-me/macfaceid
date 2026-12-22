@@ -63,7 +63,7 @@ enum SystemInstaller {
     /// `peerKey`: nil keeps the sealed key, "" forgets it (like `camera`), otherwise a
     /// base64 Ed25519 public key. A peer requirement without a key would leave the
     /// engine unsealed, so it is refused here rather than written.
-    static func seal(uid: uid_t, threshold: Double, liveness: Bool, peerRequired: Bool, peerKey: String? = nil, requesterKey: String? = nil, camera: String? = nil, expectedSHA256: String? = nil, carryOver: Bool = false, report: InstallReport) {
+    static func seal(uid: uid_t, threshold: Double, liveness: Bool, peerRequired: Bool, peerKey: String? = nil, requesterKey: String? = nil, camera: String? = nil, limits: [String: Int]? = nil, expectedSHA256: String? = nil, carryOver: Bool = false, report: InstallReport) {
         sealQueue.sync {
             guard isRoot, uid != 0, threshold.isFinite, let pw = getpwuid(uid) else {
                 return report.fail("invalid seal user or threshold")
@@ -129,7 +129,7 @@ enum SystemInstaller {
                     entry = try SealEntry.make(
                         sha256: SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined(),
                         threshold: threshold, liveness: liveness, peerRequired: peerRequired,
-                        peerKey: peerKey, camera: camera, previous: previous, carryOver: carryOver)
+                        peerKey: peerKey, camera: camera, limits: limits, previous: previous, carryOver: carryOver)
                 } catch SealEntry.Failure.peerKeyMissing {
                     return report.fail(peerKeyMissing)
                 } catch {

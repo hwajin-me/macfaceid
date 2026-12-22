@@ -100,7 +100,7 @@ extension Daemon {
                     let s = try Seal().snapshot(required: true)
                     return DaemonPolicy(
                         enrolled: s.enrolled, threshold: max(Config.defaultCosineThreshold, s.threshold), liveness: s.liveness,
-                        peerRequired: s.peerRequired, peerKey: s.peerKey, camera: s.camera)
+                        peerRequired: s.peerRequired, peerKey: s.peerKey, camera: s.camera, limits: s.limits)
                 },
                 userPolicy: {
                     let rows = try NPY.read(Data(contentsOf: Config.embeddingsPath))
@@ -118,14 +118,12 @@ extension Daemon {
                 helperDirectory: Config.paths.helpersDirectory,
                 afterAnswer: { work in DispatchQueue.global(qos: .userInitiated).async(execute: work) },
                 stuck: { exit(EX_SOFTWARE) },
-                atTheMac: { Presence.atTheMac() }))
+                atTheMac: { Presence.atTheMac(within: $0) }))
     }
 }
 
 enum Presence {
-    /// Long enough for the Return or click that sent an empty PIN to reach the token.
-    static let recent: TimeInterval = 10
-    static func atTheMac() -> Bool {
+    static func atTheMac(within recent: TimeInterval) -> Bool {
         guard let session = CGSessionCopyCurrentDictionary() as? [String: Any],
             session["kCGSSessionOnConsoleKey"] as? Bool == true,
             session["CGSSessionScreenIsLocked"] as? Bool != true, let idle = idleSeconds()

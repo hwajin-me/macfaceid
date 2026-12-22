@@ -481,7 +481,7 @@ final class HUD: NSObject, NSApplicationDelegate {
         text.string = title
         text.alignmentMode = .center
         text.foregroundColor = GREEN.cgColor
-        let fontSize = max(11, 12 * notchScale)
+        let fontSize = max(12, 12 * notchScale)
         text.fontSize = fontSize
         text.contentsScale = screenScale
         text.frame = CGRect(x: target.minX, y: target.midY - fontSize * 2 / 3, width: target.width, height: fontSize * 4 / 3)
@@ -762,6 +762,10 @@ final class HUD: NSObject, NSApplicationDelegate {
         blink.keyTimes = [0, 0.42, 0.46, 0.50, 1]
         blink.duration = 2.4
         blink.repeatCount = .infinity
+        // "Quick" speeds up opening, results and closing, not this endless loop.
+        let pace = 1 / root.speed
+        scan.speed = pace
+        blink.speed = pace
         eyes.forEach { $0.add(blink, forKey: "blink") }
         scan.autoreverses = true
         scan.repeatCount = .infinity
@@ -771,6 +775,7 @@ final class HUD: NSObject, NSApplicationDelegate {
         pulse.fromValue = 0.78
         pulse.toValue = 1
         pulse.duration = 1.1
+        pulse.speed = pace
         pulse.autoreverses = true
         pulse.repeatCount = .infinity
         faceLayer.add(pulse, forKey: "pulse")

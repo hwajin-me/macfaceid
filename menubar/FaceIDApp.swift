@@ -127,75 +127,73 @@ import Sparkle
 }
 
 // ---------- en-tête brandé du menu ----------
-/// Résume les deux usages de Mugshot sans exposer le fonctionnement interne du daemon.
+/// What Face ID does right now, one line per place it works in.
 struct MenuHeader: View {
     var running: Bool
     var enrolled: Bool
-    var sudoEnabled: Bool
-    var lockScreenEnabled: Bool
-    @Environment(\.colorScheme) private var colorScheme
+    var lockScreen: Bool
+    var terminal: Bool
+    var administrator: Bool
+    /// An access condition is not met: nothing is recognized, whatever is set up.
+    var blocked: Bool
 
-    private var terminalReady: Bool { running && enrolled && sudoEnabled }
-    private var activeCount: Int { [lockScreenEnabled, terminalReady].filter { $0 }.count }
-    private var green: Color { Brand.statusGreen }
-    private var accent: Color { activeCount > 0 && enrolled ? green : .orange }
+    private var ready: [Bool] {
+        [lockScreen, running && terminal, running && administrator].map { $0 && enrolled && !blocked }
+    }
+    private var activeCount: Int { ready.filter { $0 }.count }
+    private var accent: Color { activeCount > 0 ? Brand.statusGreen : .orange }
     private var label: String {
         if !enrolled { return L("menu.status.noface") }
-        if activeCount == 2 { return L("menu.status.ready") }
-        if activeCount == 1 { return L("menu.status.partial") }
+        if blocked { return L("menu.status.blocked") }
+        if activeCount == ready.count { return L("menu.status.ready") }
+        if activeCount > 0 { return String(format: L("menu.status.partial"), activeCount, ready.count) }
         if !running { return L("menu.status.stopped") }
         return L("menu.status.setup")
     }
 
-    private func capability(_ title: String, glyph: MugshotGlyph, ready: Bool) -> some View {
+    private func capability(_ title: String, glyph: MugshotGlyph, setUp: Bool, ready: Bool) -> some View {
         HStack(spacing: 8) {
-            MugshotIcon(glyph: glyph, size: 18)
-                .foregroundStyle(ready ? green : Color.secondary)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(title)
-                    .font(.system(size: 11, weight: .medium))
-                    .lineLimit(2).minimumScaleFactor(0.85)
-                Text(ready ? L("menu.capability.ready") : L("menu.capability.setup")).lineLimit(2).minimumScaleFactor(0.85)
-                    .font(.system(size: 10))
-                    .foregroundStyle(.secondary)
-            }
+            MugshotIcon(glyph: glyph, size: 16)
+                .foregroundStyle(ready ? Brand.statusGreen : Color.secondary)
+            Text(title).font(.system(size: 12, weight: .medium))
+            Spacer(minLength: 8)
+            Text(ready ? L("menu.capability.ready") : setUp ? L("home.privileged.paused") : L("menu.capability.setup"))
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .fixedSize(horizontal: false, vertical: true)
+        .accessibilityElement(children: .combine)
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 11) {
+        VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 11) {
                 MugshotMascot(size: 40)
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Mugshot").font(.system(size: 15, weight: .bold))
-                    HStack(spacing: 5) {
+                    HStack(alignment: .firstTextBaseline, spacing: 5) {
                         Circle().fill(accent).frame(width: 7, height: 7)
-                        Text(label).lineLimit(2).minimumScaleFactor(0.85)
+                        Text(label)
                             .font(.system(size: 11))
                             .foregroundStyle(.secondary)
-                            .lineLimit(2).minimumScaleFactor(0.85)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                 }
-                Spacer()
+                Spacer(minLength: 0)
             }
-
             Divider().opacity(0.7)
-
-            HStack(spacing: 12) {
-                capability(L("menu.capability.lock"), glyph: .session,
-                           ready: lockScreenEnabled)
-                Divider().frame(height: 30)
-                capability(L("menu.capability.terminal"), glyph: .terminal,
-                           ready: terminalReady)
+            VStack(spacing: 7) {
+                capability(L("menu.capability.lock"), glyph: .session, setUp: lockScreen, ready: ready[0])
+                capability(L("menu.capability.terminal"), glyph: .terminal, setUp: terminal, ready: ready[1])
+                capability(L("components.admin.title"), glyph: .admin, setUp: administrator, ready: ready[2])
             }
         }
         .padding(.leading, 17)
         .padding(.trailing, 14)
         .padding(.vertical, 12)
-        .frame(width: 282, height: 112)
+        .frame(width: 282)
         .overlay(alignment: .leading) {
-            Capsule().fill(accent).frame(width: 3, height: 82).padding(.leading, 4)
+            Capsule().fill(accent).frame(width: 3).padding(.vertical, 14).padding(.leading, 4)
         }
     }
 }
@@ -457,10 +455,12 @@ struct MenuHeader: View {
         let hv = NSHostingView(rootView: MenuHeader(
             running: running,
             enrolled: enrolled,
-            sudoEnabled: Status.sudoActive && privilegedReady,
-            lockScreenEnabled: lockScreenReady
+            lockScreen: lockScreenReady,
+            terminal: Status.sudoActive && privilegedReady,
+            administrator: Status.adminActive && privilegedReady,
+            blocked: !RecognitionEnvironment.shared.allowed
         ))
-        hv.frame = NSRect(x: 0, y: 0, width: 282, height: 112)
+        hv.frame = NSRect(origin: .zero, size: hv.fittingSize)   // as tall as the language needs
         header.view = hv
         m.addItem(header)
         m.addItem(.separator())
@@ -573,6 +573,7 @@ struct MenuHeader: View {
             win.isOpaque = false
             win.backgroundColor = .clear
             win.hasShadow = true
+            win.appearance = NSAppearance(named: .darkAqua)   // the island is black in both modes
             win.level = .statusBar
             win.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
             win.hidesOnDeactivate = false
@@ -595,10 +596,18 @@ struct MenuHeader: View {
                                     onApply: { [weak self] in self?.restartDaemon() })
             let win = brandedWindow(width: SettingsView.size.width, height: SettingsView.size.height, titled: true)
             win.title = "Mugshot"
-            win.styleMask.insert(.resizable)
-            win.contentMinSize = NSSize(width: 745, height: 480)
-            win.setFrameAutosaveName("MugshotSettingsSidebar")
-            win.contentView = NSHostingView(rootView: view)
+            // The full-height layout of macOS 26: the sidebar is a glass panel reaching the top, the
+            // page title and the sidebar button sit in the toolbar and content scrolls under it.
+            win.styleMask.insert([.resizable, .miniaturizable, .fullSizeContentView])
+            win.toolbarStyle = .unified
+            win.contentMinSize = SettingsView.minimum
+            let host = NSHostingController(rootView: view)
+            host.sceneBridgingOptions = [.title, .toolbars]
+            host.sizingOptions = []   // the window keeps its own, saved size
+            win.contentViewController = host
+            win.setContentSize(SettingsView.size)
+            win.center()
+            win.setFrameAutosaveName("MugshotSettingsGlass")
             settingsWC = NSWindowController(window: win)
         }
         present(settingsWC)

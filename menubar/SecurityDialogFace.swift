@@ -141,9 +141,14 @@ final class SecurityDialogFace {
         min(max(UserDefaults.standard.object(forKey: "faceid.dialogGrace") as? Double ?? 0, 0), 10)
     }
     /// Minimum time a keychain dialog (which can hand a secret to an app) stays on screen before
-    /// it is filled and confirmed. 0 by the user's choice: a match confirms it at once, so the
-    /// requesting app is not readable first. Raise it to give time to read and deny.
-    static let keychainMinimumGrace: Double = 0
+    /// it is filled and confirmed: time to read who asks, and deny. 0 by default, a match then
+    /// confirms it at once (Settings › Security).
+    nonisolated static var keychainMinimumGrace: Double {
+        min(max(UserDefaults.standard.object(forKey: "faceid.keychainGrace") as? Double ?? 0, 0), 10)
+    }
+    /// The dialog is filled and Return left to the user, so a prompt raised by another program is
+    /// never confirmed by a face alone.
+    nonisolated static var submits: Bool { !UserDefaults.standard.bool(forKey: "faceid.dialogConfirm") }
 
     /// Touch ID usable now (sensor present, finger enrolled, lid open). Cached: LAContext is
     /// not free and the answer rarely changes.
@@ -573,6 +578,10 @@ final class SecurityDialogFace {
             log.info("dialog window \(id, privacy: .public): changed while typing, not submitted")
             return
         }
+        guard submits else {
+            log.info("dialog window \(id, privacy: .public): filled, Return left to the user")
+            return
+        }
         LockScreenUnlockCoordinator.postReturn(to: pid)
         DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
             let open = DialogSignals.windows(of: pid).contains { $0.id == id }
@@ -599,7 +608,7 @@ final class SecurityDialogFace {
               let field = Self.secureField(in: window), Self.isEmpty(field),
               AXUIElementSetAttributeValue(field, kAXFocusedAttribute as CFString, kCFBooleanTrue) == .success,
               Self.isFocused(field) else { return }
-        Self.fill(field, in: window, pid: pid, submit: true)
+        Self.fill(field, in: window, pid: pid, submit: Self.submits)
     }
 
     /// A system prompt's field: still the focused, empty field. No Return: the user submits.
@@ -623,7 +632,7 @@ final class SecurityDialogFace {
             if let (field, owner) = Self.focusedSystemField(), owner == pid, Self.isEmpty(field) {
                 self.handled.append((field, Date()))
                 self.panelHandoff = nil
-                Self.fill(field, in: Self.window(of: field), pid: pid, submit: true)
+                Self.fill(field, in: Self.window(of: field), pid: pid, submit: Self.submits)
                 return
             }
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { attempt(left - 1) }

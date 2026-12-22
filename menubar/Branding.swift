@@ -135,10 +135,18 @@ enum Brand {
         })
     }
 
+    /// The one main button of a page: dark green with white text on light surfaces, pale mint with
+    /// dark text on dark ones.
+    static let actionInk = adaptive(light: .white, dark: NSColor(red: 0.06, green: 0.06, blue: 0.07, alpha: 1))
+    /// Dark enough for the white label the glass button uses, in both modes.
+    static let glassTint = adaptive(light: NSColor(red: 0.12, green: 0.45, blue: 0.24, alpha: 1),
+                                    dark: NSColor(red: 0.14, green: 0.48, blue: 0.26, alpha: 1))
     static var actionFill: LinearGradient {
         LinearGradient(colors: [
-            Color(red: 0.88, green: 0.95, blue: 0.89),
-            Color(red: 0.81, green: 0.91, blue: 0.83)
+            adaptive(light: NSColor(red: 0.13, green: 0.46, blue: 0.25, alpha: 1),
+                     dark: NSColor(red: 0.88, green: 0.95, blue: 0.89, alpha: 1)),
+            adaptive(light: NSColor(red: 0.10, green: 0.40, blue: 0.20, alpha: 1),
+                     dark: NSColor(red: 0.81, green: 0.91, blue: 0.83, alpha: 1))
         ], startPoint: .topLeading, endPoint: .bottomTrailing)
     }
 
@@ -185,7 +193,7 @@ struct MugshotPrimaryButton: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.system(size: 13, weight: .medium))
-            .foregroundStyle(Brand.ink)
+            .foregroundStyle(Brand.actionInk)
             .padding(.horizontal, 16)
             .frame(minHeight: 31)
             .padding(.vertical, 2)
@@ -199,6 +207,25 @@ struct MugshotPrimaryButton: ButtonStyle {
             .scaleEffect(configuration.isPressed && !reduceMotion ? 0.985 : 1)
             .animation(reduceMotion ? nil : .spring(response: 0.23, dampingFraction: 0.72),
                        value: configuration.isPressed)
+    }
+}
+
+extension View {
+    /// The one main button of a page or sheet: Liquid Glass where the system has it.
+    @ViewBuilder func mugshotPrimary() -> some View {
+        #if compiler(>=6.2)
+        if #available(macOS 26.0, *) {
+            buttonStyle(.glassProminent).controlSize(.large).tint(Brand.glassTint)
+        } else {
+            buttonStyle(MugshotPrimaryButton())
+        }
+        #else
+        buttonStyle(MugshotPrimaryButton())
+        #endif
+    }
+    /// Sheets bring their own glass since macOS 26; before, the brand surface.
+    @ViewBuilder func mugshotSheet() -> some View {
+        if #available(macOS 26.0, *) { self } else { background(Brand.surface.ignoresSafeArea()) }
     }
 }
 
@@ -243,6 +270,14 @@ final class Settings: ObservableObject {
     @Published var dialogGrace: Double { didSet { d.set(dialogGrace, forKey: "faceid.dialogGrace") } }
     /// Fill (never submit) the password field of Apple's other system prompts on a match.
     @Published var autofillSystem: Bool { didSet { d.set(autofillSystem, forKey: "faceid.autofillSystem") } }
+    /// Fill administrator and keychain dialogs, but leave Return to the user.
+    @Published var dialogConfirm: Bool { didSet { d.set(dialogConfirm, forKey: "faceid.dialogConfirm") } }
+    /// Seconds a keychain dialog stays readable before it is filled (0: at once).
+    @Published var keychainGrace: Double { didSet { d.set(keychainGrace, forKey: "faceid.keychainGrace") } }
+    /// Scan by itself when the lid opens on a locked screen.
+    @Published var scanOnLidOpen: Bool { didSet { d.set(scanOnLidOpen, forKey: "faceid.scanOnLidOpen") } }
+    /// Sealed for the engine (HelperManager): these are only the wanted values.
+    @Published var limits: SealLimits { didSet { d.set(limits.dictionary, forKey: "faceid.limits") } }
     @Published var lockScreenShortcut: LockScreenShortcut {
         didSet { d.set(try? JSONEncoder().encode(lockScreenShortcut), forKey: "faceid.lockScreenShortcut") }
     }
@@ -266,6 +301,10 @@ final class Settings: ObservableObject {
         dialogKeychain = d.object(forKey: "faceid.dialogKeychain") as? Bool ?? true
         dialogGrace = d.object(forKey: "faceid.dialogGrace") as? Double ?? 0
         autofillSystem = d.object(forKey: "faceid.autofillSystem") as? Bool ?? true
+        dialogConfirm = d.bool(forKey: "faceid.dialogConfirm")
+        keychainGrace = d.object(forKey: "faceid.keychainGrace") as? Double ?? 0
+        scanOnLidOpen = d.object(forKey: "faceid.scanOnLidOpen") as? Bool ?? true
+        limits = SealLimits(d.dictionary(forKey: "faceid.limits")) ?? SealLimits()
         lockScreenShortcut = d.data(forKey: "faceid.lockScreenShortcut")
             .flatMap { try? JSONDecoder().decode(LockScreenShortcut.self, from: $0) } ?? .defaultShortcut
         lockHUDDisplay = d.string(forKey: "faceid.lockHUDDisplay") ?? FusionDisplay.automatic

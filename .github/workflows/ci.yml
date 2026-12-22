@@ -56,7 +56,7 @@ jobs:
         run: |
           swiftc -O -swift-version 5 -target "$MUGSHOT_SWIFT_TARGET" -o /tmp/Mugshot \
             menubar/Branding.swift menubar/MugshotArtwork.swift menubar/Onboarding.swift menubar/EnrollmentStream.swift \
-            menubar/FaceArchive.swift menubar/FaceLibraryView.swift menubar/SettingsView.swift menubar/SetupFlow.swift \
+            menubar/FaceArchive.swift menubar/FaceLibraryView.swift menubar/SettingsView.swift menubar/SecuritySettings.swift engine/Core/SealLimits.swift menubar/SetupFlow.swift \
             menubar/SetupSheet.swift menubar/Uninstaller.swift \
             menubar/HelperManager.swift menubar/LoginPasswordStore.swift \
             menubar/LockScreenUnlockCoordinator.swift menubar/DialogSignals.swift menubar/EngineRequest.swift menubar/SecurityDialogFace.swift \
@@ -76,7 +76,8 @@ jobs:
           swiftc -O -swift-version 5 -target "$MUGSHOT_SWIFT_TARGET" -o /tmp/MugshotHelper \
             helpertool/main.swift helpertool/HelperProtocol.swift \
             helpertool/CodesignCheck.swift \
-            installer/PAMConfig.swift installer/AuthorizationRules.swift installer/SealEntry.swift installer/Guard.swift installer/SystemInstaller.swift \
+            installer/PAMConfig.swift installer/AuthorizationRules.swift installer/SealEntry.swift engine/Core/SealLimits.swift installer/Guard.swift installer/SystemInstaller.swift \
+            installer/PackageScripts.swift installer/TokenIdentity.swift installer/TokenPairing.swift installer/FullUninstaller.swift \
             -framework Foundation -framework Security
           bash scripts/build-system-components.sh "$RUNNER_TEMP/Components.app"
           "$RUNNER_TEMP/Components.app/Contents/MacOS/mugshotctl" status

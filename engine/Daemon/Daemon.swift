@@ -8,6 +8,7 @@ struct DaemonPolicy {
     var peerRequired = false
     var peerKey: Data? = nil
     var camera: String? = nil
+    var limits = SealLimits()
 }
 struct DaemonObservation {
     var score: Float
@@ -74,26 +75,26 @@ struct DaemonDependencies {
     /// process helps. The engine exits and the app starts another.
     var stuck: () -> Void = {}
     var now: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
-    /// Someone is at this Mac: session on the console, unlocked, and the keyboard or mouse just used.
-    var atTheMac: () -> Bool = { true }
+    /// Someone is at this Mac: session on the console, unlocked, and the keyboard or mouse used
+    /// within that many seconds.
+    var atTheMac: (TimeInterval) -> Bool = { _ in true }
 }
 
 /// Consecutive scans that saw someone else (or a picture): after a few, Face ID pauses and only the
-/// password or Touch ID is left, as Apple does. A match clears it.
+/// password or Touch ID is left, as Apple does. A match clears it. How many and how long: SealLimits.
 struct FailureLimit {
-    static let failures = 5
     static let window: TimeInterval = 600
-    static let pause: TimeInterval = 120
     private var count = 0
     private var last: TimeInterval = 0
     private var until: TimeInterval = 0
     func paused(_ now: TimeInterval) -> Bool { now < until }
     mutating func matched() { self = FailureLimit() }
-    mutating func failed(_ now: TimeInterval) {
+    mutating func failed(_ now: TimeInterval, _ limits: SealLimits) {
+        guard limits.failures > 0 else { return }
         count = now - last > Self.window ? 1 : count + 1
         last = now
-        if count >= Self.failures {
-            until = now + Self.pause
+        if count >= limits.failures {
+            until = now + TimeInterval(limits.pauseMinutes * 60)
             count = 0
         }
     }
@@ -148,7 +149,7 @@ final class Daemon {
             : parts[1].hasPrefix("keychain") ? "keychain" : parts[1].hasPrefix("system") ? "system" : "admin"
         if verb == "PING" && euid != 0 { return "PONG" }
         let privileged = euid == 0 || verb != "VERIFY"
-        let policy: DaemonPolicy
+        var policy: DaemonPolicy
         if privileged {
             guard dependencies.protectedInstall() else {
                 Log.log("refusé: untrusted-install (\(verb))")
@@ -165,11 +166,15 @@ final class Daemon {
         guard !policy.enrolled.isEmpty else { return "ERR no-enrollment" }
         // A signature can be asked for by anything that reaches the token (`sudo -S`, SSH, the lock
         // screen), past the checks pam_faceid makes on who is asking.
-        if verb == "VERIFY_TOKEN" && !dependencies.atTheMac() {
-            Log.log("refusé: nobody at the Mac (VERIFY_TOKEN)")
-            return "FAIL not-at-the-mac"
+        if verb == "VERIFY_TOKEN" {
+            guard dependencies.atTheMac(TimeInterval(policy.limits.tokenIdle)) else {
+                Log.log("refusé: nobody at the Mac (VERIFY_TOKEN)")
+                return "FAIL not-at-the-mac"
+            }
+            policy.liveness = policy.liveness || policy.limits.tokenLiveness
         }
-        if privileged && holderLock.withLock({ limit.paused(dependencies.now()) }) {
+        // Turning the pause off also ends one that is running.
+        if privileged && policy.limits.failures > 0 && holderLock.withLock({ limit.paused(dependencies.now()) }) {
             Log.log("refusé: too many failed scans (\(verb))")
             return "FAIL paused"
         }
@@ -293,7 +298,7 @@ final class Daemon {
             if privileged {
                 if matched { holderLock.withLock { limit.matched() } }
                 else if spoofed || (finalPrompt == "MISMATCH" && strangerFrames >= 8) {
-                    holderLock.withLock { limit.failed(dependencies.now()) }
+                    holderLock.withLock { limit.failed(dependencies.now(), policy.limits) }
                 }
             }
         }

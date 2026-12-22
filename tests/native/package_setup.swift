@@ -12,7 +12,7 @@ import Darwin
    let data = output.fileHandleForReading.readDataToEndOfFile(); p.waitUntilExit(); return (p.terminationStatus, String(decoding: data, as: UTF8.self))
   }
   let ctl = root.appendingPathComponent("mugshotctl").path
-  let sources = ["PAMConfig", "AuthorizationRules", "SealEntry", "Guard", "SystemInstaller", "PackageScripts", "TokenIdentity", "TokenPairing", "FullUninstaller", "main"].map { "installer/\($0).swift" }
+  let sources = ["PAMConfig", "AuthorizationRules", "SealEntry", "Guard", "SystemInstaller", "PackageScripts", "TokenIdentity", "TokenPairing", "FullUninstaller", "main"].map { "installer/\($0).swift" } + ["engine/Core/SealLimits.swift"]
   let build = try run(["swiftc", "-swift-version", "5"] + sources + ["-o", ctl]); check(build.0 == 0, build.1)
   func fixture(_ name: String, module: Bool = true) throws -> URL {
    let d = root.appendingPathComponent(name)

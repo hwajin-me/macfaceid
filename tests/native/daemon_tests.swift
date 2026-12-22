@@ -73,10 +73,17 @@ private final class SequenceCapture: DaemonCapture {
         check(late.handle("VERIFY_TOKEN", euid: getuid()) == "OK", "a token signature is one sealed scan")
         pending.forEach { $0() }   // the last answer's cleanup, before the daemon goes away
         var awayDeps = deps
-        awayDeps.atTheMac = { false }
+        awayDeps.atTheMac = { $0 > 30 }
         let away = Daemon(dependencies: awayDeps)
         check(away.handle("VERIFY_TOKEN", euid: getuid()) == "FAIL not-at-the-mac", "no signature with nobody at the Mac")
         check(away.handle("VERIFY_LOCK", euid: 0) == "OK", "only the token needs recent input")
+        var patient = SealLimits()
+        patient.tokenIdle = 60
+        awayDeps.snapshot = { DaemonPolicy(enrolled: [[1]], liveness: false, limits: patient) }
+        check(Daemon(dependencies: awayDeps).handle("VERIFY_TOKEN", euid: getuid()) == "OK", "sealed idle time")
+        patient.tokenLiveness = true
+        check(Daemon(dependencies: awayDeps).handle("VERIFY_TOKEN", euid: getuid()) != "OK"
+            && Daemon(dependencies: awayDeps).handle("VERIFY_LOCK", euid: 0) == "OK", "sealed head turn for the token only")
         // Five scans of someone else pause Face ID for two minutes; "nobody there" never counts.
         var limitDeps = deps
         var limitClock: TimeInterval = 5000
@@ -97,6 +104,16 @@ private final class SequenceCapture: DaemonCapture {
         check(scans(stranger, 4).last == "FAIL", "four more")
         limitClock += 601
         check(scans(stranger, 1) == ["FAIL"] && scans(owner, 1) == ["OK"], "old failures are forgotten")
+        var custom = SealLimits()
+        (custom.failures, custom.pauseMinutes) = (3, 5)
+        limitDeps.snapshot = { DaemonPolicy(enrolled: [[1]], liveness: false, limits: custom) }
+        let strict = Daemon(dependencies: limitDeps)
+        func strictScan(_ kind: [DaemonObservation]) -> String { rows = kind; return strict.handle("VERIFY_DIALOG admin", euid: getuid()) }
+        for _ in 0..<3 { check(strictScan(stranger) == "FAIL", "counted") }
+        limitClock += 299
+        check(strictScan(owner) == "FAIL paused", "sealed count and pause")
+        custom.failures = 0
+        check(strictScan(owner) == "OK", "no limit")
         deps.snapshot = { throw CoreError.invalid("unsealed") }
         check(Daemon(dependencies: deps).handle("VERIFY_LOCK", euid: 0) == "ERR unsealed", "seal required")
         deps.protectedInstall = { false }

@@ -185,6 +185,8 @@ final class LockScreenUnlockCoordinator {
     private var lockInputTrigger: LockScreenInputTrigger?
     private var lockInputTimer: Timer?
     private var lockRequest: EngineRequest?
+    /// The key counter when the screen locked: keys pressed since may be in the password field.
+    private var keysAtLock: UInt32?
 
     func start() {
         guard !running else { return }
@@ -272,6 +274,7 @@ final class LockScreenUnlockCoordinator {
 
     @objc private func receivedSessionLocked() {
         DispatchQueue.main.async {
+            self.keysAtLock = LockScreenInput.keyPressCount
             if self.running && Settings.shared.scanOnLockInput && self.lockInputTrigger == nil {
                 let shortcut = Settings.shared.lockScreenShortcut
                 self.lockInputTrigger = LockScreenInputTrigger(initial: .current, shortcut: shortcut)
@@ -300,6 +303,7 @@ final class LockScreenUnlockCoordinator {
 
     private func sessionEnded() {
         wakeGraceUntil = 0
+        keysAtLock = nil
         policy.setLocked(false)
         invalidateAppearance()
         resetLockInput()
@@ -366,6 +370,7 @@ final class LockScreenUnlockCoordinator {
             return
         }
         guard !policy.isBusy else { return }
+        if !Settings.shared.scanOnLidOpen { policy.discardOpening() }
         if let attempt = policy.beginAutomatic(now: now) {
             scan(attempt)
         } else if now < rearmAfter {
@@ -494,10 +499,11 @@ final class LockScreenUnlockCoordinator {
                 return LockScreenDestination.current()
             }, canDeliver: {
                 LockScreenInput.keyPressCount == protectingKeyPressCount
+                    && Self.erasures(from: self.keysAtLock, to: protectingKeyPressCount) <= Self.mostErasures
             }, post: { data, pid in
                 // Stop typing the moment the screen is no longer locked or the user types. (Keys
                 // posted to one process do not move the hardware counter.)
-                guard Self.postPassword(data, to: pid, canContinue: {
+                guard Self.postPassword(data, to: pid, erasing: Self.erasures(from: self.keysAtLock, to: protectingKeyPressCount), canContinue: {
                     LockScreenDestination.sessionIsEligible && LockScreenInput.keyPressCount == protectingKeyPressCount
                 })
                 else { return }
@@ -541,6 +547,13 @@ final class LockScreenUnlockCoordinator {
         scheduleRefresh(delay: 1.65)
     }
 
+    static let mostErasures = 64
+    /// Characters possibly left in the field by keys pressed between the lock and the scan (the
+    /// key that woke the display, an abandoned attempt): the password must not be added to them.
+    static func erasures(from lock: UInt32?, to scan: UInt32) -> Int {
+        lock.map { Int(scan &- $0) } ?? 0
+    }
+
     private static func loadUnlessRejected() -> Data? {
         StalePasswordGuard.paused ? nil : LoginPasswordStore.load()
     }
@@ -564,7 +577,7 @@ final class LockScreenUnlockCoordinator {
     /// that lost focus stops the typing at once (no stray characters, no Return elsewhere).
     /// Returns whether everything, Return included, was posted.
     @discardableResult
-    static func postPassword(_ data: Data, to destination: pid_t, submit: Bool = true,
+    static func postPassword(_ data: Data, to destination: pid_t, submit: Bool = true, erasing: Int = 0,
                              canContinue: () -> Bool = { true }) -> Bool {
         guard let source = CGEventSource(stateID: .hidSystemState) else { return false }
         // Decoded straight to UTF-16 units that are wiped afterwards: no immutable String copy.
@@ -575,6 +588,13 @@ final class LockScreenUnlockCoordinator {
                                 stoppingOnError: true) { characters.append($0) }
         guard !invalid, !characters.isEmpty else { return false }
 
+        // Backspace in an empty field does nothing.
+        for _ in 0..<erasing {
+            guard canContinue() else { return false }
+            CGEvent(keyboardEventSource: source, virtualKey: 51, keyDown: true)?.postToPid(destination)
+            CGEvent(keyboardEventSource: source, virtualKey: 51, keyDown: false)?.postToPid(destination)
+            usleep(2_000)
+        }
         // A keyboard event carries at most 20 UTF-16 units; longer passwords were cut short.
         // Send them in chunks, never splitting a surrogate pair.
         var start = 0

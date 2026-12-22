@@ -10,6 +10,7 @@ struct SealSnapshot {
     let peerRequired: Bool
     let peerKey: Data?
     let camera: String?
+    var limits = SealLimits()
 }
 struct Seal {
     static let defaultPath = URL(
@@ -71,6 +72,7 @@ struct Seal {
             var peer = false
             var key: Data?
             var camera: String?
+            var limits = SealLimits()
             if !legacy {
                 guard installCheck() else { throw CoreError.invalid("untrusted-install") }
                 let plist = try PropertyListSerialization.propertyList(
@@ -103,6 +105,8 @@ struct Seal {
                     }
                     camera = text
                 }
+                guard let sealed = SealLimits(e[SealLimits.key]) else { throw CoreError.invalid("unsealed") }
+                limits = sealed
                 if peer && key == nil { throw CoreError.invalid("unsealed") }
             }
             let rows = try NPY.read(bytes)
@@ -111,7 +115,7 @@ struct Seal {
             }
             return SealSnapshot(
                 threshold: minimum, enrolled: rows, liveness: live, peerRequired: peer, peerKey: key,
-                camera: camera)
+                camera: camera, limits: limits)
         } catch { throw CoreError.invalid("unsealed") }
     }
 }

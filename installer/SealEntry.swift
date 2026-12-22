@@ -6,6 +6,7 @@ enum SealEntry {
         case invalidPeerKey
         case peerKeyMissing
         case invalidCamera
+        case invalidLimits
     }
 
     /// A base64 Ed25519 public key decodes to exactly 32 bytes.
@@ -13,10 +14,11 @@ enum SealEntry {
 
     /// - `peerKey`: nil keeps the sealed key, "" forgets it, otherwise a new key.
     /// - `camera`: nil keeps the sealed camera, "" forgets it, otherwise a device unique ID.
+    /// - `limits`: nil keeps the sealed ones (as every automatic re-seal does).
     /// A peer requirement without a key would leave the engine unsealed, so it is refused.
     static func make(
         sha256: String, threshold: Double, liveness: Bool, peerRequired: Bool,
-        peerKey: String?, camera: String?, previous: [String: Any], carryOver: Bool = false, now: Date = Date()
+        peerKey: String?, camera: String?, limits: [String: Int]? = nil, previous: [String: Any], carryOver: Bool = false, now: Date = Date()
     ) throws -> [String: Any] {
         // Automatic re-seals (package update, `install`) read user-writable preferences: they may only
         // tighten an existing seal and keep its enrollment digest. Loosening goes through the app.
@@ -41,6 +43,10 @@ enum SealEntry {
         entry["peerKey"] = sealedPeerKey
         let keptCamera = (previous["camera"] as? String).flatMap { $0.isEmpty ? nil : $0 }
         entry["camera"] = camera.map { $0.isEmpty ? nil : $0 } ?? keptCamera
+        // Damaged sealed limits are not carried forward: the defaults apply again.
+        if let limits, SealLimits(limits) == nil { throw Failure.invalidLimits }
+        let keptLimits = previous[SealLimits.key].flatMap { SealLimits($0) }
+        entry[SealLimits.key] = (carryOver ? nil : limits) ?? keptLimits?.dictionary
         return entry
     }
 }

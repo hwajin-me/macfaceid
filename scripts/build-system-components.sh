@@ -12,7 +12,7 @@ source "$HERE/scripts/macos-target.sh"
 APP="${1:?usage: build-system-components.sh <Mugshot.app>}"
 ARCH="${MUGSHOT_SWIFT_TARGET%%-*}"
 INSTALLER_CORE=("$HERE/installer/PAMConfig.swift" "$HERE/installer/AuthorizationRules.swift"
-                "$HERE/installer/SealEntry.swift" "$HERE/installer/Guard.swift" "$HERE/installer/SystemInstaller.swift")
+                "$HERE/installer/SealEntry.swift" "$HERE/engine/Core/SealLimits.swift" "$HERE/installer/Guard.swift" "$HERE/installer/SystemInstaller.swift")
 
 mkdir -p "$APP/Contents/MacOS"
 swiftc -O -swift-version 5 -target "$MUGSHOT_SWIFT_TARGET" \

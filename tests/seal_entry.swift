@@ -2,8 +2,8 @@ import Foundation
 
 // Seal-entry rules the root installer applies (installer/SealEntry.swift). No root, no files.
 @main struct SealEntryTests {
-    static func check(_ value: Bool, _ message: String) {
-        if !value {
+    static func check(_ value: @autoclosure () throws -> Bool, _ message: String) {
+        if (try? value()) != true {
             fputs("FAIL: \(message)\n", stderr)
             exit(1)
         }
@@ -70,6 +70,19 @@ import Foundation
         let explicit = try SealEntry.make(sha256: "new", threshold: 0.3, liveness: false, peerRequired: false,
             peerKey: nil, camera: nil, previous: sealed)
         check(explicit["sha256"] as? String == "new" && explicit["liveness"] as? Bool == false, "explicit seal may loosen")
+        var strict = SealLimits()
+        strict.tokenLiveness = true; strict.failures = 3
+        func limits(_ value: [String: Int]?, previous: [String: Any], carryOver: Bool = false) throws -> SealLimits? {
+            let e = try SealEntry.make(sha256: "a", threshold: 0.4, liveness: true, peerRequired: false, peerKey: nil,
+                camera: nil, limits: value, previous: previous, carryOver: carryOver)
+            return SealLimits(e[SealLimits.key])
+        }
+        let limited: [String: Any] = ["sha256": "old", "limits": strict.dictionary]
+        check(try limits(strict.dictionary, previous: [:]) == strict, "limits sealed")
+        check(try limits(nil, previous: limited) == strict, "nil keeps the sealed limits")
+        check(try limits(SealLimits().dictionary, previous: limited, carryOver: true) == strict, "automatic re-seal keeps the limits")
+        check(try limits(nil, previous: ["limits": ["failures": 999]]) == SealLimits(), "damaged limits fall back to the defaults")
+        check(failure { try limits(["failures": 1], previous: [:]) as Any } == .invalidLimits, "incomplete limits refused")
         print("seal entry rules: all passed")
     }
 }

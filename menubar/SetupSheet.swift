@@ -36,18 +36,17 @@ struct SetupSheet: View {
                 }
                 .padding(.horizontal, 12)
             }
-            .background(Color(nsColor: .windowBackgroundColor), in: RoundedRectangle(cornerRadius: 14))
+            .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
             .padding(.horizontal, 24)
 
             HStack {
                 if SetupFlow.Step.allCases.contains(where: { if case .failed = flow.state($0) { return true }; return false }) {
                     Button(L("onb.retry")) { flow.reset(); flow.start() }
-                        .tint(Brand.statusGreen)
                 }
                 Spacer()
                 if flow.finished {
                     Button(L("setup.done"), action: onClose)
-                        .buttonStyle(MugshotPrimaryButton())
+                        .mugshotPrimary()
                         .keyboardShortcut(.defaultAction)
                 } else {
                     Button(L("onb.close"), action: onClose)
@@ -58,8 +57,7 @@ struct SetupSheet: View {
             .padding(.horizontal, 24).padding(.bottom, 22)
         }
         .frame(width: 460, height: 444)
-        .background(Brand.surface.ignoresSafeArea())
-        .tint(Brand.statusGreen)
+        .mugshotSheet()
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: flow.finished)
         .onDisappear { flow.stop() }
     }
@@ -148,8 +146,7 @@ struct LockScreenSetupSheet: View {
         .padding(26).frame(width: 430)
         .disabled(restarting)
         .interactiveDismissDisabled(restarting || flow.saving)
-        .background(Brand.surface.ignoresSafeArea())
-        .tint(Brand.statusGreen)
+        .mugshotSheet()
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: flow.step)
         .onAppear { flow.start() }
         .onDisappear { if flow.step == .done { flow.stop() } else { flow.cancel() }; password = "" }
@@ -184,20 +181,20 @@ struct LockScreenSetupSheet: View {
             }
             .padding(14)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color(nsColor: .windowBackgroundColor), in: RoundedRectangle(cornerRadius: 14))
+            .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         }
     }
 
     private var buttons: some View {
         HStack {
+            Spacer()
             if flow.step != .done {
                 Button(L("lock.setup.later")) { flow.cancel(); password = ""; onClose() }.keyboardShortcut(.cancelAction)
                     .disabled(flow.saving)
             }
-            Spacer()
             if flow.step == .done {
                 Button(L("onb.close"), action: onClose)
-                    .buttonStyle(MugshotPrimaryButton())
+                    .mugshotPrimary()
                     .keyboardShortcut(.defaultAction)
             }
         }
@@ -215,18 +212,18 @@ struct LockScreenSetupSheet: View {
             Button(L("ui.show-finder")) { NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL]) }
         case .seal:
             Button(L("onb.retry")) { flow.retrySeal() }
-                .buttonStyle(MugshotPrimaryButton()).disabled(flow.saving)
+                .mugshotPrimary().disabled(flow.saving)
         case .camera:
             Button(L("set.behavior.camera.system")) {
                 if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Camera") {
                     NSWorkspace.shared.open(url)
                 }
             }
-            .buttonStyle(MugshotPrimaryButton())
+            .mugshotPrimary()
         case .accessibility:
             Text(L("lock.setup.waiting")).font(.callout).fixedSize(horizontal: false, vertical: true)
             Button(L("set.lockscreen.accessibility")) { LockScreenAccessibility.openSettings() }
-                .buttonStyle(MugshotPrimaryButton())
+                .mugshotPrimary()
             // Troubleshooting stays folded: most people never need it.
             DisclosureGroup(L("lock.setup.repair.title")) {
                 VStack(alignment: .leading, spacing: 10) {
@@ -249,7 +246,7 @@ struct LockScreenSetupSheet: View {
                 .onSubmit(save)
                 .disabled(flow.saving)
             Button(L("set.lockscreen.enable"), action: save)
-                .buttonStyle(MugshotPrimaryButton()).disabled(password.isEmpty || flow.saving)
+                .mugshotPrimary().disabled(password.isEmpty || flow.saving)
         case .done:
             Text(L("set.lockscreen.enabled")).foregroundStyle(Brand.statusGreen)
         }

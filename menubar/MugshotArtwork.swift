@@ -129,6 +129,8 @@ struct MugshotMascot: View {
 
 struct MugshotAppearancePreview: View {
     var size: CGFloat
+    /// Says that these are examples: choosing one configures nothing.
+    var captioned = false
     @State private var appearance: MugshotAppearance = .glasses
     @State private var hovered: MugshotAppearance?
     @State private var userSelected = false
@@ -157,6 +159,9 @@ struct MugshotAppearancePreview: View {
             .frame(width: size * 1.65, height: size + 22)
             .accessibilityHidden(true)
 
+            if captioned {
+                Text(L("appearance.examples")).font(.caption).foregroundStyle(.secondary).accessibilityHidden(true)
+            }
             HStack(spacing: 5) {
                 ForEach(MugshotAppearance.allCases, id: \.self) { example in
                     Button {

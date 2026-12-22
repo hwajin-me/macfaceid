@@ -76,6 +76,7 @@ final class HelperManager: ObservableObject {
             stale = digest == nil || entry["sha256"] as? String != digest ||
                 entry["liveness"] as? Bool != Settings.shared.parallax ||
                 entry["camera"] as? String != camera ||
+                SealLimits(entry[SealLimits.key]) != Settings.shared.limits ||
                 entry["peerRequired"] as? Bool != UserDefaults.standard.bool(forKey: "peer.required") ||
                 (entry["minThreshold"] as? Double).map { abs(configured - $0) > 0.005 } != false ||
                 // The engine refuses every approval made with another key than the sealed one.
@@ -152,7 +153,7 @@ final class HelperManager: ObservableObject {
             }
         }
         sealInFlight = true
-        let liveness = Settings.shared.parallax
+        let liveness = Settings.shared.parallax, limits = Settings.shared.limits.dictionary
         let peerRequired = UserDefaults.standard.bool(forKey: "peer.required")
         let generation = UUID(); sealGeneration = generation
         sealState = .pending
@@ -207,7 +208,7 @@ final class HelperManager: ObservableObject {
                 }
                 let data = withUnsafeBytes(of: &form) { Data($0) }
                 DispatchQueue.main.async {
-                    self.call({ $0.sealEnrollment(authorization: data, threshold: threshold, liveness: liveness, peerRequired: peerRequired, peerKey: peerKey, requesterKey: PeerApproval.shared.ownPublicKey, camera: Cameras.sealedID(index: Settings.shared.cameraIndex) ?? "", expectedSHA256: expected, reply: $1) }) { ok, message in
+                    self.call({ $0.sealEnrollment(authorization: data, threshold: threshold, liveness: liveness, peerRequired: peerRequired, peerKey: peerKey, requesterKey: PeerApproval.shared.ownPublicKey, camera: Cameras.sealedID(index: Settings.shared.cameraIndex) ?? "", limits: limits, expectedSHA256: expected, reply: $1) }) { ok, message in
                         AuthorizationFree(auth, [.destroyRights])
                         finish(ok, message)
                     }
