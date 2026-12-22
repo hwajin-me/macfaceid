@@ -4,20 +4,23 @@ let args = CommandLine.arguments
 func quoted(_ s: String) -> String { "\"" + s.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"") + "\"" }
 let source = """
 tell application "Finder"
- set diskFolder to POSIX file \(quoted(args[1])) as alias
+ -- An alias has no container window: ask Finder for its own item (the disk).
+ set diskFolder to item (POSIX file \(quoted(args[1])) as alias)
  open diskFolder
- tell container window of diskFolder
-  set current view to icon view
-  set toolbar visible to false
-  set statusbar visible to false
-  set bounds to {200, 120, 800, 460}
-  set arrangement of icon view options to not arranged
-  set icon size of icon view options to 112
-  set background picture of icon view options to file ".background:background.tiff" of diskFolder
-  set position of item \(quoted(args[2])) to {150, 155}
-  set position of item "Applications" to {450, 155}
-  close
- end tell
+ delay 1
+ -- Recent Finder versions refuse some of these inside "tell container window".
+ set w to container window of diskFolder
+ set current view of w to icon view
+ delay 1
+ set toolbar visible of w to false
+ set statusbar visible of w to false
+ set bounds of w to {200, 120, 800, 460}
+ set arrangement of icon view options of w to not arranged
+ set icon size of icon view options of w to 112
+ set background picture of icon view options of w to file ".background:background.tiff" of diskFolder
+ set position of item \(quoted(args[2])) of diskFolder to {150, 155}
+ set position of item "Applications" of diskFolder to {450, 155}
+ close w
  update diskFolder without registering applications
 end tell
 """

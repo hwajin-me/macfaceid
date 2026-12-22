@@ -9,17 +9,14 @@
 # Asserts, in order:
 #   1. without the include, the module is NOT consulted   (the reported bug)
 #   2. the installer puts the include back
-#   3. with it, the module IS consulted and authentication succeeds
+#   3. with it, the module IS consulted
 #
 # Destructive: edits /etc/pam.d/sudo. CI only. The original is restored on every exit.
 set -euo pipefail
 
 APP="${1:?usage: check-pam-repair.sh /path/to/Mugshot.app}"
-HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SUDO_PAM=/etc/pam.d/sudo
 BACKUP="$(mktemp -t sudopam)"
-SOCK_DIR="$HOME/Library/Application Support/faceid"
-SOCK="$SOCK_DIR/faceid.sock"
 
 sudo cp "$SUDO_PAM" "$BACKUP"
 restore() {
@@ -27,26 +24,10 @@ restore() {
   sudo chown root:wheel "$SUDO_PAM" 2>/dev/null || true
   sudo chmod 444 "$SUDO_PAM" 2>/dev/null || true
   rm -f "$BACKUP"
-  kill %1 2>/dev/null || true
-  rm -f "$SOCK"
 }
 trap restore EXIT
 
-clang -Wall -O2 -o /tmp/pam_chain_test "$HERE/pam/pam_chain_test.c" -lpam
-
-# Stand up a fake daemon and report whether the module reached it.
-# Prints "contacted" on stdout when it did.
-probe() {
-  local witness; witness="$(mktemp -t witness)"; rm -f "$witness"
-  mkdir -p "$SOCK_DIR"; rm -f "$SOCK"
-  swift "$(dirname "$0")/pam-test-daemon.swift" "$SOCK" "$witness" &
-  local pid=$!
-  for _ in $(seq 1 50); do [ -S "$SOCK" ] && break; sleep 0.1; done
-  /tmp/pam_chain_test "$(id -un)" >/dev/null 2>&1 || true
-  kill "$pid" 2>/dev/null || true
-  wait "$pid" 2>/dev/null || true
-  [ -f "$witness" ] && { echo contacted; rm -f "$witness"; } || true
-}
+probe() { bash "$(dirname "$0")/pam-probe.sh"; }
 
 echo "== Installing normally first =="
 sudo "$APP/Contents/MacOS/mugshotctl" install --sudo >/dev/null
@@ -60,7 +41,7 @@ sudo chmod 444 "$SUDO_PAM"
 grep -qE '^[[:space:]]*auth[[:space:]]+include' "$SUDO_PAM" \
   && { echo "could not remove the include; aborting" >&2; exit 1; }
 
-if [ "$(probe)" = "contacted" ]; then
+if [ "$(probe)" = "consulted" ]; then
   echo "FAIL: the module was consulted without the include; the test proves nothing." >&2
   exit 1
 fi
@@ -76,7 +57,7 @@ fi
 echo "  repaired: the include is back"
 
 echo "== Step 3: the module must now be consulted =="
-if [ "$(probe)" != "contacted" ]; then
+if [ "$(probe)" != "consulted" ]; then
   echo "FAIL: still not consulted after the repair." >&2
   exit 1
 fi
