@@ -65,6 +65,10 @@ final class PeerGate {
         // (app hung or not attached) the native prompt must not wait the whole peer budget.
         let ackEnd = ProcessInfo.processInfo.systemUptime + min(8, budget.remaining)  // app reconnect (5 s) + LAN connect
         var acknowledged = false
+        // Given up (cancelled, timed out, no acknowledgement): the app withdraws the request,
+        // so the other Mac does not keep asking for an operation that is over.
+        var answered = false
+        defer { if !answered { Self.line("PEER_CANCEL \(token)") } }
         while !budget.cancelled && ProcessInfo.processInfo.systemUptime < end {
             while let newline = buffer.firstIndex(of: 10) {
                 let fields = String(decoding: buffer[..<newline], as: UTF8.self).split(separator: " ").map(
@@ -72,6 +76,7 @@ final class PeerGate {
                 buffer.removeSubrange(...newline)
                 guard fields.first == token else { continue }
                 if fields.count == 2 && fields[1] == "PENDING" { acknowledged = true; continue }
+                answered = true
                 guard fields.count == 5, fields[1] == "APPROVED", let salt = Data(base64Encoded: fields[2]),
                     let packet = Data(base64Encoded: fields[3]), let sig = Data(base64Encoded: fields[4])
                 else { return false }

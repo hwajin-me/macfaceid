@@ -108,7 +108,7 @@ enum Cameras {
         return !devices.contains(where: { $0.deviceType == .builtInWideAngleCamera }) && devices.count > 1
     }
 
-    /// Même énumération que helpers/camera-list, pour que les index concordent.
+    /// Same enumeration as the engine camera (engine/Vision/Camera.swift), so indexes match.
     static func list() -> [Device] {
         var types: [AVCaptureDevice.DeviceType] = [.builtInWideAngleCamera, .external]
         if #available(macOS 14.0, *) { types.append(.continuityCamera) }

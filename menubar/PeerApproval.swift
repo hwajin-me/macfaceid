@@ -493,6 +493,13 @@ enum PeerSigningKey {
         c.start(queue: .main)
     }
 
+    /// The engine gave up on this request (scan cancelled or timed out): withdraw it, which
+    /// closes the other Mac's prompt too.
+    func cancel(nonce: Data) {
+        guard connection != nil, engineNonce == nonce, completion != nil else { return }
+        finish(false)
+    }
+
     private func finish(_ approved: Bool) {
         guard let c = connection else { return }
         connection = nil

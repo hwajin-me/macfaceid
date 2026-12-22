@@ -1,12 +1,6 @@
 {
   "engineKeys": [
-    "engine.prompt.title",
-    "engine.prompt.subtitle",
     "engine.authz.subtitle",
-    "engine.btn.face",
-    "engine.btn.touch",
-    "engine.btn.password",
-    "engine.touchid.reason",
     "engine.authz.context",
     "engine.authz.action.preferences",
     "engine.authz.action.datetime",
@@ -34,19 +28,6 @@
     "ru"
   ],
   "strings": {
-    "app.subtitle": {
-      "de": "Entsperren per Gesichtserkennung",
-      "en": "Unlock with face recognition",
-      "es": "Desbloqueo por reconocimiento facial",
-      "fr": "Déverrouillage par reconnaissance faciale",
-      "it": "Sblocco con riconoscimento facciale",
-      "ja": "顔認証でロック解除",
-      "ko": "얼굴 인식으로 잠금 해제",
-      "nl": "Ontgrendelen met gezichtsherkenning",
-      "pt-BR": "Desbloqueio por reconhecimento facial",
-      "ru": "Разблокировка по распознаванию лица",
-      "zh-Hans": "使用面容识别解锁"
-    },
     "appearance.cap": {
       "de": "Kappe",
       "en": "Cap",
@@ -1230,84 +1211,6 @@
       "ru": "macOS хочет подтвердить вашу личность",
       "zh-Hans": "macOS 需要验证你的身份"
     },
-    "engine.btn.face": {
-      "de": "Face ID verwenden",
-      "en": "Use Face ID",
-      "es": "Usar Face ID",
-      "fr": "Utiliser Face ID",
-      "it": "Usa Face ID",
-      "ja": "Face IDを使用",
-      "ko": "Face ID 사용",
-      "nl": "Face ID gebruiken",
-      "pt-BR": "Usar o Face ID",
-      "ru": "Использовать Face ID",
-      "zh-Hans": "使用 Face ID"
-    },
-    "engine.btn.password": {
-      "de": "Passwort eingeben",
-      "en": "Enter password",
-      "es": "Escribir la contraseña",
-      "fr": "Saisir le mot de passe",
-      "it": "Inserisci la password",
-      "ja": "パスワードを入力",
-      "ko": "암호 입력",
-      "nl": "Wachtwoord invoeren",
-      "pt-BR": "Digitar a senha",
-      "ru": "Ввести пароль",
-      "zh-Hans": "输入密码"
-    },
-    "engine.btn.touch": {
-      "de": "Fingerabdruck verwenden",
-      "en": "Use fingerprint",
-      "es": "Usar la huella",
-      "fr": "Utiliser l'empreinte",
-      "it": "Usa l'impronta",
-      "ja": "指紋を使用",
-      "ko": "지문 사용",
-      "nl": "Vingerafdruk gebruiken",
-      "pt-BR": "Usar a digital",
-      "ru": "Использовать отпечаток",
-      "zh-Hans": "使用指纹"
-    },
-    "engine.prompt.subtitle": {
-      "de": "sudo möchte deine Identität überprüfen",
-      "en": "sudo wants to verify your identity",
-      "es": "sudo quiere verificar tu identidad",
-      "fr": "sudo souhaite vérifier votre identité",
-      "it": "sudo vuole verificare la tua identità",
-      "ja": "sudoがあなたの本人確認を求めています",
-      "ko": "sudo가 본인 확인을 요청합니다",
-      "nl": "sudo wil je identiteit verifiëren",
-      "pt-BR": "o sudo quer verificar sua identidade",
-      "ru": "sudo хочет подтвердить вашу личность",
-      "zh-Hans": "sudo 需要验证你的身份"
-    },
-    "engine.prompt.title": {
-      "de": "Authentifizierung erforderlich",
-      "en": "Authentication required",
-      "es": "Autenticación requerida",
-      "fr": "Authentification requise",
-      "it": "Autenticazione richiesta",
-      "ja": "認証が必要です",
-      "ko": "인증이 필요합니다",
-      "nl": "Verificatie vereist",
-      "pt-BR": "Autenticação necessária",
-      "ru": "Требуется аутентификация",
-      "zh-Hans": "需要验证"
-    },
-    "engine.touchid.reason": {
-      "de": "sudo entsperren",
-      "en": "unlock sudo",
-      "es": "desbloquear sudo",
-      "fr": "déverrouiller sudo",
-      "it": "sbloccare sudo",
-      "ja": "sudoのロックを解除",
-      "ko": "sudo 잠금 해제",
-      "nl": "sudo ontgrendelen",
-      "pt-BR": "desbloquear o sudo",
-      "ru": "разблокировать sudo",
-      "zh-Hans": "解锁 sudo"
-    },
     "err.camera-unavailable": {
       "de": "Die Kamera ist nicht verfügbar. Möglicherweise nutzt sie eine andere App.",
       "en": "The camera is not available. Another app may be using it.",
@@ -1373,71 +1276,6 @@
       "ru": "Недостаточно пригодных снимков. Попробуйте при лучшем освещении, лицом к камере.",
       "zh-Hans": "可用采集不足。请在更明亮处正对摄像头重试。"
     },
-    "fda.body": {
-      "de": "Unter macOS 26 benötigt der Mugshot-Helfer Festplattenvollzugriff für Face ID für sudo.\n\n1. Klicke unten auf Einstellungen öffnen.\n2. Aktiviere „MugshotHelper“ (oder füge ihn mit + über diesen Pfad hinzu):\n%@\n\n3. Kehre zurück und aktiviere es erneut.",
-      "en": "On macOS 26, enabling Face ID for sudo needs Full Disk Access for Mugshot's helper.\n\n1. Click Open Settings below.\n2. In the list, turn on “MugshotHelper” (or add it with +, path below):\n%@\n\n3. Come back here and toggle it on again.",
-      "es": "En macOS 26, Face ID para sudo requiere acceso total al disco para el componente de Mugshot.\n\n1. Haz clic en Abrir Ajustes abajo.\n2. Activa «MugshotHelper» en la lista (o añádelo con +, ruta abajo):\n%@\n\n3. Vuelve aquí y actívalo de nuevo.",
-      "fr": "Sur macOS 26, activer Face ID pour sudo nécessite l'Accès complet au disque pour l'assistant de Mugshot.\n\n1. Clique « Ouvrir les Réglages » ci-dessous.\n2. Dans la liste, active « MugshotHelper » (ou ajoute-le avec +, chemin ci-dessous) :\n%@\n\n3. Reviens ici et réactive le toggle.",
-      "it": "Su macOS 26, Face ID per sudo richiede l’accesso completo al disco per il componente di Mugshot.\n\n1. Fai clic su Apri Impostazioni.\n2. Attiva «MugshotHelper» (o aggiungilo con +, percorso sotto):\n%@\n\n3. Torna qui e attivalo di nuovo.",
-      "ja": "macOS 26でsudo用のFace IDを使うには、Mugshotヘルパーのフルディスクアクセスが必要です。\n\n1. 下の「設定を開く」をクリックします。\n2. 一覧の「MugshotHelper」を有効にします（または＋で次のパスから追加）：\n%@\n\n3. ここに戻り、もう一度有効にしてください。",
-      "ko": "macOS 26에서 sudo용 Face ID를 켜려면 Mugshot 보조 프로그램에 전체 디스크 접근 권한이 필요합니다.\n\n1. 아래의 설정 열기를 클릭하세요.\n2. 목록에서 ‘MugshotHelper’를 켜세요(또는 +로 아래 경로에서 추가):\n%@\n\n3. 여기로 돌아와 다시 켜세요.",
-      "nl": "Op macOS 26 vereist Face ID voor sudo volledige schijftoegang voor het Mugshot-hulpprogramma.\n\n1. Klik hieronder op Open instellingen.\n2. Schakel ‘MugshotHelper’ in (of voeg het toe met + via dit pad):\n%@\n\n3. Keer terug en schakel het opnieuw in.",
-      "pt-BR": "No macOS 26, Face ID para sudo requer Acesso Total ao Disco para o auxiliar do Mugshot.\n\n1. Clique em Abrir Ajustes abaixo.\n2. Ative “MugshotHelper” (ou adicione com +, caminho abaixo):\n%@\n\n3. Volte aqui e ative novamente.",
-      "ru": "В macOS 26 для Face ID для sudo помощнику Mugshot нужен полный доступ к диску.\n\n1. Нажмите «Открыть настройки».\n2. Включите «MugshotHelper» (или добавьте кнопкой + по пути ниже):\n%@\n\n3. Вернитесь сюда и включите снова.",
-      "zh-Hans": "在 macOS 26 上，sudo 的 Face ID 需要为 Mugshot 辅助程序授予完全磁盘访问权限。\n\n1. 点按下方“打开设置”。\n2. 在列表中启用“MugshotHelper”（或用 + 从以下路径添加）：\n%@\n\n3. 返回此处并再次启用。"
-    },
-    "fda.cancel": {
-      "de": "Später",
-      "en": "Later",
-      "es": "Más tarde",
-      "fr": "Plus tard",
-      "it": "Più tardi",
-      "ja": "あとで",
-      "ko": "나중에",
-      "nl": "Later",
-      "pt-BR": "Depois",
-      "ru": "Позже",
-      "zh-Hans": "稍后"
-    },
-    "fda.needed": {
-      "de": "Festplattenvollzugriff erforderlich (siehe Fenster).",
-      "en": "Full Disk Access needed (see the window).",
-      "es": "Se necesita acceso total al disco (consulta la ventana).",
-      "fr": "Accès complet au disque requis (voir la fenêtre).",
-      "it": "È richiesto l’accesso completo al disco (vedi finestra).",
-      "ja": "フルディスクアクセスが必要です（ウインドウを確認）。",
-      "ko": "전체 디스크 접근 권한이 필요합니다(윈도우 참조).",
-      "nl": "Volledige schijftoegang nodig (zie venster).",
-      "pt-BR": "Acesso Total ao Disco necessário (veja a janela).",
-      "ru": "Нужен полный доступ к диску (см. окно).",
-      "zh-Hans": "需要完全磁盘访问权限（请查看窗口）。"
-    },
-    "fda.open": {
-      "de": "Einstellungen öffnen",
-      "en": "Open Settings",
-      "es": "Abrir Ajustes",
-      "fr": "Ouvrir les Réglages",
-      "it": "Apri Impostazioni",
-      "ja": "設定を開く",
-      "ko": "설정 열기",
-      "nl": "Open instellingen",
-      "pt-BR": "Abrir Ajustes",
-      "ru": "Открыть настройки",
-      "zh-Hans": "打开设置"
-    },
-    "fda.title": {
-      "de": "Festplattenvollzugriff erforderlich",
-      "en": "Full Disk Access required",
-      "es": "Se requiere acceso total al disco",
-      "fr": "Accès complet au disque requis",
-      "it": "Accesso completo al disco richiesto",
-      "ja": "フルディスクアクセスが必要です",
-      "ko": "전체 디스크 접근 권한 필요",
-      "nl": "Volledige schijftoegang vereist",
-      "pt-BR": "Acesso Total ao Disco necessário",
-      "ru": "Требуется полный доступ к диску",
-      "zh-Hans": "需要完全磁盘访问权限"
-    },
     "helper.connection.error": {
       "de": "Verbindung zum Helfer: %@",
       "en": "Helper connection: %@",
@@ -1502,19 +1340,6 @@
       "pt-BR": "Auxiliar v%@ acessível",
       "ru": "Помощник v%@ доступен",
       "zh-Hans": "辅助程序 v%@ 可连接"
-    },
-    "home.back": {
-      "de": "Übersicht",
-      "en": "Home",
-      "es": "Inicio",
-      "fr": "Accueil",
-      "it": "Home",
-      "ja": "ホーム",
-      "ko": "홈",
-      "nl": "Overzicht",
-      "pt-BR": "Início",
-      "ru": "Главная",
-      "zh-Hans": "主页"
     },
     "home.enrolled": {
       "de": "Erfasst",
@@ -1880,71 +1705,6 @@
       "ru": "Терминал",
       "zh-Hans": "终端"
     },
-    "menu.daemon.running": {
-      "de": "Dienst aktiv",
-      "en": "Daemon running",
-      "es": "Servicio activo",
-      "fr": "Service actif",
-      "it": "Servizio attivo",
-      "ja": "デーモン実行中",
-      "ko": "데몬 실행 중",
-      "nl": "Service actief",
-      "pt-BR": "Serviço ativo",
-      "ru": "Служба работает",
-      "zh-Hans": "守护进程运行中"
-    },
-    "menu.daemon.start": {
-      "de": "Dienst starten",
-      "en": "Start Daemon",
-      "es": "Iniciar servicio",
-      "fr": "Démarrer le service",
-      "it": "Avvia servizio",
-      "ja": "デーモンを開始",
-      "ko": "데몬 시작",
-      "nl": "Service starten",
-      "pt-BR": "Iniciar serviço",
-      "ru": "Запустить службу",
-      "zh-Hans": "启动守护进程"
-    },
-    "menu.daemon.stop": {
-      "de": "Dienst stoppen",
-      "en": "Stop Daemon",
-      "es": "Detener servicio",
-      "fr": "Arrêter le service",
-      "it": "Arresta servizio",
-      "ja": "デーモンを停止",
-      "ko": "데몬 중지",
-      "nl": "Service stoppen",
-      "pt-BR": "Parar serviço",
-      "ru": "Остановить службу",
-      "zh-Hans": "停止守护进程"
-    },
-    "menu.daemon.stopped": {
-      "de": "Dienst gestoppt",
-      "en": "Daemon stopped",
-      "es": "Servicio detenido",
-      "fr": "Service arrêté",
-      "it": "Servizio arrestato",
-      "ja": "デーモン停止中",
-      "ko": "데몬 중지됨",
-      "nl": "Service gestopt",
-      "pt-BR": "Serviço parado",
-      "ru": "Служба остановлена",
-      "zh-Hans": "守护进程已停止"
-    },
-    "menu.enroll.reenroll": {
-      "de": "Gesicht neu erfassen…",
-      "en": "Re-enroll My Face…",
-      "es": "Volver a registrar mi rostro…",
-      "fr": "Ré-enregistrer mon visage…",
-      "it": "Registra di nuovo il volto…",
-      "ja": "顔を再登録…",
-      "ko": "내 얼굴 다시 등록…",
-      "nl": "Gezicht opnieuw vastleggen…",
-      "pt-BR": "Registrar rosto novamente…",
-      "ru": "Перерегистрировать лицо…",
-      "zh-Hans": "重新录入我的面容…"
-    },
     "menu.enroll.setup": {
       "de": "Mein Gesicht einrichten…",
       "en": "Set Up My Face…",
@@ -2010,19 +1770,6 @@
       "ru": "Перезапустить Face ID",
       "zh-Hans": "重启 Face ID"
     },
-    "menu.settings": {
-      "de": "Einstellungen…",
-      "en": "Settings…",
-      "es": "Ajustes…",
-      "fr": "Réglages…",
-      "it": "Impostazioni…",
-      "ja": "設定…",
-      "ko": "설정…",
-      "nl": "Instellingen…",
-      "pt-BR": "Ajustes…",
-      "ru": "Настройки…",
-      "zh-Hans": "设置…"
-    },
     "menu.status.noface": {
       "de": "Kein Gesicht erfasst",
       "en": "No face registered",
@@ -2035,19 +1782,6 @@
       "pt-BR": "Nenhum rosto registrado",
       "ru": "Лицо не зарегистрировано",
       "zh-Hans": "尚未录入面容"
-    },
-    "menu.status.nosudo": {
-      "de": "Für sudo nicht aktiviert",
-      "en": "Not enabled for sudo",
-      "es": "No activado para sudo",
-      "fr": "Pas activé pour sudo",
-      "it": "Non attivo per sudo",
-      "ja": "sudo用に未設定",
-      "ko": "sudo용으로 꺼짐",
-      "nl": "Niet ingeschakeld voor sudo",
-      "pt-BR": "Não ativado para o sudo",
-      "ru": "Для sudo не включено",
-      "zh-Hans": "未为 sudo 启用"
     },
     "menu.status.partial": {
       "de": "1 von 2 Schutzfunktionen aktiv",
@@ -2127,71 +1861,6 @@
       "ru": "Проверить обновления…",
       "zh-Hans": "检查更新…"
     },
-    "move.body.dmg": {
-      "de": "Mugshot läuft vom Image. Face ID für sudo benötigt einen privilegierten Helfer, der nach dem Auswerfen nicht mehr funktioniert.\n\nZiehe Mugshot im Image-Fenster auf Programme und öffne es dort.",
-      "en": "Mugshot is running from the disk image. Face ID for sudo needs a privileged helper, and that helper cannot survive the image being ejected.\n\nDrag Mugshot onto the Applications folder in the disk image window, then open it from there.",
-      "es": "Mugshot se ejecuta desde la imagen de disco. Face ID para sudo necesita un componente privilegiado que dejará de funcionar al expulsarla.\n\nArrastra Mugshot a Aplicaciones en la ventana de la imagen y ábrelo desde allí.",
-      "fr": "Mugshot s'exécute depuis l'image disque. Face ID pour sudo repose sur un assistant privilégié, qui ne peut pas survivre à l'éjection de l'image.\n\nGlisse Mugshot sur le dossier Applications dans la fenêtre de l'image disque, puis ouvre-le depuis là.",
-      "it": "Mugshot è in esecuzione dall’immagine disco. Face ID per sudo richiede un componente privilegiato che non funzionerà dopo l’espulsione.\n\nTrascina Mugshot su Applicazioni nella finestra dell’immagine e aprilo da lì.",
-      "ja": "Mugshotはディスクイメージから実行中です。sudo用のFace IDには特権ヘルパーが必要ですが、イメージを取り出すと使えなくなります。\n\nイメージのウインドウでMugshotをアプリケーションフォルダにドラッグし、そこから開いてください。",
-      "ko": "Mugshot이 디스크 이미지에서 실행 중입니다. sudo용 Face ID에는 권한 있는 보조 프로그램이 필요하며, 이미지를 추출하면 사용할 수 없습니다.\n\n디스크 이미지 윈도우에서 Mugshot을 응용 프로그램 폴더로 드래그한 뒤 그곳에서 여세요.",
-      "nl": "Mugshot draait vanaf de schijfkopie. Face ID voor sudo vereist een bevoegd hulpprogramma dat na uitwerpen niet meer werkt.\n\nSleep Mugshot in het schijfkopievenster naar Apps en open het daar.",
-      "pt-BR": "O Mugshot está na imagem de disco. Face ID para sudo exige um auxiliar privilegiado que para de funcionar ao ejetá-la.\n\nArraste Mugshot para Aplicativos na janela da imagem e abra-o de lá.",
-      "ru": "Mugshot запущен из образа диска. Face ID для sudo требует привилегированного помощника, который перестанет работать после извлечения образа.\n\nПеретащите Mugshot в Программы в окне образа и откройте оттуда.",
-      "zh-Hans": "Mugshot 正从磁盘映像运行。sudo 的 Face ID 需要特权辅助程序，推出映像后该程序将不可用。\n\n在映像窗口中，将 Mugshot 拖到“应用程序”文件夹，然后从那里打开。"
-    },
-    "move.body.other": {
-      "de": "Mugshot läuft außerhalb von Programme. Face ID für sudo benötigt einen privilegierten Helfer an einem festen Ort. Späteres Bewegen oder Löschen der App unterbricht ihn ohne Hinweis.\n\nBewege Mugshot nach Programme und öffne es dort.",
-      "en": "Mugshot is running from outside the Applications folder. Face ID for sudo needs a privileged helper registered from a stable location, so moving or deleting the app later silently breaks it.\n\nMove Mugshot to Applications and open it from there.",
-      "es": "Mugshot se ejecuta fuera de Aplicaciones. Face ID para sudo necesita un componente privilegiado en una ubicación estable; mover o borrar la app después lo inutiliza sin aviso.\n\nMueve Mugshot a Aplicaciones y ábrelo desde allí.",
-      "fr": "Mugshot s'exécute hors du dossier Applications. Face ID pour sudo repose sur un assistant privilégié enregistré depuis un emplacement stable : déplacer ou supprimer l'app ensuite le casse silencieusement.\n\nDéplace Mugshot dans Applications et ouvre-le depuis là.",
-      "it": "Mugshot è fuori da Applicazioni. Face ID per sudo richiede un componente privilegiato registrato da una posizione stabile: spostare o eliminare l’app in seguito lo interrompe senza avviso.\n\nSposta Mugshot in Applicazioni e aprilo da lì.",
-      "ja": "Mugshotはアプリケーションフォルダの外から実行中です。sudo用のFace IDには固定の場所から登録した特権ヘルパーが必要です。後でアプリを移動・削除すると、通知なしに動作しなくなります。\n\nMugshotをアプリケーションフォルダに移動し、そこから開いてください。",
-      "ko": "Mugshot이 응용 프로그램 폴더 밖에서 실행 중입니다. sudo용 Face ID에는 고정된 위치에서 등록된 권한 있는 보조 프로그램이 필요합니다. 나중에 앱을 이동하거나 삭제하면 알림 없이 작동이 중단됩니다.\n\nMugshot을 응용 프로그램 폴더로 옮긴 뒤 그곳에서 여세요.",
-      "nl": "Mugshot draait buiten Apps. Face ID voor sudo vereist een bevoegd hulpprogramma op een vaste locatie. De app later verplaatsen of verwijderen onderbreekt dit zonder melding.\n\nVerplaats Mugshot naar Apps en open het daar.",
-      "pt-BR": "O Mugshot está fora de Aplicativos. Face ID para sudo exige um auxiliar privilegiado registrado em um local estável; mover ou apagar o app depois interrompe seu funcionamento sem aviso.\n\nMova Mugshot para Aplicativos e abra-o de lá.",
-      "ru": "Mugshot запущен вне папки Программы. Face ID для sudo требует привилегированного помощника из постоянного расположения. Перемещение или удаление приложения нарушит его работу без уведомления.\n\nПереместите Mugshot в Программы и откройте оттуда.",
-      "zh-Hans": "Mugshot 正在“应用程序”文件夹外运行。sudo 的 Face ID 需要从固定位置注册特权辅助程序，之后移动或删除 App 会使其失效且不会提示。\n\n将 Mugshot 移到“应用程序”并从那里打开。"
-    },
-    "move.doit": {
-      "de": "In „Programme“ bewegen",
-      "en": "Move to Applications",
-      "es": "Mover a Aplicaciones",
-      "fr": "Déplacer vers Applications",
-      "it": "Sposta in Applicazioni",
-      "ja": "「アプリケーション」に移動",
-      "ko": "‘응용 프로그램’으로 이동",
-      "nl": "Naar Programma's verplaatsen",
-      "pt-BR": "Mover para Aplicativos",
-      "ru": "Переместить в «Программы»",
-      "zh-Hans": "移到“应用程序”"
-    },
-    "move.failed": {
-      "de": "Mugshot konnte nicht nach „Programme“ bewegt werden",
-      "en": "Could not move Mugshot to Applications",
-      "es": "No se pudo mover Mugshot a Aplicaciones",
-      "fr": "Impossible de déplacer Mugshot vers Applications",
-      "it": "Impossibile spostare Mugshot in Applicazioni",
-      "ja": "Mugshotを「アプリケーション」に移動できませんでした",
-      "ko": "Mugshot을 ‘응용 프로그램’으로 이동할 수 없습니다",
-      "nl": "Kon Mugshot niet naar Programma's verplaatsen",
-      "pt-BR": "Não foi possível mover o Mugshot para Aplicativos",
-      "ru": "Не удалось переместить Mugshot в «Программы»",
-      "zh-Hans": "无法将 Mugshot 移到“应用程序”"
-    },
-    "move.ignore": {
-      "de": "Trotzdem fortfahren",
-      "en": "Continue anyway",
-      "es": "Continuar de todos modos",
-      "fr": "Continuer quand même",
-      "it": "Continua comunque",
-      "ja": "このまま続ける",
-      "ko": "계속 진행",
-      "nl": "Toch doorgaan",
-      "pt-BR": "Continuar mesmo assim",
-      "ru": "Всё равно продолжить",
-      "zh-Hans": "仍然继续"
-    },
     "move.reveal": {
       "de": "Anzeigen",
       "en": "Show me",
@@ -2204,19 +1873,6 @@
       "pt-BR": "Mostrar",
       "ru": "Показать",
       "zh-Hans": "显示位置"
-    },
-    "move.title": {
-      "de": "Mugshot in den Ordner Programme bewegen",
-      "en": "Move Mugshot to your Applications folder",
-      "es": "Mueve Mugshot a Aplicaciones",
-      "fr": "Déplace Mugshot dans ton dossier Applications",
-      "it": "Sposta Mugshot in Applicazioni",
-      "ja": "Mugshotをアプリケーションフォルダに移動",
-      "ko": "Mugshot을 응용 프로그램 폴더로 이동",
-      "nl": "Verplaats Mugshot naar Apps",
-      "pt-BR": "Mova o Mugshot para Aplicativos",
-      "ru": "Переместите Mugshot в папку Программы",
-      "zh-Hans": "将 Mugshot 移到“应用程序”文件夹"
     },
     "notify.test.fail": {
       "de": "Nicht erkannt",
@@ -2283,19 +1939,6 @@
       "ru": "Доступ к камере запрещён. Включите его в Настройках системы › Конфиденциальность › Камера.",
       "zh-Hans": "相机访问被拒绝。请在系统设置 › 隐私 › 相机中启用。"
     },
-    "onb.captures": {
-      "de": "%d / %d Aufnahmen",
-      "en": "%d / %d captures",
-      "es": "%d / %d capturas",
-      "fr": "%d / %d captures",
-      "it": "%d / %d acquisizioni",
-      "ja": "%d / %d 枚",
-      "ko": "%d / %d 회",
-      "nl": "%d / %d opnames",
-      "pt-BR": "%d / %d capturas",
-      "ru": "%d / %d снимков",
-      "zh-Hans": "%d / %d 张"
-    },
     "onb.close": {
       "de": "Schließen",
       "en": "Close",
@@ -2361,32 +2004,6 @@
       "ru": "Не удалось зарегистрировать",
       "zh-Hans": "录入失败"
     },
-    "onb.interrupted": {
-      "de": "Erfassung abgebrochen.",
-      "en": "Enrollment interrupted.",
-      "es": "Registro interrumpido.",
-      "fr": "Enrôlement interrompu.",
-      "it": "Registrazione interrotta.",
-      "ja": "登録が中断されました。",
-      "ko": "등록이 중단되었습니다.",
-      "nl": "Registratie onderbroken.",
-      "pt-BR": "Registro interrompido.",
-      "ru": "Регистрация прервана.",
-      "zh-Hans": "录入被中断。"
-    },
-    "onb.intro": {
-      "de": "Wir erfassen dein Gesicht, um sudo zu entsperren. Das dauert nur wenige Sekunden.",
-      "en": "We'll register your face to unlock sudo. It only takes a few seconds.",
-      "es": "Registraremos tu rostro para desbloquear sudo. Solo toma unos segundos.",
-      "fr": "On va enregistrer ton visage pour déverrouiller sudo. Ça prend quelques secondes.",
-      "it": "Registreremo il tuo volto per sbloccare sudo. Bastano pochi secondi.",
-      "ja": "sudoのロックを解除するために顔を登録します。数秒で完了します。",
-      "ko": "sudo 잠금을 해제하기 위해 얼굴을 등록합니다. 몇 초면 됩니다.",
-      "nl": "We leggen je gezicht vast om sudo te ontgrendelen. Het duurt maar een paar seconden.",
-      "pt-BR": "Vamos registrar seu rosto para desbloquear o sudo. Leva só alguns segundos.",
-      "ru": "Мы зарегистрируем ваше лицо для разблокировки sudo. Это займёт несколько секунд.",
-      "zh-Hans": "我们将录入你的面容以解锁 sudo，只需几秒钟。"
-    },
     "onb.intro.append": {
       "de": "Erfasse dein aktuelles Aussehen. Frühere Aufnahmen bleiben erhalten.",
       "en": "Capture how you look now. Your previous appearances are kept.",
@@ -2399,19 +2016,6 @@
       "pt-BR": "Registre sua aparência atual. As capturas anteriores serão mantidas.",
       "ru": "Запишите свою внешность сейчас. Предыдущие записи сохранятся.",
       "zh-Hans": "录入你现在的外观。之前录入的外观会保留。"
-    },
-    "onb.look": {
-      "de": "Schau in die Kamera und bewege den Kopf sanft.",
-      "en": "Look at the camera and move your head gently.",
-      "es": "Mira a la cámara y mueve la cabeza suavemente.",
-      "fr": "Regarde la caméra et bouge doucement la tête.",
-      "it": "Guarda la fotocamera e muovi lentamente la testa.",
-      "ja": "カメラを見て、ゆっくり頭を動かしてください。",
-      "ko": "카메라를 보며 머리를 천천히 움직이세요.",
-      "nl": "Kijk in de camera en beweeg je hoofd rustig.",
-      "pt-BR": "Olhe para a câmera e mova a cabeça suavemente.",
-      "ru": "Смотрите в камеру и плавно двигайте головой.",
-      "zh-Hans": "看着摄像头，缓缓转动头部。"
     },
     "onb.preview": {
       "de": "Live-Kamerabild",
@@ -2647,19 +2251,6 @@
       "ru": "Расположите лицо в круге",
       "zh-Hans": "调整面部位置"
     },
-    "onb.scanning": {
-      "de": "Gesicht wird analysiert…",
-      "en": "Analyzing your face…",
-      "es": "Analizando tu rostro…",
-      "fr": "Analyse de ton visage…",
-      "it": "Analisi del volto…",
-      "ja": "顔を解析中…",
-      "ko": "얼굴 분석 중…",
-      "nl": "Je gezicht analyseren…",
-      "pt-BR": "Analisando seu rosto…",
-      "ru": "Анализ вашего лица…",
-      "zh-Hans": "正在分析你的面容…"
-    },
     "onb.start": {
       "de": "Starten",
       "en": "Start",
@@ -2672,45 +2263,6 @@
       "pt-BR": "Começar",
       "ru": "Начать",
       "zh-Hans": "开始"
-    },
-    "onb.tip.light": {
-      "de": "Blicke bei guter Beleuchtung in die Webcam.",
-      "en": "Face the webcam in good lighting.",
-      "es": "Colócate frente a la cámara con buena luz.",
-      "fr": "Place-toi face à la webcam, bien éclairé.",
-      "it": "Mettiti davanti alla webcam con buona luce.",
-      "ja": "明るい場所でカメラに顔を向けてください。",
-      "ko": "밝은 곳에서 웹캠을 바라보세요.",
-      "nl": "Kijk in de webcam bij goed licht.",
-      "pt-BR": "Fique de frente para a webcam com boa iluminação.",
-      "ru": "Смотрите в камеру при хорошем освещении.",
-      "zh-Hans": "在光线充足处正对摄像头。"
-    },
-    "onb.tip.local": {
-      "de": "Alles bleibt auf deinem Mac.",
-      "en": "Everything stays on your Mac.",
-      "es": "Todo se queda en tu Mac.",
-      "fr": "Tout reste en local sur ton Mac.",
-      "it": "Tutto resta sul tuo Mac.",
-      "ja": "すべてMac内に保存されます。",
-      "ko": "모든 데이터는 Mac에만 저장됩니다.",
-      "nl": "Alles blijft op je Mac.",
-      "pt-BR": "Tudo permanece no seu Mac.",
-      "ru": "Все данные остаются на вашем Mac.",
-      "zh-Hans": "所有数据都保留在你的 Mac 上。"
-    },
-    "onb.tip.move": {
-      "de": "Bewege den Kopf während der Aufnahme leicht.",
-      "en": "Move your head slightly during capture.",
-      "es": "Mueve un poco la cabeza durante la captura.",
-      "fr": "Bouge légèrement la tête pendant la capture.",
-      "it": "Muovi leggermente la testa durante l'acquisizione.",
-      "ja": "撮影中は少し頭を動かしてください。",
-      "ko": "촬영 중 머리를 살짝 움직이세요.",
-      "nl": "Beweeg je hoofd licht tijdens het vastleggen.",
-      "pt-BR": "Mova a cabeça levemente durante a captura.",
-      "ru": "Слегка поворачивайте голову во время съёмки.",
-      "zh-Hans": "采集时轻轻转动头部。"
     },
     "onb.title": {
       "de": "Face ID einrichten",
@@ -3778,19 +3330,6 @@
       "ru": "Разблокировка экрана по лицу включена.",
       "zh-Hans": "锁定屏幕面容解锁已启用。"
     },
-    "set.lockscreen.failed": {
-      "de": "Gesichtsentsperrung konnte nicht aktiviert werden",
-      "en": "Could not enable face unlock",
-      "es": "No se pudo activar el desbloqueo facial",
-      "fr": "Impossible d’activer le déverrouillage facial",
-      "it": "Impossibile attivare lo sblocco con il volto",
-      "ja": "顔認証によるロック解除を有効にできませんでした",
-      "ko": "얼굴 잠금 해제를 켤 수 없습니다",
-      "nl": "Gezichtsontgrendeling inschakelen mislukt",
-      "pt-BR": "Não foi possível ativar o desbloqueio facial",
-      "ru": "Не удалось включить разблокировку по лицу",
-      "zh-Hans": "无法启用面容解锁"
-    },
     "set.lockscreen.hover": {
       "de": "Erkennung ohne Klicken starten",
       "en": "Start recognition without clicking",
@@ -3934,19 +3473,6 @@
       "ru": "Пароль входа в Mac",
       "zh-Hans": "Mac 登录密码"
     },
-    "set.lockscreen.password.title": {
-      "de": "Bildschirm per Gesicht entsperren?",
-      "en": "Enable lock-screen face unlock?",
-      "es": "¿Activar desbloqueo facial de pantalla?",
-      "fr": "Activer le déverrouillage facial de l’écran ?",
-      "it": "Attivare lo sblocco dello schermo con il volto?",
-      "ja": "顔認証によるロック画面の解除を有効にしますか？",
-      "ko": "잠금 화면 얼굴 잠금 해제를 켤까요?",
-      "nl": "Scherm ontgrendelen met je gezicht?",
-      "pt-BR": "Ativar desbloqueio facial da tela?",
-      "ru": "Включить разблокировку экрана по лицу?",
-      "zh-Hans": "启用锁定屏幕面容解锁？"
-    },
     "set.lockscreen.permission": {
       "de": "Zugriff auf Bedienungshilfen erforderlich",
       "en": "Accessibility permission required",
@@ -3959,19 +3485,6 @@
       "pt-BR": "Permissão de Acessibilidade necessária",
       "ru": "Требуется разрешение Универсального доступа",
       "zh-Hans": "需要辅助功能权限"
-    },
-    "set.lockscreen.permission.desc": {
-      "de": "Aktiviere Mugshot unter Datenschutz & Sicherheit › Bedienungshilfen. Die Einrichtung wird automatisch fortgesetzt.",
-      "en": "Enable Mugshot in Privacy & Security › Accessibility. Setup resumes automatically.",
-      "es": "Activa Mugshot en Privacidad y seguridad › Accesibilidad. La configuración se reanuda automáticamente.",
-      "fr": "Activez Mugshot dans Confidentialité et sécurité › Accessibilité. La configuration reprend automatiquement.",
-      "it": "Attiva Mugshot in Privacy e sicurezza › Accessibilità. La configurazione riprende automaticamente.",
-      "ja": "プライバシーとセキュリティ › アクセシビリティでMugshotを有効にしてください。設定は自動で再開します。",
-      "ko": "개인정보 보호 및 보안 › 손쉬운 사용에서 Mugshot을 켜세요. 설정이 자동으로 계속됩니다.",
-      "nl": "Schakel Mugshot in bij Privacy en beveiliging › Toegankelijkheid. De configuratie gaat automatisch verder.",
-      "pt-BR": "Ative Mugshot em Privacidade e Segurança › Acessibilidade. A configuração continua automaticamente.",
-      "ru": "Включите Mugshot в разделе Конфиденциальность и безопасность › Универсальный доступ. Настройка продолжится автоматически.",
-      "zh-Hans": "在“隐私与安全性 › 辅助功能”中启用 Mugshot。设置将自动继续。"
     },
     "set.lockscreen.shortcut": {
       "de": "Tastenkürzel",
@@ -4077,45 +3590,6 @@
       "ru": "Запуск распознавания",
       "zh-Hans": "开始识别"
     },
-    "set.msg.approve": {
-      "de": "Erlaube Mugshot in Einstellungen › Allgemein › Anmeldeobjekte, dann erneut.",
-      "en": "Approve Mugshot in Settings › General › Login Items, then toggle again.",
-      "es": "Autoriza Mugshot en Ajustes › General › Ítems de inicio, luego reactiva.",
-      "fr": "Autorise Mugshot dans Réglages › Général › Ouverture, puis réactive.",
-      "it": "Autorizza Mugshot in Impostazioni › Generali › Elementi login, poi riattiva.",
-      "ja": "設定 › 一般 › ログイン項目でMugshotを許可し、もう一度切り替えてください。",
-      "ko": "시스템 설정 › 일반 › 로그인 항목에서 Mugshot을 허용한 뒤 다시 켜세요.",
-      "nl": "Sta Mugshot toe in Instellingen › Algemeen › Inlogitems, dan opnieuw.",
-      "pt-BR": "Autorize o Mugshot em Ajustes › Geral › Itens de início e ative de novo.",
-      "ru": "Разрешите Mugshot в Настройках › Основные › Объекты входа, затем снова.",
-      "zh-Hans": "在设置 › 通用 › 登录项中允许 Mugshot，然后重新开启。"
-    },
-    "set.msg.buildfail": {
-      "de": "Modul-Build fehlgeschlagen: %@",
-      "en": "Module build failed: %@",
-      "es": "Error al compilar el módulo: %@",
-      "fr": "Échec de compilation du module : %@",
-      "it": "Compilazione del modulo non riuscita: %@",
-      "ja": "モジュールのビルドに失敗: %@",
-      "ko": "모듈 빌드 실패: %@",
-      "nl": "Module bouwen mislukt: %@",
-      "pt-BR": "Falha ao compilar o módulo: %@",
-      "ru": "Не удалось собрать модуль: %@",
-      "zh-Hans": "模块编译失败：%@"
-    },
-    "set.msg.cancelled": {
-      "de": "Abgebrochen: %@",
-      "en": "Cancelled: %@",
-      "es": "Cancelado: %@",
-      "fr": "Annulé : %@",
-      "it": "Annullato: %@",
-      "ja": "キャンセルされました: %@",
-      "ko": "취소됨: %@",
-      "nl": "Geannuleerd: %@",
-      "pt-BR": "Cancelado: %@",
-      "ru": "Отменено: %@",
-      "zh-Hans": "已取消：%@"
-    },
     "set.msg.sudo.off": {
       "de": "Face ID für sudo deaktiviert.",
       "en": "Face ID disabled for sudo.",
@@ -4128,19 +3602,6 @@
       "pt-BR": "Face ID desativado para sudo.",
       "ru": "Face ID отключён для sudo.",
       "zh-Hans": "已为 sudo 停用 Face ID。"
-    },
-    "set.msg.sudo.on": {
-      "de": "Face ID für sudo aktiviert.",
-      "en": "Face ID enabled for sudo.",
-      "es": "Face ID activado para sudo.",
-      "fr": "Face ID activé pour sudo.",
-      "it": "Face ID attivato per sudo.",
-      "ja": "sudo用のFace IDを有効にしました。",
-      "ko": "sudo용 Face ID를 켰습니다.",
-      "nl": "Face ID ingeschakeld voor sudo.",
-      "pt-BR": "Face ID ativado para sudo.",
-      "ru": "Face ID включён для sudo.",
-      "zh-Hans": "已为 sudo 启用 Face ID。"
     },
     "set.notch.fusion": {
       "de": "Fusion",
@@ -4193,58 +3654,6 @@
       "pt-BR": "Tempo de reconhecimento",
       "ru": "Время распознавания",
       "zh-Hans": "识别超时"
-    },
-    "set.section.behavior": {
-      "de": "Verhalten",
-      "en": "Behavior",
-      "es": "Comportamiento",
-      "fr": "Comportement",
-      "it": "Comportamento",
-      "ja": "動作",
-      "ko": "동작",
-      "nl": "Gedrag",
-      "pt-BR": "Comportamento",
-      "ru": "Поведение",
-      "zh-Hans": "行为"
-    },
-    "set.section.face": {
-      "de": "Dein Gesicht",
-      "en": "Your Face",
-      "es": "Tu rostro",
-      "fr": "Ton visage",
-      "it": "Il tuo volto",
-      "ja": "あなたの顔",
-      "ko": "내 얼굴",
-      "nl": "Je gezicht",
-      "pt-BR": "Seu rosto",
-      "ru": "Ваше лицо",
-      "zh-Hans": "你的面容"
-    },
-    "set.section.lockscreen": {
-      "de": "Sperrbildschirm",
-      "en": "Lock screen",
-      "es": "Pantalla de bloqueo",
-      "fr": "Écran verrouillé",
-      "it": "Schermata di blocco",
-      "ja": "ロック画面",
-      "ko": "잠금 화면",
-      "nl": "Toegangsscherm",
-      "pt-BR": "Tela Bloqueada",
-      "ru": "Экран блокировки",
-      "zh-Hans": "锁定屏幕"
-    },
-    "set.section.sudo": {
-      "de": "Terminal (sudo)",
-      "en": "Terminal (sudo)",
-      "es": "Terminal (sudo)",
-      "fr": "Terminal (sudo)",
-      "it": "Terminale (sudo)",
-      "ja": "ターミナル (sudo)",
-      "ko": "터미널 (sudo)",
-      "nl": "Terminal (sudo)",
-      "pt-BR": "Terminal (sudo)",
-      "ru": "Терминал (sudo)",
-      "zh-Hans": "终端 (sudo)"
     },
     "set.sensitivity.balanced": {
       "de": "Ausgewogen",
@@ -4363,19 +3772,6 @@
       "ru": "Не включено",
       "zh-Hans": "未启用"
     },
-    "set.sudo.on": {
-      "de": "Für sudo aktiviert",
-      "en": "Enabled for sudo",
-      "es": "Activado para sudo",
-      "fr": "Activé pour sudo",
-      "it": "Attivo per sudo",
-      "ja": "sudo用に有効",
-      "ko": "sudo용으로 켜짐",
-      "nl": "Ingeschakeld voor sudo",
-      "pt-BR": "Ativado para o sudo",
-      "ru": "Включено для sudo",
-      "zh-Hans": "已为 sudo 启用"
-    },
     "set.sudo.title": {
       "de": "Face ID für sudo",
       "en": "Face ID for sudo",
@@ -4388,19 +3784,6 @@
       "pt-BR": "Face ID para sudo",
       "ru": "Face ID для sudo",
       "zh-Hans": "sudo 的 Face ID"
-    },
-    "set.sudo.toggle": {
-      "de": "Face ID für sudo aktivieren",
-      "en": "Enable Face ID for sudo",
-      "es": "Activar Face ID para sudo",
-      "fr": "Activer Face ID pour sudo",
-      "it": "Attiva Face ID per sudo",
-      "ja": "sudo用のFace IDを有効にする",
-      "ko": "sudo용 Face ID 켜기",
-      "nl": "Face ID inschakelen voor sudo",
-      "pt-BR": "Ativar Face ID para sudo",
-      "ru": "Включить Face ID для sudo",
-      "zh-Hans": "为 sudo 启用 Face ID"
     },
     "set.testonly.footer": {
       "de": "sudo, der Sperrbildschirm und Administratoranfragen verwenden stattdessen die Regeln deiner bestätigten Erfassung: ein kurzes, festes Zeitlimit und keine Blickprüfung.",
@@ -4427,19 +3810,6 @@
       "pt-BR": "Somente no teste de reconhecimento",
       "ru": "Только для проверки распознавания",
       "zh-Hans": "仅用于识别测试"
-    },
-    "set.title": {
-      "de": "Mugshot-Einstellungen",
-      "en": "Mugshot Settings",
-      "es": "Ajustes de Mugshot",
-      "fr": "Réglages Mugshot",
-      "it": "Impostazioni Mugshot",
-      "ja": "Mugshot設定",
-      "ko": "Mugshot 설정",
-      "nl": "Mugshot-instellingen",
-      "pt-BR": "Ajustes do Mugshot",
-      "ru": "Настройки Mugshot",
-      "zh-Hans": "Mugshot 设置"
     },
     "setup.done": {
       "de": "Fertig",
@@ -6091,19 +5461,6 @@
       "pt-BR": "Mover para o Lixo e sair",
       "ru": "Переместить в Корзину и выйти",
       "zh-Hans": "移到废纸篓并退出"
-    },
-    "uninstall.failed": {
-      "de": "Die sudo-Regel ließ sich nicht entfernen, daher wurde nichts gelöscht: %@",
-      "en": "Could not remove the sudo rule, so nothing was deleted: %@",
-      "es": "No se pudo quitar la regla de sudo, así que no se eliminó nada: %@",
-      "fr": "Impossible de retirer la règle sudo : rien n'a été supprimé (%@)",
-      "it": "Impossibile rimuovere la regola sudo, quindi non è stato eliminato nulla: %@",
-      "ja": "sudoのルールを削除できなかったため、何も削除していません: %@",
-      "ko": "sudo 규칙을 제거하지 못해 아무것도 삭제하지 않았습니다: %@",
-      "nl": "De sudo-regel kon niet worden verwijderd, dus er is niets gewist: %@",
-      "pt-BR": "Não foi possível remover a regra do sudo, então nada foi excluído: %@",
-      "ru": "Не удалось удалить правило sudo, поэтому ничего не удалено: %@",
-      "zh-Hans": "无法移除 sudo 规则，因此未删除任何内容：%@"
     },
     "uninstall.failed.copy": {
       "de": "Befehl kopieren",

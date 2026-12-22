@@ -83,6 +83,49 @@ import Foundation
         for _ in 0..<6 { still.add(SpoofReading(glare: 0.02, rectangles: [phone], face: face)) }
         check(still.verdict == nil, "no movement, no device verdict (the head-turn challenge decides)")
 
+        // The camera moves (laptop lid nudged): face, background frame and scene shift together.
+        var shaken = Spoof.Tracker()
+        for step in 0..<5 {
+            let d = CGFloat(step * 10)
+            shaken.add(SpoofReading(glare: 0.02, rectangles: [phone.offsetBy(dx: d, dy: 0)],
+                                    face: face.offsetBy(dx: d, dy: 0),
+                                    scene: step == 0 ? .unknown : .shift(CGPoint(x: 10, y: 0))))
+        }
+        check(shaken.verdict == nil, "a moving camera is not a held device")
+
+        // A held device with the camera still: the scene does not move.
+        var steady = Spoof.Tracker()
+        for step in 0..<4 {
+            let d = CGFloat(step * 10)
+            steady.add(SpoofReading(glare: 0.02, rectangles: [phone.offsetBy(dx: d, dy: 0)],
+                                    face: face.offsetBy(dx: d, dy: 0), scene: .shift(.zero)))
+        }
+        check(steady.verdict == "device", "a device moving against a still scene is refused")
+
+        var unmeasured = Spoof.Tracker()
+        for step in 0..<5 {
+            let d = CGFloat(step * 10)
+            unmeasured.add(SpoofReading(glare: 0.02, rectangles: [phone.offsetBy(dx: d, dy: 0)],
+                                        face: face.offsetBy(dx: d, dy: 0), scene: .unknown))
+        }
+        check(unmeasured.verdict == nil, "unmeasured scene motion gives no device evidence")
+
+        // Block matching: a textured scene shifted by (2, 1) blocks, the face region left out.
+        var rng = SystemRandomNumberGenerator()
+        let tw = 80, th = 60
+        let base = (0..<(tw + 8) * (th + 8)).map { _ in UInt8.random(in: 0...255, using: &rng) }
+        func crop(_ ox: Int, _ oy: Int) -> Spoof.Thumbnail {
+            var p = [UInt8](repeating: 0, count: tw * th)
+            for y in 0..<th { for x in 0..<tw { p[y * tw + x] = base[(y + oy) * (tw + 8) + x + ox] } }
+            return Spoof.Thumbnail(width: tw, height: th, step: 8, pixels: p)
+        }
+        let centre = CGRect(x: 280, y: 200, width: 80, height: 80)
+        check(Spoof.sceneMotion(from: crop(4, 4), to: crop(2, 3), excluding: centre) == .shift(CGPoint(x: 16, y: 8)),
+              "scene shift found by block matching")
+        let flat = Spoof.Thumbnail(width: tw, height: th, step: 8, pixels: [UInt8](repeating: 120, count: tw * th))
+        check(Spoof.sceneMotion(from: flat, to: flat, excluding: centre) == .shift(.zero),
+              "a plain wall counts as a still camera")
+
         var glare = Spoof.Tracker()
         for _ in 0..<2 { glare.add(SpoofReading(glare: 0.5, face: face)) }
         check(glare.verdict == nil, "two glare frames are not enough")

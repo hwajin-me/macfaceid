@@ -3,7 +3,7 @@ import Foundation
 
 struct DaemonPolicy {
     var enrolled: [[Float]]
-    var threshold: Float = 0.36
+    var threshold: Float = Config.defaultCosineThreshold
     var liveness = true
     var peerRequired = false
     var peerKey: Data? = nil
@@ -285,7 +285,7 @@ final class Daemon {
                 streak = turn == direction ? streak + 1 : 1
                 direction = turn
             }
-            guard row.score >= max(privileged ? 0.36 : Config.cosineThreshold, policy.threshold) else {
+            guard row.score >= max(privileged ? Config.defaultCosineThreshold : Config.cosineThreshold, policy.threshold) else {
                 finalPrompt = "MISMATCH"
                 below += 1
                 matches = 0

@@ -96,7 +96,7 @@ cp "$HERE/assets/menubar-icon.png" "$RES/menubar-icon.png"
 mkdir -p "$RES/faceid"
 cp "$ENGINE_STAGE/faceid" "$RES/faceid/faceid"
 mkdir -p "$RES/helpers" "$RES/assets" "$RES/models" "$RES/pam" "$RES/scripts"
-cp "$HERE/helpers/faceid-hud" "$HERE/helpers/camera-list" "$HERE/helpers/gaze-check" "$RES/helpers/"
+cp "$HERE/helpers/faceid-hud" "$HERE/helpers/gaze-check" "$RES/helpers/"
 cp "$HERE/assets/faceid-icon.png" "$RES/assets/"
 # Icône du dialogue de repli osascript. Elle venait de assets/FaceID.icns, reliquat de
 # l'ancien nom du projet ; Mugshot.icns est régénérée à chaque build depuis la même

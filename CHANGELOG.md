@@ -9,6 +9,9 @@ All notable changes to this project are documented here. The format is based on
 ## [1.4.3] - 2026-12-22
 
 ### Changed
+- Anti-spoofing ignores a moving camera: the device cue measures scene motion (block matching outside the face) and only counts a frame that moves with the face against the scene.
+- A peer-Mac request is withdrawn when the scan that asked for it is cancelled or times out (PEER_CANCEL), so the other Mac stops asking.
+- Release signing covers the shipped gaze-check helper; unused helpers (camera-list, touchid-helper, auth-modal), scripts, assets, configuration knobs and 49 unused strings are removed.
 - Anti-spoofing: with liveness on, a scan is refused when broad glare or cool sheen covers the face (screen, glossy print) or a rectangle tightly frames the face and moves with it (phone, tablet, printed photo). Deny-only, tied to the sealed liveness setting.
 - Homebrew: `brew install --cask hwajin-me/tap/mugshot` installs the notarized package; `scripts/make-cask.sh` writes the cask and `scripts/release.sh --publish` updates the tap. Releases go to this fork; the Sparkle feed is optional.
 - Settings › Terminal › Prompt order chooses how sudo asks (together with the password, Face ID first, Touch ID first, or off) and how administrator dialogs ask (Face ID while the dialog is open, Face ID before it, or off). sudo behaves the same in every local terminal app (Terminal, iTerm, Ghostty, Rex, tmux).

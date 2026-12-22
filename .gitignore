@@ -10,8 +10,6 @@ build/
 Mugshot.app/
 *.bundle/
 pam/pam_faceid.so
-helpers/touchid-helper
-helpers/auth-modal
 helpers/faceid-hud
 
 # --- Assets générés (régénérés au build) ---
@@ -51,7 +49,6 @@ assets/demo_frames/
 # Concepts de logo (exploration)
 assets/logos/
 
-helpers/camera-list
 packaging/pyinstaller.log
 
 # Local Apple signing profiles and certificate exports

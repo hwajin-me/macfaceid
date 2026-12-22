@@ -43,7 +43,7 @@ codesign --force --timestamp --options runtime --identifier faceid --entitlement
 # b) exécutables + module PAM (avec entitlements caméra)
 for b in \
          "$APP/Contents/Resources/helpers/faceid-hud" \
-         "$APP/Contents/Resources/helpers/camera-list" \
+         "$APP/Contents/Resources/helpers/gaze-check" \
          "$APP/Contents/Resources/pam/pam_faceid.so"; do
   codesign --force --timestamp --options runtime --entitlements "$ENT" --sign "$DEV_ID" "$b"
 done

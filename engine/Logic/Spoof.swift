@@ -19,6 +19,15 @@ struct SpoofReading {
     var rectangles: [CGRect] = []
     /// The face box the reading belongs to.
     var face: CGRect
+    /// How the scene (everything but the face and what is held in front of it) moved since the
+    /// previous rectangle check: a moving camera moves it, a held device does not.
+    var scene: SceneMotion = .notChecked
+}
+
+enum SceneMotion: Equatable {
+    case notChecked          // no rectangle check on this frame
+    case unknown             // checked, but the motion could not be measured
+    case shift(CGPoint)      // measured, in image pixels
 }
 
 enum Spoof {
@@ -160,6 +169,71 @@ enum Spoof {
         return rect.maxY - face.maxY <= face.height * 1.2 && face.minY - rect.minY <= face.height * 1.5
     }
 
+    // MARK: scene motion
+
+    /// Grey thumbnail used to follow the scene: one pixel per `step` x `step` block.
+    struct Thumbnail {
+        let width: Int, height: Int, step: Int
+        var pixels: [UInt8]
+    }
+
+    static func thumbnail(_ img: BGRImage, step: Int = 8) -> Thumbnail {
+        let w = img.width / step, h = img.height / step
+        var p = [UInt8](repeating: 0, count: w * h)
+        for y in 0..<h {
+            for x in 0..<w {
+                let i = ((y * step + step / 2) * img.width + x * step + step / 2) * 3
+                let b = 29 * Int(img.pixels[i]), g = 150 * Int(img.pixels[i + 1]), r = 77 * Int(img.pixels[i + 2])
+                p[y * w + x] = UInt8((b + g + r) >> 8)
+            }
+        }
+        return Thumbnail(width: w, height: h, step: step, pixels: p)
+    }
+
+    /// How the scene moved between two thumbnails, in image pixels, by block matching over
+    /// everything outside `exclude` (the face and what may be held around it, twice its size).
+    /// `.unknown` when too little scene is left or no shift stands out; `.shift(.zero)` for a
+    /// featureless scene (a plain wall: a laptop camera that did not move).
+    static func sceneMotion(from a: Thumbnail, to b: Thumbnail, excluding face: CGRect) -> SceneMotion {
+        guard a.width == b.width, a.height == b.height, a.step == b.step else { return .unknown }
+        let s = CGFloat(a.step)
+        let held = face.insetBy(dx: -face.width / 2, dy: -face.height / 2)
+        let x0 = Int(held.minX / s), x1 = Int((held.maxX / s).rounded(.up))
+        let y0 = Int(held.minY / s), y1 = Int((held.maxY / s).rounded(.up))
+        func scene(_ x: Int, _ y: Int) -> Bool { !(x >= x0 && x < x1 && y >= y0 && y < y1) }
+        var count = 0, sum = 0, squares = 0
+        for y in 0..<a.height {
+            for x in 0..<a.width where scene(x, y) {
+                let v = Int(a.pixels[y * a.width + x])
+                count += 1; sum += v; squares += v * v
+            }
+        }
+        guard count >= a.width * a.height / 5 else { return .unknown }
+        let mean = Double(sum) / Double(count)
+        let variance = Double(squares) / Double(count) - mean * mean
+        guard variance >= 40 else { return .shift(.zero) }
+        let radius = 4
+        var best = (cost: Double.infinity, dx: 0, dy: 0)
+        var costs: [Double] = []
+        for dy in -radius...radius {
+            for dx in -radius...radius {
+                var total = 0, n = 0
+                for y in max(0, -dy)..<min(a.height, a.height - dy) {
+                    for x in max(0, -dx)..<min(a.width, a.width - dx) where scene(x, y) && scene(x + dx, y + dy) {
+                        total += abs(Int(a.pixels[y * a.width + x]) - Int(b.pixels[(y + dy) * b.width + x + dx]))
+                        n += 1
+                    }
+                }
+                guard n >= count / 2 else { continue }
+                let cost = Double(total) / Double(n)
+                costs.append(cost)
+                if cost < best.cost { best = (cost, dx, dy) }
+            }
+        }
+        guard costs.count >= 9, let worst = costs.max(), best.cost < worst * 0.8 else { return .unknown }
+        return .shift(CGPoint(x: CGFloat(best.dx) * s, y: CGFloat(best.dy) * s))
+    }
+
     // MARK: verdict over a scan
 
     /// Collects readings over one scan and says when to refuse.
@@ -167,6 +241,8 @@ enum Spoof {
         private(set) var glareFrames = 0
         private(set) var coMoves = 0
         private var lastDevice: (face: CGRect, rect: CGRect)?
+        /// Scene motion since `lastDevice`, nil when part of it could not be measured.
+        private var sceneSinceDevice: CGPoint? = .zero
 
         /// Why the scan must be refused, if it must.
         var verdict: String? {
@@ -178,14 +254,23 @@ enum Spoof {
         mutating func add(_ reading: SpoofReading) {
             // Consecutive frames only: a passing reflection does not add up over a scan.
             if let glare = reading.glare { glareFrames = glare >= Spoof.glareLimit ? glareFrames + 1 : 0 }
+            switch reading.scene {
+            case .notChecked: break
+            case .unknown: sceneSinceDevice = nil
+            case .shift(let s): sceneSinceDevice = sceneSinceDevice.map { CGPoint(x: $0.x + s.x, y: $0.y + s.y) }
+            }
             guard let rect = reading.rectangles.first(where: { Spoof.frames($0, face: reading.face) }) else {
                 return
             }
-            defer { lastDevice = (reading.face, rect) }
-            guard let last = lastDevice else { return }
-            // The frame moves with the face: a held device. A background frame stays put.
-            let faceMove = CGPoint(x: reading.face.midX - last.face.midX, y: reading.face.midY - last.face.midY)
-            let rectMove = CGPoint(x: rect.midX - last.rect.midX, y: rect.midY - last.rect.midY)
+            let scene = sceneSinceDevice
+            defer { lastDevice = (reading.face, rect); sceneSinceDevice = .zero }
+            // Unmeasured scene motion: a moving camera cannot be ruled out, so no evidence.
+            guard let last = lastDevice, let scene else { return }
+            // The frame moves with the face, relative to the scene: a held device. A background
+            // frame stays put; a moving camera moves face, frame and scene together.
+            let faceMove = CGPoint(x: reading.face.midX - last.face.midX - scene.x,
+                                   y: reading.face.midY - last.face.midY - scene.y)
+            let rectMove = CGPoint(x: rect.midX - last.rect.midX - scene.x, y: rect.midY - last.rect.midY - scene.y)
             let distance = hypot(faceMove.x, faceMove.y)
             guard distance >= max(4, reading.face.width * 0.03) else { return }
             if hypot(rectMove.x - faceMove.x, rectMove.y - faceMove.y) <= distance * 0.35 { coMoves += 1 }

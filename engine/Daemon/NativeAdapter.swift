@@ -8,6 +8,7 @@ final class NativeDaemonCapture: DaemonCapture {
     let privileged: Bool
     private var previous: FrameSignature?
     private var spoofFrame = 0
+    private var previousScene: (thumbnail: Spoof.Thumbnail, face: CGRect)?
     init(policy: DaemonPolicy, privileged: Bool) throws {
         self.policy = policy
         self.privileged = privileged
@@ -53,9 +54,20 @@ final class NativeDaemonCapture: DaemonCapture {
     private func spoofReading(_ image: BGRImage, _ face: FaceRow) -> SpoofReading {
         spoofFrame += 1
         let box = face.rect
-        return SpoofReading(glare: Spoof.glare(image, face: box, eyes: Array(face.landmarks.prefix(2))),
-                            rectangles: spoofFrame % 3 == 0 ? Spoof.rectangles(image, face: box) : [],
-                            face: box)
+        var reading = SpoofReading(glare: Spoof.glare(image, face: box, eyes: Array(face.landmarks.prefix(2))),
+                                   face: box)
+        guard spoofFrame % 3 == 0 else { return reading }
+        reading.rectangles = Spoof.rectangles(image, face: box)
+        // Scene motion since the last check, leaving out where the face was and is now.
+        let thumbnail = Spoof.thumbnail(image)
+        if let previous = previousScene {
+            reading.scene = Spoof.sceneMotion(from: previous.thumbnail, to: thumbnail,
+                                              excluding: previous.face.union(box))
+        } else {
+            reading.scene = .unknown
+        }
+        previousScene = (thumbnail, box)
+        return reading
     }
     func close() { camera.stop() }
 }
@@ -85,7 +97,7 @@ extension Daemon {
                 snapshot: {
                     let s = try Seal().snapshot(required: true)
                     return DaemonPolicy(
-                        enrolled: s.enrolled, threshold: max(0.36, s.threshold), liveness: s.liveness,
+                        enrolled: s.enrolled, threshold: max(Config.defaultCosineThreshold, s.threshold), liveness: s.liveness,
                         peerRequired: s.peerRequired, peerKey: s.peerKey, camera: s.camera)
                 },
                 userPolicy: {

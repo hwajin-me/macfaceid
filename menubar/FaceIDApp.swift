@@ -25,6 +25,10 @@ import Sparkle
                     let line = String(decoding: self.events[..<end], as: UTF8.self)
                     self.events.removeSubrange(...end)
                     let fields = line.split(separator: " ")
+                    if fields.count == 2, fields[0] == "PEER_CANCEL", let nonce = Data(base64Encoded: String(fields[1])) {
+                        PeerApproval.shared.cancel(nonce: nonce)
+                        continue
+                    }
                     guard fields.count == 2, ["PEER_SUDO", "PEER_AUTHZ", "PEER_UNLOCK"].contains(fields[0]),
                           let nonce = Data(base64Encoded: String(fields[1])), nonce.count == 32 else { continue }
                     let id = String(fields[1])
