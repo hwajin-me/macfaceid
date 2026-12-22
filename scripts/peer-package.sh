@@ -13,9 +13,6 @@ TEAM="$(security find-identity -v -p codesigning | grep -i "$LOCAL_SIGN_IDENTITY
 export MUGSHOT_INSTALLER_IDENTITY="$(security find-identity -v | awk -v team="($TEAM)" '/Developer ID Installer:/ && index($0,team){print $2; exit}')"
 [ -n "$MUGSHOT_INSTALLER_IDENTITY" ] || { echo 'Install a Developer ID Installer identity for the same team.' >&2; exit 1; }
 if [ "${1:-}" = --check ]; then echo 'Profile and identities ready'; exit; fi
-if [ -z "${FACEID_MODELS_DIR:-}" ] && [ -d /Applications/Mugshot.app/Contents/Resources/models ]; then
-  export FACEID_MODELS_DIR=/Applications/Mugshot.app/Contents/Resources/models
-fi
 export ALLOW_UNSIGNED_PKG=0
 bash scripts/build-standalone.sh
 app="$PWD/dist/Mugshot.app"

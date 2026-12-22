@@ -436,7 +436,8 @@ checks and for adding the deployment-target audit ([#5](https://github.com/Loren
 - The PAM rule is `sufficient`: any failure falls back to the password, no lockout.
 - Face embeddings stay local and never leave the machine.
 
-[Unreleased]: https://github.com/Lorenzo-Coslado/macos-faceid/compare/v1.4.1...HEAD
+[Unreleased]: https://github.com/hwajin-me/macfaceid/compare/v1.4.3...HEAD
+[1.4.3]: https://github.com/hwajin-me/macfaceid/releases/tag/v1.4.3
 [1.4.1]: https://github.com/Lorenzo-Coslado/macos-faceid/compare/v1.4.0...v1.4.1
 [1.4.0]: https://github.com/Lorenzo-Coslado/macos-faceid/compare/v1.3.1...v1.4.0
 [1.3.1]: https://github.com/Lorenzo-Coslado/macos-faceid/compare/v1.3.0...v1.3.1

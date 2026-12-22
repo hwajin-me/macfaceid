@@ -125,9 +125,6 @@ jobs:
       - name: Run the frozen engine from the bundle
         run: |
           RES="dist/Mugshot.app/Contents/Resources"
-          FACEID_MODELS_DIR="$PWD/$RES/models" \
-          FACEID_ASSETS_DIR="$PWD/$RES/assets" \
-          FACEID_HELPERS_DIR="$PWD/$RES/helpers" \
           "$RES/faceid/faceid" selftest
 
       - name: Check the advertised minimum matches the binaries

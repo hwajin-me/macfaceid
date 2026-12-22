@@ -35,11 +35,8 @@ enum Paths {
         bundleRes!.appendingPathComponent(s).path
     }
     static var helpersDir: String { bundled ? res("helpers") : "\(root)/helpers" }
-    static var assetsDir: String { bundled ? res("assets") : "\(root)/assets" }
-    static var modelsDir: String { bundled ? res("models") : "\(supportDir)/models" }
     static var scriptsDir: String { bundled ? res("scripts") : "\(root)/scripts" }
 
-    static var i18nDir: String { bundled ? res("i18n") : "\(root)/i18n" }
 
     static func script(_ n: String) -> String { "\(scriptsDir)/\(n)" }
     /// Signed installer/manager CLI (replaces the former shell installers).
@@ -48,20 +45,13 @@ enum Paths {
         NSString(string: "~/Library/Application Support/faceid").expandingTildeInPath
     }
 
-    /// Env passé aux process enfants pour trouver les ressources du bundle.
+    /// Env passé aux process enfants ; ils trouvent leurs ressources depuis leur emplacement.
     ///
     /// `FACEID_LANG` transmet la localisation que macOS a retenue pour l'app : le
     /// moteur n'a pas de bundle et ne peut pas la résoudre lui-même, si bien qu'il
     /// affichait ses invites en français quelle que soit la langue du système.
     static var childEnv: [String: String] {
-        var e = ["FACEID_LANG": Bundle.main.preferredLocalizations.first ?? "en",
-                 "FACEID_I18N": i18nDir]
-        if bundled {
-            e["FACEID_HELPERS_DIR"] = helpersDir
-            e["FACEID_ASSETS_DIR"] = assetsDir
-            e["FACEID_MODELS_DIR"] = modelsDir
-        }
-        return e
+        ["FACEID_LANG": Bundle.main.preferredLocalizations.first ?? "en"]
     }
 }
 

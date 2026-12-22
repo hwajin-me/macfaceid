@@ -126,6 +126,3 @@ settings from the environment the app passes.
 - `faceid face-data [forget ID|add-learned|clear-images|clear-history|erase]` prints what Settings › Face
   shows as JSON, after the change if one is named.
 - `faceid adaptive-reset`, `faceid selftest`, `faceid diag [seconds]`, `faceid benchmark`.
-
-Every behaviour of the former Python modules (`faceid/*.py`) must be preserved unless this
-document overrides it; read them as the reference implementation before deleting them.
