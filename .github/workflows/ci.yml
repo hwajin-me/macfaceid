@@ -24,6 +24,13 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      # The default Xcode of an image can be too old for the macOS 26 SDK the app is built with.
+      - name: Use the newest stable Xcode
+        run: |
+          xcode="$(find /Applications -maxdepth 1 -name 'Xcode_*.app' ! -iname '*beta*' | sort -V | tail -1)"
+          echo "DEVELOPER_DIR=$xcode/Contents/Developer" >> "$GITHUB_ENV"
+          echo "$xcode"
+
       - name: Generate assets (icons + translations)
         run: |
           swift scripts/make-icon.swift
@@ -98,6 +105,13 @@ jobs:
         macos: [15, 26]
     steps:
       - uses: actions/checkout@v7
+
+      # The default Xcode of an image can be too old for the macOS 26 SDK the app is built with.
+      - name: Use the newest stable Xcode
+        run: |
+          xcode="$(find /Applications -maxdepth 1 -name 'Xcode_*.app' ! -iname '*beta*' | sort -V | tail -1)"
+          echo "DEVELOPER_DIR=$xcode/Contents/Developer" >> "$GITHUB_ENV"
+          echo "$xcode"
 
       - name: Build the standalone bundle
         run: bash scripts/build-standalone.sh

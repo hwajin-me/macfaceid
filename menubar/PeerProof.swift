@@ -31,7 +31,9 @@ struct PeerProof {
         var expiry = UInt64(now.timeIntervalSince1970 + lifetime).bigEndian
         var label = Data(name.utf8.prefix(64))
         label.append(Data(repeating: 0, count: 64 - label.count))
-        let body = nonce + recipient + key.publicKey.rawRepresentation + Data([purpose.rawValue]) + withUnsafeBytes(of: &expiry) { Data($0) } + label
+        let expires: Data = withUnsafeBytes(of: &expiry) { Data($0) }
+        var body = Data()
+        for part in [nonce, recipient, key.publicKey.rawRepresentation, Data([purpose.rawValue]), expires, label] { body.append(part) }
         return body + (try key.signature(for: Data("Mugshot.request.v2".utf8) + body))
     }
 

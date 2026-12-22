@@ -154,10 +154,11 @@ enum Library {
         ]
     }
     static func grayscale(_ img: BGRImage) -> [UInt8] {
-        stride(from: 0, to: img.pixels.count, by: 3).map {
-            UInt8(
-                (Int(img.pixels[$0]) * 1868 + Int(img.pixels[$0 + 1]) * 9617 + Int(img.pixels[$0 + 2]) * 4899
-                    + 8192) >> 14)
+        stride(from: 0, to: img.pixels.count, by: 3).map { (i: Int) -> UInt8 in
+            let blue: Int = Int(img.pixels[i]) * 1868
+            let green: Int = Int(img.pixels[i + 1]) * 9617
+            let red: Int = Int(img.pixels[i + 2]) * 4899
+            return UInt8((blue + green + red + 8192) >> 14)
         }
     }
     static func decode(_ value: Any?) throws -> BGRImage {

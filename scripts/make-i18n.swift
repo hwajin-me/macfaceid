@@ -2,9 +2,12 @@ import Foundation
 let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
 func quoted(_ s: String) -> String { String(data: try! JSONSerialization.data(withJSONObject: s, options: [.fragmentsAllowed, .withoutEscapingSlashes]), encoding: .utf8)! }
 func json(_ x: [String: [String: String]]) -> String {
-    "{\n" + x.keys.sorted().map { lang in
-        " " + quoted(lang) + ": {\n" + x[lang]!.keys.sorted().map { "  " + quoted($0) + ": " + quoted(x[lang]![$0]!) }.joined(separator: ",\n") + "\n }"
-    }.joined(separator: ",\n") + "\n}\n"
+    let languages: [String] = x.keys.sorted().map { lang -> String in
+        let entries = x[lang]!
+        let lines: [String] = entries.keys.sorted().map { "  \(quoted($0)): \(quoted(entries[$0]!))" }
+        return " \(quoted(lang)): {\n\(lines.joined(separator: ",\n"))\n }"
+    }
+    return "{\n\(languages.joined(separator: ",\n"))\n}\n"
 }
 func escape(_ s: String) -> String { s.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"").replacingOccurrences(of: "\n", with: "\\n") }
 do {
