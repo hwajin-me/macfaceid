@@ -12,7 +12,7 @@ macOS 14 or later · Apple silicon · [MIT](LICENSE)
 
 <img src="assets/readme/overview.jpg" width="860" alt="Mugshot Overview with recognition testing and shortcuts to Face, macOS Session, and Terminal &amp; Prompts" />
 
-<sub>Mugshot 1.4.3 on macOS. [More screenshots](docs/VISUALS.md)</sub>
+<sub>Mugshot 1.5.0 on macOS. [More screenshots](docs/VISUALS.md)</sub>
 
 </div>
 

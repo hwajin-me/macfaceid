@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [1.5.0] - 2026-12-23
+
 ### Added
 - Settings › Face holds everything about the face in one place: enrolled faces and library, camera, sensitivity and model self-test, security, and what was learned and stored, with a history of the last 50 scans and a way to erase each.
 - Learned looks can be listed and forgotten one by one. Only the test uses them.
@@ -442,7 +444,8 @@ checks and for adding the deployment-target audit ([#5](https://github.com/Loren
 - The PAM rule is `sufficient`: any failure falls back to the password, no lockout.
 - Face embeddings stay local and never leave the machine.
 
-[Unreleased]: https://github.com/hwajin-me/macfaceid/compare/v1.4.3...HEAD
+[Unreleased]: https://github.com/hwajin-me/macfaceid/compare/v1.5.0...HEAD
+[1.5.0]: https://github.com/hwajin-me/macfaceid/compare/v1.4.3...v1.5.0
 [1.4.3]: https://github.com/hwajin-me/macfaceid/releases/tag/v1.4.3
 [1.4.1]: https://github.com/Lorenzo-Coslado/macos-faceid/compare/v1.4.0...v1.4.1
 [1.4.0]: https://github.com/Lorenzo-Coslado/macos-faceid/compare/v1.3.1...v1.4.0

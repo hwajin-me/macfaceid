@@ -1,12 +1,13 @@
 # Mugshot screenshots
 
-These screenshots come from Mugshot 1.4.3 on macOS 27.3. Window styling and
+These screenshots come from Mugshot 1.5.0 on macOS 27.3. Window styling and
 permission labels vary by macOS version. The setup sheet shows the permission
 checklist before lock-screen unlock is enabled.
 
 | Screen | What it shows |
 | --- | --- |
 | [Overview](../assets/readme/overview.jpg) | Enrollment status, Test Recognition, and shortcuts to authentication settings |
+| [Face › Security](../assets/readme/face-security.jpg) | When a head turn is asked, attention, and the pause after failed scans |
 | [Terminal & Prompts](../assets/readme/terminal-prompts.jpg) | System components, prompt order, and password dialog controls |
 | [macOS Session](../assets/readme/macos-session.jpg) | Lock-screen setup and the available recognition triggers |
 | [Lock-screen setup](../assets/readme/lock-screen-setup.jpg) | Camera, Accessibility, login password, and enrollment steps |
