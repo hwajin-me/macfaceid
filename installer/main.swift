@@ -4,6 +4,7 @@
 //   sudo mugshotctl uninstall [--sudo] [--authorization]
 //   sudo mugshotctl uninstall --all [--delete-data] [--keep-app]
 //        mugshotctl status    [--json]
+//   sudo mugshotctl token on|off   (Face ID as a smart card in Apple's own prompts; see TokenPairing)
 //   sudo mugshotctl guard     (safety net, run by the us.myong.mugshot.guard LaunchDaemon)
 //   sudo mugshotctl seal [--user NAME] [--threshold X] [--peer-key B64] [--requester-key B64] [--camera ID]
 //        (--peer-key "" forgets the paired Mac; a required peer without a key is refused)
@@ -23,6 +24,7 @@ func usage() -> Never {
            sudo mugshotctl uninstall [--sudo] [--authorization]
            sudo mugshotctl uninstall --all [--delete-data] [--keep-app]
                 mugshotctl status    [--json]
+           sudo mugshotctl token on|off
            sudo mugshotctl guard
            sudo mugshotctl seal [--user NAME] [--threshold X] [--peer-key B64] [--requester-key B64] [--camera ID]
            (--peer-key "" forgets the paired Mac; --camera "" forgets the camera)
@@ -34,6 +36,17 @@ func usage() -> Never {
 
 guard arguments.count >= 2 else { usage() }
 let command = arguments[1]
+if command == "token" {
+    guard arguments.count == 3, ["on", "off"].contains(arguments[2]) else { usage() }
+    guard SystemInstaller.isRoot else {
+        fputs("mugshotctl: token changes how this account authenticates; run it with sudo.\n", stderr)
+        exit(77)
+    }
+    let report = InstallReport(), paths = InstallerPaths.forRunningBinary()
+    if arguments[2] == "on" { TokenPairing.enable(paths, report: report) } else { TokenPairing.disableAll(paths, report: report) }
+    print(report.text)
+    exit(report.ok ? 0 : 1)
+}
 var options = Set<String>()
 var paths = InstallerPaths.forRunningBinary()
 var sealUser: String?

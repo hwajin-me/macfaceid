@@ -17,7 +17,7 @@ INSTALLER_CORE=("$HERE/installer/PAMConfig.swift" "$HERE/installer/Authorization
 mkdir -p "$APP/Contents/MacOS"
 swiftc -O -swift-version 5 -target "$MUGSHOT_SWIFT_TARGET" \
   -o "$APP/Contents/MacOS/mugshotctl" \
-  "${INSTALLER_CORE[@]}" "$HERE/installer/PackageScripts.swift" "$HERE/installer/FullUninstaller.swift" \
+  "${INSTALLER_CORE[@]}" "$HERE/installer/PackageScripts.swift" "$HERE/installer/TokenIdentity.swift" "$HERE/installer/TokenPairing.swift" "$HERE/installer/FullUninstaller.swift" \
   "$HERE/installer/main.swift" \
   -framework Foundation -framework Security
 
@@ -35,3 +35,4 @@ clang -O2 -Wall -Wextra -Werror -bundle -arch "$ARCH" \
   -mmacosx-version-min="$MACOSX_DEPLOYMENT_TARGET" \
   -framework CoreFoundation -framework Security -framework SystemConfiguration -lbsm \
   -o "$PLUGIN/Contents/MacOS/MugshotAuth" "$HERE/authplugin/MugshotAuth.c"
+bash "$HERE/scripts/build-token.sh" "$APP"

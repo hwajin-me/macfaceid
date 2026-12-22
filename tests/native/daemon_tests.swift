@@ -55,6 +55,10 @@ private final class SequenceCapture: DaemonCapture {
         pending.forEach { $0() }
         pending = []
         check(slow.closed && late.handle("VERIFY_LOCK", euid: 0) == "OK", "camera released after cleanup")
+        pending.forEach { $0() }
+        pending = []
+        check(late.handle("VERIFY_TOKEN", euid: 0) == "ERR forbidden", "only the user's own token extension asks")
+        check(late.handle("VERIFY_TOKEN", euid: getuid()) == "OK", "a token signature is one sealed scan")
         pending.forEach { $0() }   // the last answer's cleanup, before the daemon goes away
         deps.snapshot = { throw CoreError.invalid("unsealed") }
         check(Daemon(dependencies: deps).handle("VERIFY_LOCK", euid: 0) == "ERR unsealed", "seal required")

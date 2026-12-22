@@ -9,7 +9,7 @@
 #        une identité DISTINCTE : `productsign` refuse une identité d'application pour
 #        un paquet. Sans elle, mettre BUILD_PKG=0.
 #   2. Profil notarytool enregistré dans le trousseau :
-#        xcrun notarytool store-credentials faceid-notary \
+#        xcrun notarytool store-credentials faceid \
 #           --apple-id "TON_APPLE_ID" --team-id "TEAM_ID" --password "MOT_DE_PASSE_APP"
 #      (mot de passe d'app : appleid.apple.com › Sécurité › Mots de passe pour app)
 #
@@ -27,7 +27,7 @@ APP="$HERE/dist/Mugshot.app"
 ENT="$HERE/packaging/entitlements.plist"
 DMG="$HERE/dist/Mugshot.dmg"
 PKG="$HERE/dist/Mugshot.pkg"
-NOTARY_PROFILE="${NOTARY_PROFILE:-faceid-notary}"
+NOTARY_PROFILE="${NOTARY_PROFILE:-faceid}"
 
 # Identité : arg DEV_ID, sinon on tente de détecter le certificat Developer ID Application.
 DEV_ID="${DEV_ID:-$(security find-identity -v -p codesigning 2>/dev/null \

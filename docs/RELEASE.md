@@ -15,7 +15,7 @@ runners on November 2, 2026. CI still checks every bundled Mach-O against the ma
 14.0 deployment target; validate the candidate on a real macOS 14 Mac before release.
 
 The build machine needs the existing Developer ID Application and Installer
-certificates, the `faceid-notary` notarytool profile, the Sparkle signing key and
+certificates, the `faceid` notarytool profile, the Sparkle signing key and
 Xcode command-line tools (swiftc, coremlc). No secret belongs in the repository.
 
 ```bash

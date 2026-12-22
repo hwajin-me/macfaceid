@@ -439,7 +439,7 @@ requirements, verifies the installed payload and opens that exact app for setup.
 make the local certificate suitable for distribution to other Macs.
 
 The public release pipeline requires **Developer ID Application**, **Developer ID
-Installer**, and a `notarytool` profile (default: `faceid-notary`):
+Installer**, and a `notarytool` profile (default: `faceid`):
 
 ```bash
 MARKETING_VERSION=1.2.0 BUILD_VERSION=9 ./scripts/build-release.sh

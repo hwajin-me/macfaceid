@@ -18,7 +18,7 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 APP="$HERE/dist/Mugshot.app"
 DMG="$HERE/dist/Mugshot.dmg"
 PKG="$HERE/dist/Mugshot.pkg"
-PROFILE="${NOTARY_PROFILE:-faceid-notary}"
+PROFILE="${NOTARY_PROFILE:-faceid}"
 TRIES="${NOTARY_TRIES:-3}"
 
 [ -d "$APP" ] || { echo "❌ pas d'app dans dist/ — lance d'abord scripts/build-release.sh" >&2; exit 1; }

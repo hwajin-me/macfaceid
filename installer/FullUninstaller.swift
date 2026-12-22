@@ -30,6 +30,9 @@ enum FullUninstaller {
     static func run(_ paths: InstallerPaths, options: Options, report: InstallReport) {
         guard SystemInstaller.isRoot else { return report.fail("run as root: sudo mugshotctl uninstall --all") }
 
+        // 0. The token identity, while the app that owns it still exists.
+        TokenPairing.disableAll(paths, report: report)
+
         // 1. System authentication.
         SystemInstaller.uninstallAuthorization(paths, report: report)
         SystemInstaller.uninstallSudo(paths, report: report)

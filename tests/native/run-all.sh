@@ -91,6 +91,14 @@ job installer-rules compile_run installer-rules installer/PAMConfig.swift instal
 job seal-entry compile_run seal-entry -parse-as-library installer/SealEntry.swift tests/seal_entry.swift
 job guard-health compile_run guard-health -parse-as-library installer/PAMConfig.swift installer/AuthorizationRules.swift installer/SealEntry.swift installer/Guard.swift installer/SystemInstaller.swift tests/guard_health.swift
 job enrollment-stream compile_run enrollment-stream menubar/EnrollmentStream.swift tests/enrollment_stream.swift
+# The token extension: compiles as an extension; its certificate; no key without the entitlement.
+face_token() {
+ swiftc -swift-version 5 -parse-as-library -module-name MugshotToken ctktoken/TokenKey.swift ctktoken/extension/*.swift menubar/EngineRequest.swift -framework CryptoTokenKit -Xlinker -e -Xlinker _NSExtensionMain -o "$STAGE/MugshotToken"
+ swiftc -swift-version 5 -parse-as-library ctktoken/host/FaceToken.swift ctktoken/TokenKey.swift tests/face_token.swift -framework CryptoTokenKit -framework Security -o "$STAGE/face-token"
+ "$STAGE/face-token"
+}
+job face-token face_token
+job token-pairing compile_run token-pairing -parse-as-library installer/TokenIdentity.swift tests/token_identity.swift
 job icons icons
 job lock-screen-setup bash scripts/check-lock-screen-setup.sh
 job legacy-agent-migration bash scripts/check-legacy-agent-migration.sh

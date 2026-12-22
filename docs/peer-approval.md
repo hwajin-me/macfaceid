@@ -37,7 +37,7 @@ Application 인증서가 여러 개라면 해당 인증서의 지문을 `LOCAL_S
 최초 한 번만 공증 자격 증명을 등록합니다. 앱 전용 암호는 대화형 프롬프트에 입력합니다.
 
 ```bash
-xcrun notarytool store-credentials mugshot-notary
+xcrun notarytool store-credentials faceid
 ```
 
 아래 명령은 서명된 PKG를 Apple에 제출하고 승인 후 티켓을 첨부합니다. [Apple 공증 안내](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow)

@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Added
+- Face ID as a smart card (CryptoTokenKit extension), off by default: `sudo mugshotctl token on`. Apple's own sudo and administrator dialogs then accept a face match (PIN left empty) or the login password in the PIN field; no password is stored or typed. The key stays in the Secure Enclave behind a keychain group only the extension and its host app may use, which needs a Developer ID provisioning profile; builds without one leave the extension out. `token off` and a full uninstall restore the account exactly.
+
+### Changed
+- The default notarytool profile is named `faceid`.
+
 ## [1.4.3] - 2026-12-22
 
 ### Changed

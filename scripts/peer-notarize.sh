@@ -3,10 +3,10 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 pkg="$PWD/dist/Mugshot-peer.pkg"
-profile="${NOTARY_PROFILE:-mugshot-notary}"
+profile="${NOTARY_PROFILE:-faceid}"
 [ -f "$pkg" ] || { echo 'Run scripts/peer-package.sh first.' >&2; exit 1; }
 pkgutil --check-signature "$pkg"
-result="$(mktemp -t mugshot-notary)"
+result="$(mktemp -t faceid)"
 trap 'rm -f "$result"' EXIT
 xcrun notarytool submit "$pkg" --keychain-profile "$profile" --wait --output-format json >"$result"
 swift scripts/release-check.swift notary "$result"

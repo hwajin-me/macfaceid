@@ -82,7 +82,7 @@ final class Daemon {
         }
         let parts = command.split(separator: " ", maxSplits: 1).map(String.init)
         let verb = (parts.first ?? "").uppercased()
-        guard ["PING", "SUDO_MODE", "VERIFY", "VERIFY_LOCK", "VERIFY_SUDO", "VERIFY_AUTHZ", "VERIFY_DIALOG"].contains(verb) else {
+        guard ["PING", "SUDO_MODE", "VERIFY", "VERIFY_LOCK", "VERIFY_SUDO", "VERIFY_AUTHZ", "VERIFY_DIALOG", "VERIFY_TOKEN"].contains(verb) else {
             return "ERR unknown"
         }
         // The app scans for the SecurityAgent dialog itself and types the stored login password
@@ -104,7 +104,8 @@ final class Daemon {
             return "FAIL deferred"
         }
         // Only this user's own app asks on behalf of a dialog; root never does.
-        if verb == "VERIFY_DIALOG" && euid != getuid() { return "ERR forbidden" }
+        // Likewise the token extension (ctktoken/), once per signature, under the sealed policy.
+        if (verb == "VERIFY_DIALOG" || verb == "VERIFY_TOKEN") && euid != getuid() { return "ERR forbidden" }
         let dialogKind = verb != "VERIFY_DIALOG" || parts.count < 2 ? "admin"
             : parts[1].hasPrefix("keychain") ? "keychain" : parts[1].hasPrefix("system") ? "system" : "admin"
         if verb == "PING" && euid != 0 { return "PONG" }
@@ -155,7 +156,7 @@ final class Daemon {
             context: verb == "VERIFY_AUTHZ"
                 ? Self.authorizationSubtitle(parts.count > 1 ? parts[1] : "")
                 : verb == "VERIFY_DIALOG" ? (dialogKind == "keychain" ? "Keychain" : dialogKind == "system" ? "Password" : "Administrator")
-                : verb == "VERIFY_SUDO" ? "sudo" : nil)
+                : verb == "VERIFY_SUDO" ? "sudo" : verb == "VERIFY_TOKEN" ? "Mugshot Face ID" : nil)
         resultOK = !budget.cancelled && reply == "OK"
         return budget.cancelled ? "FAIL" : reply
     }
