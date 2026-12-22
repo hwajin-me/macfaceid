@@ -135,10 +135,19 @@ echo "══ 7  Staple ══"
 # On staple les conteneurs QUI ONT ÉTÉ SOUMIS (pas un rebuild : un conteneur recréé
 # après coup n'a pas de ticket chez Apple → 'could not find ticket'). L'app est staplée
 # en plus.
-xcrun stapler staple "$APP"
-xcrun stapler staple "$DMG"
+# The ticket server is sometimes unreachable for a moment; the notarization itself is done.
+staple() {
+  local try
+  for try in 1 2 3 4 5; do
+    xcrun stapler staple "$1" && return 0
+    sleep $((try * 5))
+  done
+  return 1
+}
+staple "$APP"
+staple "$DMG"
 if [ "$BUILD_PKG" != "0" ]; then
-  xcrun stapler staple "$PKG"
+  staple "$PKG"
 fi
 for f in "$APP" "$DMG" $( [ "$BUILD_PKG" != "0" ] && echo "$PKG" ); do
   xcrun stapler validate "$f" >/dev/null || { echo "❌ No valid ticket stapled to $f" >&2; exit 1; }

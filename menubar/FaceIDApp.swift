@@ -200,12 +200,17 @@ struct MenuHeader: View {
 
 // ---------- mises à jour ----------
 extension AppController: SPUUpdaterDelegate {
-    // The installer quits the app: the "sudo will ask for the password" warning would hold it back.
+    // The installer waits for the app to quit. An open sheet (the setup) makes AppKit decline, and
+    // the "sudo will ask for the password" warning would hold it back too.
     nonisolated func updater(_ updater: SPUUpdater, willInstallUpdate item: SUAppcastItem) {
-        DispatchQueue.main.async { AppController.suppressQuitWarning = true }
+        MainActor.assumeIsolated { AppController.prepareToQuitForUpdate() }
     }
     nonisolated func updaterWillRelaunchApplication(_ updater: SPUUpdater) {
-        MainActor.assumeIsolated { AppController.suppressQuitWarning = true }
+        MainActor.assumeIsolated { AppController.prepareToQuitForUpdate() }
+    }
+    private static func prepareToQuitForUpdate() {
+        suppressQuitWarning = true
+        for window in NSApp.windows { window.attachedSheet?.preventsApplicationTerminationWhenModal = false }
     }
 }
 

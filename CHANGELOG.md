@@ -6,7 +6,11 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Changed
 - Refreshed the documentation and added app screenshots from Mugshot 1.4.3.
+
+### Fixed
+- An update installs at once even when the setup sheet is open; it used to wait until Mugshot was quit.
 
 ## [1.4.3] - 2026-12-22
 

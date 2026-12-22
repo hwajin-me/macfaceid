@@ -39,6 +39,8 @@ A Touch ID sheet that macOS shows by itself cannot be answered by another app.
 ## Install
 
 ```bash
+brew tap hwajin-me/tap
+brew trust --cask hwajin-me/tap/mugshot   # asked by Homebrew 7 for taps outside homebrew/*
 brew install --cask hwajin-me/tap/mugshot
 ```
 
