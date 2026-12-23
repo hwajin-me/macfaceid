@@ -40,6 +40,9 @@ struct ScanRecord {
 
 enum ScanHistory {
     static let limit = 50
+    private static let retention: TimeInterval = 30 * 86400
+    private static let cacheLock = NSLock()
+    private static var cached: (data: Data, rows: [[String: Any]])?
     static var url: URL { LogicStorage.path("history.json") }
 
     static func add(_ record: ScanRecord, at date: Date = Date()) {
@@ -49,17 +52,50 @@ enum ScanHistory {
         if let score = record.score, score >= 0 { row["score"] = (score * 1000).rounded() / 1000 }
         if record.reason.contains("head-turn") { row["turn"] = true }
         try? LogicStorage.locked("history.lock") {
-            let rows = Array((read() + [row]).suffix(limit))
-            try LogicStorage.atomic(JSONSerialization.data(withJSONObject: rows), to: url)
+            try store(Array((read() + [row]).suffix(limit)))
         }
     }
-    static func read() -> [[String: Any]] {
-        guard let (data, _) = Robustness.boundedRead(url.path) else { return [] }
-        return (try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]] ?? []
+    private static func store(_ rows: [[String: Any]]) throws {
+        let data = try JSONSerialization.data(withJSONObject: rows)
+        try LogicStorage.atomic(data, to: url)
+        cacheLock.withLock { cached = (data, rows) }
     }
+
+    private static func load() -> [[String: Any]]? {
+        // The settings CLI can clear history while the daemon is running.
+        guard let (data, _) = Robustness.boundedRead(url.path) else {
+            cacheLock.withLock { cached = nil }
+            return nil
+        }
+        return cacheLock.withLock {
+            if let cached, cached.data == data { return cached.rows }
+            guard let rows = (try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]] else { return nil }
+            cached = (data, rows)
+            return rows
+        }
+    }
+
+    private static func retained(_ rows: [[String: Any]], now: Date) -> [[String: Any]] {
+        let cutoff = now.timeIntervalSince1970 - retention
+        return Array(rows.filter { ($0["date"] as? Double ?? 0) >= cutoff }.suffix(limit))
+    }
+
+    static func read() -> [[String: Any]] {
+        retained(load() ?? [], now: Date())
+    }
+
+    static func prune(now: Date = Date()) throws {
+        try LogicStorage.locked("history.lock") {
+            guard let rows = load() else { return }
+            let recent = retained(rows, now: now)
+            if recent.count != rows.count { try store(recent) }
+        }
+    }
+
     static func clear() throws {
         try LogicStorage.locked("history.lock") {
             if FileManager.default.fileExists(atPath: url.path) { try FileManager.default.removeItem(at: url) }
+            cacheLock.withLock { cached = nil }
         }
     }
 }

@@ -43,6 +43,28 @@ struct PolicyTests {
         let data = try JSONEncoder().encode(profiles)
         let restored = try JSONDecoder().decode(RecognitionProfiles.self, from: data)
         precondition(restored.isValid && restored == profiles)
+        // Legacy profiles stay manual. Automatic selection requires one unambiguous match.
+        let mac = UUID()
+        var automatic = restored
+        precondition(automatic.candidates.isEmpty)
+        automatic.profiles[0].automatic = true
+        automatic.profiles[0].rules.macIDs = [mac, UUID()]
+        func match(_ id: UUID, _ wifi: String? = "Home", _ distance: Double = 40, _ signal: Int = -50) -> UUID? {
+            automatic.matchingProfile(network: wifi, distances: { _ in [home.id: distance] },
+                                      signals: ["phone-a": signal], macID: id)
+        }
+        precondition(match(mac) == restored.selectedID)
+        precondition(match(UUID()) == nil && match(mac, nil) == nil)
+        precondition(match(mac, "Home", 201) == nil && match(mac, "Home", 50, -75) == nil)
+        automatic.profiles.append(RecognitionProfile(name: "Other", rules: rules, automatic: true))
+        precondition(match(mac) == nil)
+        automatic.profiles[1].rules.enabled = false
+        precondition(match(mac) == restored.selectedID)
+        automatic.profiles[0].rules.macIDs = []
+        precondition(match(mac) == nil)
+        let encoded = try JSONEncoder().encode(automatic)
+        let decoded = try JSONDecoder().decode(RecognitionProfiles.self, from: encoded)
+        precondition(decoded == automatic)
         for network in ["Home", "Office"] {
             for phone in rules.phones {
                 for place in rules.places {

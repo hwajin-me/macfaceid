@@ -196,13 +196,7 @@ struct FaceLibraryView: View {
         copies?.first { $0.id == selectedCopy }
     }
 
-    private var deviceID: UUID {
-        let defaults = UserDefaults.standard
-        if let text = defaults.string(forKey: "faceid.syncDeviceID"), let id = UUID(uuidString: text) { return id }
-        let id = UUID()
-        defaults.set(id.uuidString, forKey: "faceid.syncDeviceID")
-        return id
-    }
+    private var deviceID: UUID { monitor.macID }
 
     @ViewBuilder private func profileCloud(_ local: FaceArchive) -> some View {
         Divider()
@@ -328,6 +322,7 @@ struct FaceLibraryView: View {
                 // Downloading settings cannot switch the active access policy or authorize a seal.
                 var profile = copy.profiles.profiles[index]
                 profile.id = UUID()
+                profile.automatic = false
                 profile.name = copy.label
                 var options = copy.options
                 if copy.device != deviceID {
@@ -541,6 +536,7 @@ struct SyncOptions: Codable, Equatable {
     var camera: Int
     var primaryCameraID, backupCameraID: String?
     var cameraKeepOnAC: Bool?
+    var menuIcon: String?
     let limits: [String: Int]
     let shortcut: LockScreenShortcut
     let appearance: [String: String]
@@ -575,6 +571,7 @@ struct SyncOptions: Codable, Equatable {
         primaryCameraID = s.primaryCameraID
         backupCameraID = s.backupCameraID
         cameraKeepOnAC = s.cameraKeepOnAC
+        menuIcon = d.string(forKey: "faceid.menuIcon") ?? "default"
         camera = s.cameraIndex; limits = s.limits.dictionary; shortcut = s.lockScreenShortcut
         notchSpeed = d.object(forKey: "faceid.notchSpeed") as? Double ?? 1
         notchIcon = d.string(forKey: "faceid.notchIcon") ?? "theme"
@@ -600,6 +597,7 @@ struct SyncOptions: Codable, Equatable {
         (3...15).contains(timeout) && (2.5...8).contains(faceWait) && (4.5...6).contains(lockWait)
             && (0.30...0.50).contains(threshold) && (0...10).contains(dialogGrace)
             && (0...10).contains(keychainGrace) && (dock || menu)
+            && (menuIcon.map { ["default", "face", "shield", "camera"].contains($0) } ?? true)
             && ["together", "face-first", "off"].contains(dialog)
             && ["together", "face-first", "touchid-first", "off"].contains(sudo)
             && [primaryCameraID, backupCameraID].compactMap { $0 }.allSatisfy {
@@ -656,6 +654,10 @@ struct SyncOptions: Codable, Equatable {
         }
         for (key, value) in appearance { d.set(value, forKey: "faceid." + key) }
         for key in notchLift ?? [] { d.set("lift", forKey: "faceid." + key) }
+        if let menuIcon {
+            d.set(menuIcon, forKey: "faceid.menuIcon")
+            (NSApp.delegate as? AppController)?.applyMenuIcon()
+        }
         d.set(analysis, forKey: "faceid.keepAnalysis")
         d.set(dock, forKey: "faceid.showDock"); d.set(menu, forKey: "faceid.showMenuBar")
         (NSApp.delegate as? AppController)?.applyVisibility()

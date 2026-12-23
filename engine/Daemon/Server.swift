@@ -115,6 +115,11 @@ final class DaemonServer {
             }
         }
         guard bound == 0, chmod(path, 0o600) == 0, listen(fd, 8) == 0 else { return 1 }
+        let cleanup = DispatchSource.makeTimerSource(queue: .global(qos: .utility))
+        cleanup.schedule(deadline: .now(), repeating: .seconds(86400), leeway: .seconds(300))
+        cleanup.setEventHandler { try? ScanHistory.prune() }
+        cleanup.resume()
+        defer { cleanup.cancel() }
         Log.log("daemon en écoute sur \(path)")
         SharedFaceEngine.preload()
         // The app supervises this engine (and restarts it after a crash). If the app dies, an

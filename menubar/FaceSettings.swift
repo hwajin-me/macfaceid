@@ -33,6 +33,7 @@ extension Settings {
     func sealed<Value>(_ path: WritableKeyPath<SealLimits, Value>) -> Binding<Value> {
         Binding(get: { self.limits[keyPath: path] }, set: {
             self.limits[keyPath: path] = $0
+            RecognitionEnvironment.shared.saveCurrentSettings()
             HelperManager.shared.scheduleSeal(threshold: self.threshold)
         })
     }
@@ -44,9 +45,15 @@ struct FaceSecurityOptions: View {
 
     var body: some View {
         Section {
+            AccessProfilePicker()
+        } header: {
+            Label(L("ui.mugshot-profiles"), systemImage: "person.crop.rectangle.stack")
+        }
+        Section {
             Picker(selection: Binding(get: { settings.headTurn }, set: {
                 let before = settings.parallax
                 settings.headTurn = $0
+                RecognitionEnvironment.shared.saveCurrentSettings()
                 HelperManager.shared.scheduleSeal(threshold: settings.threshold)
                 // The rest is only in the seal, which the engine reads for each scan.
                 if settings.parallax != before { apply() }

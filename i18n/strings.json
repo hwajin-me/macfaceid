@@ -3072,12 +3072,12 @@
       "ko": "다른 Mac"
     },
     "camera.keepOnAC.title": {
-      "en": "Keep the camera on when plugged in",
-      "ko": "전원 연결 중 카메라 켜 두기"
+      "en": "Always keep the camera on while plugged in",
+      "ko": "전원 연결 중 카메라 항상 켜 두기"
     },
     "camera.keepOnAC.desc": {
-      "en": "After a scan, keep the built-in camera and its light on to start the next scan faster. Frames are discarded while idle.",
-      "ko": "다음 인증을 빠르게 시작하도록 첫 스캔 이후 내장 카메라와 표시등을 켜 둡니다. 대기 중에는 프레임을 보관하지 않습니다."
+      "en": "After a scan, keep the built-in camera and its light on to start the next scan faster. Idle frames are discarded. The camera is released when another app uses it.",
+      "ko": "다음 인증을 빠르게 시작하도록 첫 스캔 이후 내장 카메라와 표시등을 켜 둡니다. 대기 중에는 프레임을 버리고 다른 앱이 카메라를 사용하면 해제합니다."
     },
     "set.behavior.camera": {
       "de": "Kamera",
@@ -3905,6 +3905,58 @@
     "ui.mugshot-test-help": {
       "en": "This slider sets the overall limit for test scans only.",
       "ko": "이 슬라이더는 테스트 스캔의 전체 제한 시간만 조절합니다."
+    },
+    "profiles.automatic": {
+      "en": "Switch profiles automatically",
+      "ko": "프로필 자동 전환"
+    },
+    "profiles.help": {
+      "en": "Select profiles below and set their conditions before enabling automatic switching. Recognition pauses if none or several match.",
+      "ko": "아래에서 자동 전환할 프로필과 조건을 먼저 지정하세요. 일치하는 프로필이 없거나 여러 개이면 인식을 일시 정지합니다."
+    },
+    "profiles.include": {
+      "en": "Include in automatic switching",
+      "ko": "자동 전환 대상에 포함"
+    },
+    "profiles.save": {
+      "en": "Save current settings",
+      "ko": "현재 설정 저장"
+    },
+    "profiles.restore": {
+      "en": "Apply saved settings…",
+      "ko": "저장된 설정 적용…"
+    },
+    "profiles.switchHelp": {
+      "en": "Switching saves your current settings and loads the selected profile, including face security.",
+      "ko": "전환할 때 현재 설정을 저장하고 얼굴 보안을 포함한 선택한 프로필의 설정을 불러옵니다."
+    },
+    "profiles.mac": {
+      "en": "Require Mac device ID",
+      "ko": "Mac 기기 ID 확인"
+    },
+    "profiles.id": {
+      "en": "Mac device ID",
+      "ko": "Mac 기기 ID"
+    },
+    "profiles.thisMac": {
+      "en": "This Mac",
+      "ko": "이 Mac"
+    },
+    "profiles.addMac": {
+      "en": "Add Mac",
+      "ko": "Mac 추가"
+    },
+    "cond.mac.waiting": {
+      "en": "Waiting for a matching Mac",
+      "ko": "허용된 Mac에서만 인식 가능"
+    },
+    "profiles.approval": {
+      "en": "Waiting for administrator approval",
+      "ko": "관리자 승인 대기 중"
+    },
+    "profiles.noMatch": {
+      "en": "No unique match",
+      "ko": "조건과 일치하는 프로필이 없거나 여러 개입니다"
     },
     "ui.mugshot-profiles": {
       "en": "Access profiles \u00b7 This Mac",
@@ -6748,8 +6800,8 @@
       "ru": "Вести историю сканирований"
     },
     "face.history.desc": {
-      "en": "Keeps the last 50 and shows the newest 10: what asked, when and how it ended. Never a picture.",
-      "ko": "최근 50개를 보관하고 최신 10개를 표시합니다. 요청 종류, 시각, 결과만 남기며 사진은 저장하지 않습니다.",
+      "en": "Keeps up to 50 scans for 30 days and shows the newest 10: what asked, when and how it ended. Never a picture.",
+      "ko": "30일 동안 최대 50개를 보관하고 최신 10개를 표시합니다. 요청 종류, 시각, 결과만 남기며 사진은 저장하지 않습니다.",
       "ja": "直近50件を保存し、最新10件を表示します。要求元、日時、結果のみで、画像は保存しません。",
       "zh-Hans": "保留最近 50 次并显示最新 10 次：请求方、时间和结果。绝不保存图像。",
       "de": "Behält die letzten 50 und zeigt die neuesten 10: wer gefragt hat, wann und mit welchem Ergebnis. Nie ein Bild.",

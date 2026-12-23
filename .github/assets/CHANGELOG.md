@@ -6,6 +6,14 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [2.0.3] - 2026-12-23
+
+- Improve the Notch & Motion preview and separate profile management from recognition conditions.
+- Store face security, recognition and appearance settings by profile, with encrypted profile sync.
+- Switch profiles automatically by Wi-Fi SSID, location, Mac device ID or nearby iPhone. Pause recognition when no profile or multiple profiles match.
+- Keep up to 50 scan records for 30 days and clear expired records daily.
+- Show the camera standby setting in General and Face even when no camera is detected.
+
 ## [2.0.2] - 2026-12-23
 
 - Release the idle camera when another app starts using it or frames stop arriving on AC power.
@@ -488,7 +496,8 @@ checks and for adding the deployment-target audit ([#5](https://github.com/Loren
 - The PAM rule is `sufficient`: any failure falls back to the password, no lockout.
 - Face embeddings stay local and never leave the machine.
 
-[Unreleased]: https://github.com/hwajin-me/mugshot/compare/v2.0.2...HEAD
+[Unreleased]: https://github.com/hwajin-me/mugshot/compare/v2.0.3...HEAD
+[2.0.3]: https://github.com/hwajin-me/mugshot/compare/v2.0.2...v2.0.3
 [2.0.2]: https://github.com/hwajin-me/mugshot/compare/v2.0.1...v2.0.2
 [2.0.1]: https://github.com/hwajin-me/mugshot/compare/v2.0.0...v2.0.1
 [1.5.3]: https://github.com/hwajin-me/mugshot/compare/v1.5.2...v2.0.0

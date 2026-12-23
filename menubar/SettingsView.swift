@@ -796,7 +796,8 @@ struct SettingsView: View {
     private var statePreview: some View {
         let scan = previewState == "scan"
         let style = scan ? (["glow", "ice"].contains(notchStyle) ? "glow" : "standard") : eventStyle.wrappedValue
-        let symbol = scan ? "faceid" : previewState == "success" ? "checkmark.circle" :
+        let scanSymbol = ["fusion", "glow"].contains(notchStyle) ? "face.smiling" : "faceid"
+        let symbol = scan ? scanSymbol : previewState == "success" ? "checkmark.circle" :
             previewState == "warning" ? "exclamationmark.triangle" : "lock"
         return VStack(spacing: 14) {
             Picker(L("ui.preview"), selection: $previewState) {
@@ -807,6 +808,17 @@ struct SettingsView: View {
             }.labelsHidden().pickerStyle(.segmented)
             HStack(spacing: 12) {
                 previewIcon(symbol, scan: scan)
+                    .overlay {
+                        if scan && !reduceMotion && notchMotion != "reduced" {
+                            LinearGradient(colors: [.clear, eventTint, .clear], startPoint: .leading, endPoint: .trailing)
+                                .frame(width: 38, height: 1.5)
+                                .phaseAnimator([-12.0, 12.0]) { line, y in
+                                    line.offset(y: y)
+                                } animation: { _ in
+                                    .easeInOut(duration: (notchMotion == "quick" ? 0.6 : 1.1) / notchSpeed)
+                                }
+                        }
+                    }
                 Text(scan ? "Face ID" : L("ui.mugshot-" + previewState)).font(.headline).foregroundStyle(.white)
             }
             .padding(.horizontal, 24).padding(.vertical, 14)
@@ -814,7 +826,9 @@ struct SettingsView: View {
             .overlay(Capsule().stroke(previewTint(borderColor, fallback: eventTint), lineWidth: style == "standard" ? 0 : 1.5))
             .shadow(color: style == "glow" ? previewTint(glowColor, fallback: eventTint).opacity(glowBrightness) : .clear, radius: glowRadius * 0.56)
             .scaleEffect(notchSize == "compact" ? 0.84 : notchSize == "large" ? 1.18 : 1)
-            .frame(height: 96)
+            .frame(maxWidth: .infinity, minHeight: 118)
+            .background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 12))
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: notchSize)
             if !scan {
                 Picker(L("ui.mugshot-appearance"), selection: eventStyle) {
                     Text(L("ui.standard")).tag("standard")
@@ -829,7 +843,9 @@ struct SettingsView: View {
                     Text(L("notch.lift")).tag("lift")
                 }.disabled(reduceMotion || notchMotion == "reduced")
             }
-        }.pickerStyle(.segmented)
+        }
+        .frame(maxWidth: .infinity)
+        .pickerStyle(.segmented)
     }
 
     @ViewBuilder private var notchPage: some View {
@@ -842,6 +858,14 @@ struct SettingsView: View {
         // the switch above says.
         Section {
             statePreview
+            LabeledContent {
+                Button(L("ui.preview"), action: previewNotch)
+            } label: {
+                SettingLabel(title: L("ui.preview.desc"))
+                if !previewError.isEmpty {
+                    Text(previewError).font(.callout).foregroundStyle(.red)
+                }
+            }
         }
         Section(L("ui.mugshot-scan")) {
             stacked(L("set.notch.style")) {
@@ -877,14 +901,6 @@ struct SettingsView: View {
             Slider(value: $notchSpeed, in: 0.75...2, step: 0.25)
                 .accessibilityLabel(L("notch.speed"))
                 .disabled(reduceMotion || notchMotion == "reduced")
-            LabeledContent {
-                Button(L("ui.preview"), action: previewNotch)
-            } label: {
-                SettingLabel(title: L("ui.preview.desc"))
-                if !previewError.isEmpty {
-                    Text(previewError).font(.callout).foregroundStyle(.red)
-                }
-            }
         }
         Section(L("notch.effects")) {
             notchColor(L("notch.border.color"), selection: $borderColor)
@@ -936,8 +952,8 @@ struct SettingsView: View {
                                         @ViewBuilder control: () -> Control) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             SettingLabel(title: title, detail: detail).accessibilityHidden(true)
-            control().labelsHidden().pickerStyle(.segmented)
-        }
+            control().labelsHidden().pickerStyle(.segmented).frame(maxWidth: .infinity)
+        }.frame(maxWidth: .infinity, alignment: .leading)
         .padding(.vertical, 2)
     }
 
@@ -971,13 +987,16 @@ struct SettingsView: View {
                     }
                     ForEach(cameras.filter { $0.uniqueID != primary }) { Text($0.name).tag($0.uniqueID) }
                 }
-                Toggle(isOn: $settings.cameraKeepOnAC.onChange(applyDaemon)) {
-                    SettingLabel(title: L("camera.keepOnAC.title"), detail: L("camera.keepOnAC.desc"))
-                }
             }
-            sensitivityControl
+            cameraStandbyToggle
+        } header: {
+            Label(L("set.behavior.camera"), systemImage: "video")
         }
         .onAppear { cameras = Cameras.list() }
+
+        Section {
+            sensitivityControl
+        }
 
         FaceModelSection()
 
@@ -1124,6 +1143,12 @@ struct SettingsView: View {
         return "\(version) (\(build))"
     }
 
+    private var cameraStandbyToggle: some View {
+        Toggle(isOn: $settings.cameraKeepOnAC.onChange(applyDaemon)) {
+            SettingLabel(title: L("camera.keepOnAC.title"), detail: L("camera.keepOnAC.desc"))
+        }
+    }
+
     @ViewBuilder private var generalPage: some View {
         Section {
             Toggle(L("menu.login"), isOn: Binding(get: { loginEnabled }, set: { desired in
@@ -1150,6 +1175,7 @@ struct SettingsView: View {
             .onChange(of: menuIcon) { _, _ in (NSApp.delegate as? AppController)?.applyMenuIcon() }
         }
         .onAppear { loginEnabled = (NSApp.delegate as? AppController)?.loginEnabled ?? false }
+        Section(L("set.behavior.camera")) { cameraStandbyToggle }
     }
 
     @ViewBuilder private var updatePage: some View {

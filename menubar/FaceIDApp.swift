@@ -305,7 +305,8 @@ extension AppController: SPUUpdaterDelegate {
         environment.changed = { [weak self] allowed in
             guard let self else { return }
             if allowed {
-                self.startDaemon()
+                if self.daemon.isStopping { self.startWhenStopped(attempts: 30) }
+                else { self.startDaemon() }
                 self.lockScreenUnlock.start()
             } else {
                 self.pendingRestart?.cancel()

@@ -22,7 +22,11 @@ final class RecognitionEnvironment: NSObject, ObservableObject, CLLocationManage
                 UserDefaults.standard.set(data, forKey: profilesKey)
                 persistenceFailed = false
             }
-            if oldValue.selectedID != configuration.selectedID || oldValue.profiles != configuration.profiles {
+            let previousRules = oldValue.activeIndex.map { oldValue.profiles[$0].rules }
+            if !persistenceFailed, oldValue.automaticSelection == configuration.automaticSelection,
+               oldValue.selectedID == configuration.selectedID, previousRules == rules,
+               !automatic { return }
+            if !automatic || oldValue.automaticSelection != configuration.automaticSelection {
                 invalidatePhoneSample()
             }
             configureLocation()
@@ -50,7 +54,72 @@ final class RecognitionEnvironment: NSObject, ObservableObject, CLLocationManage
         }
     }
 
+    // The same app-scoped ID is used by encrypted profile exports.
+    let macID: UUID = {
+        let defaults = UserDefaults.standard
+        if let text = defaults.string(forKey: "faceid.syncDeviceID"), let id = UUID(uuidString: text) { return id }
+        let id = UUID()
+        defaults.set(id.uuidString, forKey: "faceid.syncDeviceID")
+        return id
+    }()
+
+    private var switching = false
+    var automatic: Bool { configuration.automaticSelection == true }
+
+    func saveCurrentSettings() {
+        guard !switching, let index = configuration.activeIndex else { return }
+        let options = SyncOptions(Settings.shared)
+        guard options.valid, let data = try? JSONEncoder().encode(options) else { return }
+        configuration.profiles[index].savedSettings = data
+    }
+
+    @MainActor func activate(_ id: UUID?) {
+        guard !switching, id != configuration.selectedID else { return }
+        var updated = configuration
+        if let current = updated.activeIndex {
+            let options = SyncOptions(Settings.shared)
+            guard options.valid, let data = try? JSONEncoder().encode(options) else {
+                setDenial("cond.off")
+                return
+            }
+            updated.profiles[current].savedSettings = data
+        }
+        updated.selectedID = id
+        var preset: SyncOptions?
+        if let index = updated.activeIndex, let data = updated.profiles[index].savedSettings {
+            guard let decoded = try? JSONDecoder().decode(SyncOptions.self, from: data), decoded.valid else {
+                setDenial("cond.off")
+                return
+            }
+            preset = decoded
+        }
+        switching = true
+        setDenial("cond.checking")
+        if let preset { applySettings(preset) }
+        configuration = updated
+        switching = false
+        evaluate()
+    }
+
+    @MainActor func restore(_ preset: SyncOptions) {
+        switching = true
+        setDenial("cond.checking")
+        applySettings(preset)
+        switching = false
+        evaluate()
+    }
+
+    @MainActor private func applySettings(_ preset: SyncOptions) {
+        waitingForSeal = true
+        preset.apply(sameDevice: true)
+        let helper = HelperManager.shared
+        helper.refreshSealState()
+        waitingForSeal = helper.sealNeedsAttention
+        if waitingForSeal { helper.scheduleSeal(threshold: Settings.shared.threshold) }
+    }
+
     func addProfile() {
+        saveCurrentSettings()
         let profile = RecognitionProfile(name: L("ui.mugshot-new-profile"), rules: RecognitionRules(enabled: false))
         var updated = configuration
         updated.profiles.append(profile)
@@ -115,6 +184,9 @@ final class RecognitionEnvironment: NSObject, ObservableObject, CLLocationManage
             }
         }
         loading = false
+        NotificationCenter.default.addObserver(self, selector: #selector(sealChanged),
+            name: HelperManager.sealChanged, object: nil)
+        if waitingForSeal { HelperManager.shared.refreshSealState() }
         configureLocation()
         evaluate()
         started = true
@@ -123,10 +195,23 @@ final class RecognitionEnvironment: NSObject, ObservableObject, CLLocationManage
             name: NSWorkspace.didWakeNotification, object: nil)
     }
 
+    var needsApproval: Bool { waitingForSeal }
+    private var waitingForSeal = UserDefaults.standard.bool(forKey: "recognition.pendingProfileSeal") {
+        didSet { UserDefaults.standard.set(waitingForSeal, forKey: "recognition.pendingProfileSeal") }
+    }
+    @objc private func sealChanged() {
+        guard !switching, waitingForSeal, !HelperManager.shared.sealNeedsAttention else { return }
+        waitingForSeal = false
+        evaluate()
+    }
+
     private var started = false
+    private var monitoredRules: [RecognitionRules] {
+        automatic ? configuration.candidates.map(\.rules) : [rules].filter(\.enabled)
+    }
     /// Polls only while there is a rule to poll for.
     private func updateTimer() {
-        guard started, rules.enabled, rules.location || rules.wifi || rules.phone else { timer?.invalidate(); timer = nil; return }
+        guard started, monitoredRules.contains(where: { $0.location || $0.wifi || $0.phone }) else { timer?.invalidate(); timer = nil; return }
         guard timer == nil else { return }
         timer = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in self?.evaluate() }
         timer?.tolerance = 1
@@ -172,13 +257,13 @@ final class RecognitionEnvironment: NSObject, ObservableObject, CLLocationManage
     }
 
     private func configureLocation() {
-        guard rules.enabled && (rules.location || rules.wifi) else {
+        guard monitoredRules.contains(where: { $0.location || $0.wifi }) else {
             manager.stopUpdatingLocation()
             fix = nil
             return
         }
         if manager.authorizationStatus == .notDetermined { manager.requestWhenInUseAuthorization() }
-        if rules.location { manager.pausesLocationUpdatesAutomatically = false; manager.startUpdatingLocation() } else { manager.stopUpdatingLocation() }
+        if monitoredRules.contains(where: { $0.location }) { manager.pausesLocationUpdatesAutomatically = false; manager.startUpdatingLocation() } else { manager.stopUpdatingLocation() }
     }
 
     func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
@@ -194,26 +279,90 @@ final class RecognitionEnvironment: NSObject, ObservableObject, CLLocationManage
         evaluate()
     }
 
+    private var queuedProfile: UUID?
     private func evaluate() {
+        guard !switching else { return }
+        guard profilesKey != nil, !persistenceFailed else { setDenial("cond.off"); return }
+        let watched = monitoredRules
         let authorized = manager.authorizationStatus == .authorizedAlways
-        let rules = profilesKey == nil || persistenceFailed ? RecognitionRules(enabled: false) : self.rules
-        let ssid = rules.enabled && rules.wifi && authorized ? CWWiFiClient.shared().interface()?.ssid() : nil
+        let ssid = watched.contains(where: { $0.wifi }) && authorized ? CWWiFiClient.shared().interface()?.ssid() : nil
         if network != ssid { network = ssid }
-        var distances = [UUID: Double]()
-        if rules.location, authorized, let fix, abs(fix.timestamp.timeIntervalSinceNow) < 120,
-           fix.horizontalAccuracy.isFinite, fix.horizontalAccuracy >= 0,
-           CLLocationCoordinate2DIsValid(fix.coordinate) {
-            for place in rules.places where place.isValid {
-                distances[place.id] = fix.distance(from: CLLocation(
+        func distances(_ rule: RecognitionRules) -> [UUID: Double] {
+            guard rule.location, authorized, let fix, abs(fix.timestamp.timeIntervalSinceNow) < 120,
+                  fix.horizontalAccuracy.isFinite, fix.horizontalAccuracy >= 0,
+                  CLLocationCoordinate2DIsValid(fix.coordinate) else { return [:] }
+            var values = [UUID: Double]()
+            for place in rule.places where place.isValid {
+                values[place.id] = fix.distance(from: CLLocation(
                     latitude: place.latitude, longitude: place.longitude)) + fix.horizontalAccuracy
             }
+            return values
         }
-        if rules.enabled && rules.phone { refreshPhones(Set(rules.phones)) }
+        let phones = Set(watched.filter(\.phone).flatMap(\.phones))
+        if watched.contains(where: { $0.phone }) { refreshPhones(phones) }
         let signals = (ProcessInfo.processInfo.systemUptime - sampledAt) < 5 ? phoneSignals : [:]
-        let reason = rules.denial(network: network, distances: distances, signals: signals)
+        queuedProfile = nil
+        if automatic {
+            guard let id = configuration.matchingProfile(network: ssid, distances: distances, signals: signals, macID: macID) else {
+                setDenial("cond.off")
+                return
+            }
+            if id != configuration.selectedID {
+                setDenial("cond.checking")
+                queuedProfile = id
+                // Revalidate the selection after the current configuration write finishes.
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, self.queuedProfile == id else { return }
+                    self.queuedProfile = nil
+                    guard self.automatic, self.configuration.selectedID != id,
+                          let target = self.configuration.candidates.first(where: { $0.id == id }),
+                          target.savedSettings != nil else { return }
+                    self.activate(id)
+                }
+                return
+            }
+        }
+        guard !waitingForSeal else { setDenial("cond.checking"); return }
+        setDenial(rules.denial(network: ssid, distances: distances(rules), signals: signals, macID: macID))
+    }
+
+    private func setDenial(_ reason: String?) {
         let before = allowed
         if denial != reason { denial = reason }
         if before != allowed { changed?(allowed) }
+    }
+}
+
+struct AccessProfilePicker: View {
+    @ObservedObject private var monitor = RecognitionEnvironment.shared
+    @State private var switching = false
+
+    var body: some View {
+        Picker(L("ui.mugshot-profile"), selection: Binding(
+            get: { monitor.configuration.selectedID }, set: select
+        )) {
+            Text(L("ui.mugshot-paused")).tag(nil as UUID?)
+            ForEach(monitor.configuration.profiles) { profile in
+                Text(profile.name).tag(Optional(profile.id))
+            }
+        }.disabled(switching || monitor.automatic)
+    }
+
+    private func select(_ id: UUID?) {
+        guard !switching, id != monitor.configuration.selectedID else { return }
+        let original = monitor.configuration
+        guard let target = original.profiles.first(where: { $0.id == id }), target.savedSettings != nil else {
+            monitor.activate(id)
+            return
+        }
+        switching = true
+        Task { @MainActor in
+            defer { switching = false }
+            let granted = try? await LAContext().evaluatePolicy(.deviceOwnerAuthentication,
+                localizedReason: "Apply Mugshot settings for " + target.name)
+            guard granted == true, NSApp.isActive, monitor.configuration == original else { return }
+            monitor.activate(id)
+        }
     }
 }
 
@@ -222,6 +371,21 @@ struct RecognitionOptions: View {
     @ObservedObject var monitor = RecognitionEnvironment.shared
     @State private var presetStatus = ""
     @State private var restoring = false
+    @State private var macInput = ""
+
+    private func setAutomatic(_ enabled: Bool) {
+        guard !restoring else { return }
+        let original = monitor.configuration
+        restoring = true
+        Task { @MainActor in
+            defer { restoring = false }
+            let granted = try? await LAContext().evaluatePolicy(.deviceOwnerAuthentication,
+                localizedReason: "Change automatic Mugshot profile selection")
+            guard granted == true, NSApp.isActive, monitor.configuration == original else { return }
+            monitor.saveCurrentSettings()
+            monitor.configuration.automaticSelection = enabled
+        }
+    }
 
     private func applyPreset(_ profile: RecognitionProfile) {
         guard !restoring, let data = profile.savedSettings,
@@ -233,10 +397,8 @@ struct RecognitionOptions: View {
                 localizedReason: "Apply saved Mugshot appearance, recognition and security settings")
             guard granted == true, let index = monitor.configuration.activeIndex,
                   monitor.configuration.profiles[index] == profile, NSApp.isActive else { return }
-            preset.apply(sameDevice: true)
-            HelperManager.shared.scheduleSeal()
-            (NSApp.delegate as? AppController)?.restartDaemonIfChanged()
-            presetStatus = "Applied · " + profile.name
+            monitor.restore(preset)
+            presetStatus = profile.name + " · " + (HelperManager.shared.sealNeedsAttention ? HelperManager.shared.sealMessage : "Applied")
         }
     }
 
@@ -244,8 +406,9 @@ struct RecognitionOptions: View {
     private var status: String {
         switch monitor.denial {
         case nil: return L("cond.allowed")
-        case "cond.checking": return L("cond.checking")
-        case "cond.off": return L("cond.off")
+        case "cond.mac.waiting": return L("cond.mac.waiting")
+        case "cond.checking": return monitor.needsApproval ? L("profiles.approval") : L("cond.checking")
+        case "cond.off": return monitor.automatic ? L("profiles.noMatch") : L("cond.off")
         case "cond.wifi.waiting": return L("cond.wifi.waiting")
         case "cond.location.outside": return L("cond.location.outside")
         case "cond.phone.waiting": return L("cond.phone.waiting")
@@ -255,27 +418,45 @@ struct RecognitionOptions: View {
 
     var body: some View {
         Section {
-            Text(L("ui.mugshot-profiles")).font(.headline)
-            Text(L("ui.mugshot-local"))
-                .font(.caption).foregroundStyle(.secondary)
-            Picker(L("ui.mugshot-profile"), selection: $monitor.configuration.selectedID) {
-                Text(L("ui.mugshot-paused")).tag(nil as UUID?)
-                ForEach(monitor.configuration.profiles) { profile in
-                    Text(profile.name).tag(Optional(profile.id))
-                }
+            Toggle(L("profiles.automatic"), isOn: Binding(
+                get: { monitor.automatic }, set: setAutomatic
+            )).disabled(restoring || (!monitor.automatic && monitor.configuration.candidates.isEmpty))
+            if monitor.automatic {
+                Label(monitor.allowed ? monitor.profileName : status,
+                      systemImage: monitor.allowed ? "checkmark.circle.fill" : "pause.circle")
             }
+        } footer: {
+            Text(L("profiles.help"))
+        }
+        Section {
+            AccessProfilePicker()
+                .onChange(of: monitor.configuration.selectedID) { _, _ in presetStatus = ""; macInput = "" }
             if monitor.configuration.activeIndex != nil {
                 TextField(L("ui.mugshot-profile-name"), text: $monitor.profileName)
+                    .disabled(monitor.automatic)
+                Toggle(L("profiles.include"), isOn: Binding(get: {
+                    guard let index = monitor.configuration.activeIndex else { return false }
+                    return monitor.configuration.profiles[index].automatic == true
+                }, set: { enabled in
+                    guard let index = monitor.configuration.activeIndex else { return }
+                    monitor.configuration.profiles[index].automatic = enabled
+                })).disabled(monitor.automatic)
             }
             HStack {
                 Button(L("ui.mugshot-add-profile")) { monitor.addProfile() }
                 Button(L("ui.mugshot-remove-profile"), role: .destructive) { monitor.removeProfile() }
                     .disabled(monitor.configuration.activeIndex == nil)
-            }
-            if let index = monitor.configuration.activeIndex {
+            }.disabled(monitor.automatic)
+        } header: {
+            Label(L("ui.mugshot-profiles"), systemImage: "person.crop.rectangle.stack")
+        } footer: {
+            Text(L("ui.mugshot-local"))
+        }
+        if let index = monitor.configuration.activeIndex {
+            Section {
                 let profile = monitor.configuration.profiles[index]
                 HStack {
-                    Button("Save current settings") {
+                    Button(L("profiles.save")) {
                         let options = SyncOptions(Settings.shared)
                         guard options.valid, let data = try? JSONEncoder().encode(options),
                               let current = monitor.configuration.activeIndex,
@@ -283,25 +464,58 @@ struct RecognitionOptions: View {
                         monitor.configuration.profiles[current].savedSettings = data
                         presetStatus = "Saved · " + profile.name
                     }
-                    Button("Apply saved settings…") { applyPreset(profile) }
+                    Button(L("profiles.restore")) { applyPreset(profile) }
                         .disabled(profile.savedSettings == nil || restoring)
                 }
-                Text("Access conditions switch immediately. Apply other saved settings separately.")
+                Text(L("profiles.switchHelp"))
                     .font(.caption).foregroundStyle(.secondary)
                 if !presetStatus.isEmpty { Text(presetStatus).font(.caption) }
+            } header: {
+                Text(monitor.profileName + " · " + L("ui.settings"))
             }
+        }
+        Section {
             Toggle(L("cond.enabled"), isOn: $monitor.rules.enabled)
-                .disabled(monitor.configuration.activeIndex == nil)
+                .disabled(monitor.automatic || monitor.configuration.activeIndex == nil)
             Label(status, systemImage: monitor.allowed ? "checkmark.circle.fill" : "pause.circle.fill")
                 .foregroundStyle(monitor.allowed ? Brand.statusGreen : .secondary)
+        } header: {
+            Label(monitor.profileName.isEmpty ? L("ui.mugshot-paused") : monitor.profileName, systemImage: "checklist")
         } footer: {
             Text(L("cond.intro"))
         }
 
-        Group { conditions }.disabled(!monitor.rules.enabled)
+        Group { conditions }.disabled(!monitor.rules.enabled || monitor.automatic)
     }
 
     @ViewBuilder private var conditions: some View {
+        Section {
+            Toggle(L("profiles.mac"), isOn: Binding(
+                get: { monitor.rules.macIDs != nil },
+                set: { monitor.rules.macIDs = $0 ? [monitor.macID] : nil }
+            ))
+            LabeledContent(L("profiles.thisMac"), value: monitor.macID.uuidString)
+                .font(.caption).textSelection(.enabled)
+            if let ids = monitor.rules.macIDs {
+                ForEach(ids, id: \.self) { id in
+                    HStack {
+                        Text(id.uuidString).font(.system(.caption, design: .monospaced))
+                        Spacer()
+                        Button(L("ui.mugshot-remove"), role: .destructive) {
+                            monitor.rules.macIDs?.removeAll { $0 == id }
+                        }
+                    }
+                }
+                HStack {
+                    TextField(L("profiles.id"), text: $macInput)
+                    Button(L("profiles.addMac")) {
+                        guard let id = UUID(uuidString: macInput), !ids.contains(id) else { return }
+                        monitor.rules.macIDs?.append(id)
+                        macInput = ""
+                    }.disabled(UUID(uuidString: macInput).map { ids.contains($0) } ?? true)
+                }
+            }
+        }
         Section {
             Toggle(L("cond.wifi"), isOn: $monitor.rules.wifi)
             if monitor.rules.wifi {

@@ -16,6 +16,7 @@ struct RecognitionRules: Codable, Equatable {
     var ssids: [String]?
     var locations: [RecognitionLocation]?
     var addresses: [String]?
+    var macIDs: [UUID]?
 
     var networks: [String] {
         get { ssids ?? (ssid.isEmpty ? [] : [ssid]) }
@@ -36,8 +37,9 @@ struct RecognitionRules: Codable, Equatable {
     }
 
     /// Alternatives within each condition are OR; enabled condition types remain AND.
-    func denial(network: String?, distances: [UUID: Double], signals: [String: Int]) -> String? {
+    func denial(network: String?, distances: [UUID: Double], signals: [String: Int], macID: UUID? = nil) -> String? {
         guard enabled else { return "cond.off" }
+        if let macIDs, !macIDs.contains(where: { $0 == macID }) { return "cond.mac.waiting" }
         if wifi && !networks.contains(where: { !$0.isEmpty && $0 == network }) {
             return "cond.wifi.waiting"
         }
@@ -85,6 +87,7 @@ struct RecognitionProfile: Codable, Equatable, Identifiable {
     var name: String
     var rules: RecognitionRules
     var savedSettings: Data?
+    var automatic: Bool?
 }
 
 /// Local to one Mac; deliberately excluded from PortablePreferences.
@@ -92,6 +95,22 @@ struct RecognitionProfiles: Codable, Equatable {
     var version = 1
     var profiles: [RecognitionProfile]
     var selectedID: UUID?
+    var automaticSelection: Bool?
+
+    var candidates: [RecognitionProfile] {
+        profiles.filter { profile in
+            let rules = profile.rules
+            return profile.automatic == true && rules.enabled &&
+                (rules.wifi || rules.location || rules.phone || rules.macIDs != nil)
+        }
+    }
+
+    func matchingProfile(network: String?, distances: (RecognitionRules) -> [UUID: Double], signals: [String: Int], macID: UUID) -> UUID? {
+        let matches = candidates.filter {
+            $0.rules.denial(network: network, distances: distances($0.rules), signals: signals, macID: macID) == nil
+        }
+        return matches.count == 1 ? matches[0].id : nil
+    }
 
     init(migrating rules: RecognitionRules = RecognitionRules()) {
         // Materialize legacy coordinates once so their identity is stable.
@@ -109,7 +128,8 @@ struct RecognitionProfiles: Codable, Equatable {
         (selectedID == nil || profiles.contains { $0.id == selectedID }) &&
         profiles.allSatisfy { profile in
             let ids = profile.rules.places.map(\.id)
-            return Set(ids).count == ids.count
+            let macs = profile.rules.macIDs ?? []
+            return Set(ids).count == ids.count && Set(macs).count == macs.count
         }
     }
 

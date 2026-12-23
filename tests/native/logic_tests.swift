@@ -78,6 +78,11 @@ import Foundation
             ScanHistory.add(ScanRecord(verb: "VERIFY_SUDO", dialog: nil, ok: false, reason: "mismatch best=0.120 frames=9", seconds: 1.234))
             for _ in 0..<60 { ScanHistory.add(ScanRecord(verb: "VERIFY_LOCK", dialog: nil, ok: true, reason: "score=0.700", seconds: 0.4)) }
             check(ScanHistory.read().count == ScanHistory.limit, "history is bounded")
+            try ScanHistory.prune(now: Date().addingTimeInterval(31 * 86400))
+            check(ScanHistory.read().isEmpty, "expired scans removed from disk and cache")
+            let fresh = [["date": Date().timeIntervalSince1970]]
+            try LogicStorage.atomic(JSONSerialization.data(withJSONObject: fresh), to: ScanHistory.url)
+            check(ScanHistory.read().count == 1, "external history write invalidates cache")
             try FaceDataCommand.erase()
             info = try FaceDataCommand.summary()
             check(info["vectors"] as? Int == 0 && (info["history"] as? [Any])?.isEmpty == true, "everything erased")
