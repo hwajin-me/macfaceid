@@ -31,6 +31,36 @@ import Darwin
    try write(d, "pam.d/sudo", base.replacingOccurrences(of: rule, with: marker + rule)); try write(d, "pam.d/sudo_local", "# local preference\n")
    for _ in 0..<2 { _ = try ctlRun(d, "install"); try check(try read(d, "pam.d/sudo") == base); try check(try read(d, "pam.d/sudo_local") == sudoLine + "# local preference\n") }
   }
+  let blocked = try fixture("protected-sudo-local")
+  let blockedLocal = blocked.appendingPathComponent("pam.d/sudo_local")
+  try write(blocked, "pam.d/sudo_local", "# protected original\n")
+  try fm.setAttributes([.posixPermissions: 0o444], ofItemAtPath: blockedLocal.path)
+  try write(blocked, "lib/pam_faceid.so", "previous module")
+  let failure = try ctlRun(blocked, "install", expected: 1)
+  check(!failure.contains("could not roll back"), "unchanged protected profile never rewritten on rollback")
+  try check(try read(blocked, "pam.d/sudo_local") == "# protected original\n")
+  try check(try read(blocked, "lib/pam_faceid.so") == "previous module")
+  try fm.setAttributes([.posixPermissions: 0o644], ofItemAtPath: blockedLocal.path)
+  try write(blocked, "pam.d/sudo_local", sudoLine)
+  try fm.setAttributes([.posixPermissions: 0o444], ofItemAtPath: blockedLocal.path)
+  _ = try ctlRun(blocked, "install")
+  try check(try fm.attributesOfItem(atPath: blockedLocal.path)[.posixPermissions] as? Int == 0o444,
+            "unchanged protected profile retains its mode")
+  let legacy = try fixture("main-profile-reference")
+  try write(legacy, "pam.d/sudo", sudoLine + "auth required pam_opendirectory.so\n")
+  try write(legacy, "lib/pam_faceid.so", "previous module")
+  _ = try ctlRun(legacy, "uninstall", expected: 1)
+  try check(try read(legacy, "lib/pam_faceid.so") == "previous module",
+            "uninstall retains a module directly referenced by sudo")
+
+  let incomplete = try fixture("missing-installed-module")
+  try write(incomplete, "pam.d/sudo_local", sudoLine)
+  let status = try run([ctl, "status", "--json", "--pam-dir", incomplete.appendingPathComponent("pam.d").path,
+                        "--module-dir", incomplete.appendingPathComponent("lib").path,
+                        "--resources", incomplete.appendingPathComponent("resources").path])
+  let health = try JSONSerialization.jsonObject(with: Data(status.1.utf8)) as? [String: Any]
+  check(status.0 == 0 && health?["pamModuleCurrent"] as? Bool == false
+        && health?["componentsCurrent"] as? Bool == false, "a missing referenced module is out of date")
   let noInclude = try fixture("include"), original = "# sudo\nauth sufficient pam_smartcard.so\nauth required pam_opendirectory.so\n"
   try write(noInclude, "pam.d/sudo", original); _ = try ctlRun(noInclude, "install")
   try check(try read(noInclude, "pam.d/sudo") == "# sudo\nauth       include        sudo_local\n" + original.split(separator: "\n", maxSplits: 1).last! + "")

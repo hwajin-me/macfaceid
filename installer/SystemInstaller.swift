@@ -187,12 +187,12 @@ enum SystemInstaller {
         return String(data: data, encoding: .utf8)
     }
 
-    /// true when sudo_local or screensaver still names pam_faceid, or cannot be read
-    /// although it exists (unknown content is never treated as clean).
+    /// An unreadable PAM profile is never treated as clean when removing the module.
     static func pamStillReferencesModule(_ paths: InstallerPaths) -> Bool {
-        ["sudo_local", "screensaver"].contains { name in
+        ["sudo", "sudo_local", "screensaver"].contains { name in
             let path = (paths.pamDir as NSString).appendingPathComponent(name)
-            guard FileManager.default.fileExists(atPath: path) else { return false }
+            var info = stat()
+            guard lstat(path, &info) == 0 else { return errno != ENOENT }
             guard let text = read(path) else { return true }
             return PAMConfig.containsFaceIDRule(text)
         }
@@ -368,15 +368,26 @@ enum SystemInstaller {
         }
         func restore() throws {
             let fm = FileManager.default
-            if let bytes {
+            guard let bytes else {
+                if fm.fileExists(atPath: path) { try fm.removeItem(atPath: path) }
+                return
+            }
+            if fm.contents(atPath: path) != bytes {
                 if path.contains("/pam_faceid.so") || path.hasSuffix(".plist") {
                     try bytes.write(to: URL(fileURLWithPath: path), options: .atomic)
                 } else {
                     guard let text = String(data: bytes, encoding: .utf8) else { throw CocoaError(.fileReadCorruptFile) }
                     try SystemInstaller.writeInPlace(text, to: path, mode: 0o644, makeWritable: true)
                 }
-                if let attributes { try fm.setAttributes(attributes.filter { [.posixPermissions, .ownerAccountID, .groupOwnerAccountID].contains($0.key) }, ofItemAtPath: path) }
-            } else if fm.fileExists(atPath: path) { try fm.removeItem(atPath: path) }
+            }
+            if let attributes {
+                let current = try fm.attributesOfItem(atPath: path)
+                let changed = attributes.filter { key, value in
+                    [.posixPermissions, .ownerAccountID, .groupOwnerAccountID].contains(key)
+                        && current[key] as? NSNumber != value as? NSNumber
+                }
+                if !changed.isEmpty { try fm.setAttributes(changed, ofItemAtPath: path) }
+            }
         }
     }
 
@@ -431,12 +442,10 @@ enum SystemInstaller {
 
         let sudoLocal = (paths.pamDir as NSString).appendingPathComponent("sudo_local")
         let previousSudoLocal = read(sudoLocal)
-        do {
-            try writeInPlace(PAMConfig.installSudoLocal(previousSudoLocal), to: sudoLocal, mode: 0o644)
-        } catch {
-            // Never leave a half-written profile behind: put back exactly what was there.
-            if let previousSudoLocal { try? writeInPlace(previousSudoLocal, to: sudoLocal, mode: 0o644) }
-            return report.fail("could not write \(sudoLocal): \(error.localizedDescription)")
+        let updatedSudoLocal = PAMConfig.installSudoLocal(previousSudoLocal)
+        if updatedSudoLocal != previousSudoLocal {
+            do { try writeInPlace(updatedSudoLocal, to: sudoLocal, mode: 0o644) }
+            catch { return report.fail("could not write \(sudoLocal): \(error.localizedDescription)") }
         }
 
         // sudo reads sudo_local only through this include (missing on some 15.x systems).
@@ -480,10 +489,9 @@ enum SystemInstaller {
         guard let updated = PAMConfig.installScreensaverRule(original) else {
             return report.warn("\(pam) has an unexpected layout; left untouched")
         }
-        do { try writeInPlace(updated, to: pam, mode: 0o644) } catch {
-            try? writeInPlace(original, to: pam, mode: 0o644)
-            report.fail("could not write \(pam); restored the original")
-        }
+        guard updated != original else { return }
+        do { try writeInPlace(updated, to: pam, mode: 0o644) }
+        catch { report.fail("could not write \(pam): \(error.localizedDescription)") }
     }
 
     static func uninstallSudo(_ paths: InstallerPaths, report: InstallReport) {
@@ -491,7 +499,7 @@ enum SystemInstaller {
         // is deleted only after every profile that may name it is verified clean.
         var profilesClean = true
         let sudoLocal = (paths.pamDir as NSString).appendingPathComponent("sudo_local")
-        if let text = read(sudoLocal) {
+        if let text = read(sudoLocal), PAMConfig.containsFaceIDRule(text) {
             let cleaned = PAMConfig.uninstallSudoLocal(text)
             if cleaned.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 // Nothing else lived there: macOS ships without sudo_local and its include
@@ -526,13 +534,6 @@ enum SystemInstaller {
                 report.fail("\(screensaver) has an unexpected layout; left untouched")
             }
         }
-        if pamStillReferencesModule(paths) { profilesClean = false }
-        if profilesClean {
-            try? FileManager.default.removeItem(atPath: (paths.moduleDir as NSString).appendingPathComponent("pam_faceid.so"))
-        } else {
-            report.warn("pam_faceid.so kept because a PAM profile still references it")
-        }
-
         let sudo = (paths.pamDir as NSString).appendingPathComponent("sudo")
         if let text = read(sudo), let restored = PAMConfig.restoreTouchID(text, onlyTouchID: false) {
             do { try writeInPlace(restored, to: sudo, mode: 0o444, makeWritable: true) }
@@ -548,6 +549,14 @@ enum SystemInstaller {
                 try? FileManager.default.removeItem(atPath: sudoBackup)
                 report.note("\(sudo) restored as it was before Mugshot")
             } catch { report.warn("could not restore \(sudo); its sudo_local include is harmless") }
+        }
+        if pamStillReferencesModule(paths) { profilesClean = false }
+        guard profilesClean else {
+            return report.fail("PAM removal incomplete; pam_faceid.so kept because a profile may still reference it")
+        }
+        let module = (paths.moduleDir as NSString).appendingPathComponent("pam_faceid.so")
+        if unlink(module) != 0 && errno != ENOENT {
+            return report.fail("could not remove \(module): \(String(cString: strerror(errno)))")
         }
         // The seal stays: lock-screen unlock still verifies against it. Only a full
         // uninstall (finishUninstall, FullUninstaller) removes the state directory.
@@ -934,11 +943,16 @@ enum SystemInstaller {
             return SHA256.hash(data: a) == SHA256.hash(data: b)
         }
         let installedModule = (paths.moduleDir as NSString).appendingPathComponent("pam_faceid.so")
-        let moduleCurrent = !FileManager.default.fileExists(atPath: installedModule)
-            || same(installedModule, paths.resources.appendingPathComponent("pam/pam_faceid.so"))
+        let modulePresent = isRegularFile(installedModule)
+        let moduleRequired = [sudo, sudoLocal, screensaver].contains(where: PAMConfig.containsFaceIDRule)
+        let moduleCurrent = modulePresent
+            ? same(installedModule, paths.resources.appendingPathComponent("pam/pam_faceid.so"))
+            : !moduleRequired
         let pluginBinary = "Contents/MacOS/\(AuthorizationRules.pluginName)"
-        let pluginCurrent = !pluginPresent || same(paths.pluginBundle.appendingPathComponent(pluginBinary).path,
-            paths.resources.appendingPathComponent("authorization/\(AuthorizationRules.pluginName).bundle/\(pluginBinary)"))
+        let pluginCurrent = pluginPresent
+            ? same(paths.pluginBundle.appendingPathComponent(pluginBinary).path,
+                   paths.resources.appendingPathComponent("authorization/\(AuthorizationRules.pluginName).bundle/\(pluginBinary)"))
+            : wrapped.isEmpty
         // Only meaningful when this mugshotctl runs from an app that ships the components.
         let shipsComponents = FileManager.default.fileExists(atPath: paths.resources.appendingPathComponent("pam/pam_faceid.so").path)
         var result: [String: Any] = [
@@ -955,7 +969,11 @@ enum SystemInstaller {
             "authorizationRights": wrapped,
         ]
         // componentsCurrent false: run `sudo mugshotctl install` again (the app offers it).
-        if shipsComponents { result["componentsCurrent"] = moduleCurrent && pluginCurrent }
+        if shipsComponents {
+            result["pamModuleCurrent"] = moduleCurrent
+            result["authorizationPluginCurrent"] = pluginCurrent
+            result["componentsCurrent"] = moduleCurrent && pluginCurrent
+        }
         return result
     }
 }

@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [2.0.1] - 2026-12-23
+
+- Skip writes to unchanged PAM profiles during installation and rollback.
+- Preserve the PAM module when a profile still references it and report incomplete removal.
+- Report PAM and administrator authorization component versions separately and flag missing referenced modules.
+
 ## [2.0.0] - 2026-12-23
 
 - Validate documentation links and screenshot references in CI.
@@ -476,7 +482,8 @@ checks and for adding the deployment-target audit ([#5](https://github.com/Loren
 - The PAM rule is `sufficient`: any failure falls back to the password, no lockout.
 - Face embeddings stay local and never leave the machine.
 
-[Unreleased]: https://github.com/hwajin-me/macfaceid/compare/v2.0.0...HEAD
+[Unreleased]: https://github.com/hwajin-me/macfaceid/compare/v2.0.1...HEAD
+[2.0.1]: https://github.com/hwajin-me/macfaceid/compare/v2.0.0...v2.0.1
 [1.5.3]: https://github.com/hwajin-me/macfaceid/compare/v1.5.2...v2.0.0
 [1.5.2]: https://github.com/hwajin-me/macfaceid/compare/v1.5.1...v1.5.2
 [1.5.1]: https://github.com/hwajin-me/macfaceid/compare/v1.5.0...v1.5.1

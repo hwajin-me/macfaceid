@@ -1569,8 +1569,7 @@ private struct MugshotRowButton: ButtonStyle {
 enum SystemComponents {
     /// True when integrations are installed but `componentsCurrent` is false.
     static func stale() -> Bool {
-        guard Uninstaller.systemIntegrationInstalled,
-              FileManager.default.isExecutableFile(atPath: Paths.mugshotctl) else { return false }
+        guard FileManager.default.isExecutableFile(atPath: Paths.mugshotctl) else { return false }
         let process = Process(), output = Pipe()
         process.executableURL = URL(fileURLWithPath: Paths.mugshotctl)
         process.arguments = ["status", "--json"]

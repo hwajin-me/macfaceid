@@ -110,7 +110,7 @@ case "install", "uninstall":
     if command == "install" {
         let hadIntegration = (SystemInstaller.status(paths)["sudo"] as? Bool == true) || !SystemInstaller.wrappedRights(paths).isEmpty
         if doSudo { SystemInstaller.installSudo(paths, report: report) }
-        if !redirected && (doSudo || doAuthorization || hadIntegration), let user = PackageScripts.consoleUser() {
+        if report.ok && !redirected && (doSudo || doAuthorization || hadIntegration), let user = PackageScripts.consoleUser() {
             let sealReport = InstallReport()
             SystemInstaller.seal(uid: user.uid, threshold: PackageScripts.threshold(user.uid), liveness: PackageScripts.liveness(user.uid), peerRequired: PackageScripts.peerRequired(user.uid), carryOver: true, report: sealReport)
             if !sealReport.ok { report.warn(sealReport.text) }

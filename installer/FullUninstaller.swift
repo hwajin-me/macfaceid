@@ -47,6 +47,7 @@ enum FullUninstaller {
             // Same rule for PAM: keep everything until the profiles are clean.
             return report.fail("a PAM profile still uses Face ID; app and module kept")
         }
+        guard report.ok else { return report.fail("system component removal incomplete; app kept") }
         // No hook left: the safety guard has nothing to protect any more.
         Guard.remove(paths)
 
