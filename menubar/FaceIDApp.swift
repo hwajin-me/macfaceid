@@ -341,6 +341,8 @@ extension AppController: SPUUpdaterDelegate {
         ProfileAutoSync.shared.start()
         refresh()
 
+        // Capture before first-time registration so a manual first launch still offers setup.
+        let wasLoginItem = loginEnabled
         // Auto-inscription au démarrage (une seule fois) : l'app + le daemon se
         // lanceront à l'ouverture de session. Réversible via le menu.
         if #available(macOS 13.0, *) {
@@ -351,12 +353,11 @@ extension AppController: SPUUpdaterDelegate {
             }
         }
 
-        // Ouvrir l'app doit montrer quelque chose. Une app de barre de menus qui se
-        // lance sans rien afficher laisse croire qu'elle n'a pas démarré — sauf quand
-        // c'est macOS qui l'ouvre à l'ouverture de session, où surgir devant
-        // l'utilisateur serait au contraire déplacé. `launchIsDefaultUserInfoKey`
-        // distingue précisément les deux cas.
-        let userLaunched = !loginLaunch && (n.userInfo?[NSApplication.launchIsDefaultUserInfoKey] as? Bool ?? false)
+        // SMAppService may send a default open event without the login marker.
+        // Registered launches stay quiet. Reopen, the menu and explicit setup still work.
+        let userLaunched = !wasLoginItem && !loginLaunch &&
+            !CommandLine.arguments.contains("--resume-from") &&
+            (n.userInfo?[NSApplication.launchIsDefaultUserInfoKey] as? Bool ?? false)
         if CommandLine.arguments.contains("--setup") || (userLaunched && !Status.enrolled) {
             UserDefaults.standard.set(true, forKey: LockScreenSetupFlow.pendingKey)
         }
@@ -674,6 +675,7 @@ extension AppController: SPUUpdaterDelegate {
                                     },
                                     onApply: { [weak self] in self?.restartDaemon() })
             let win = brandedWindow(width: SettingsView.size.width, height: SettingsView.size.height, titled: true)
+            win.isRestorable = false
             win.title = "Mugshot"
             // The full-height layout of macOS 26: the sidebar is a glass panel reaching the top, the
             // page title and the sidebar button sit in the toolbar and content scrolls under it.

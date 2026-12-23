@@ -95,6 +95,7 @@ enum Guard {
         }
         let plist: [String: Any] = [
             "Label": label,
+            "AssociatedBundleIdentifiers": ["us.myong.mugshot"],
             "ProgramArguments": [binaryPath(paths), "guard"],
             "RunAtLoad": true,
             "WatchPaths": [appBundle, paths.moduleDir, paths.pluginDir, paths.pamDir],

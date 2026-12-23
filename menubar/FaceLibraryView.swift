@@ -329,7 +329,8 @@ struct FaceLibraryView: View {
                     options.camera = Settings.shared.cameraIndex
                     options.primaryCameraID = Settings.shared.primaryCameraID
                     options.backupCameraID = Settings.shared.backupCameraID
-                    options.cameraKeepOnAC = Settings.shared.cameraKeepOnAC
+                    options.standby = Settings.shared.standby
+                    options.cameraKeepOnAC = nil
                     options.display = Settings.shared.lockHUDDisplay
                 }
                 guard let data = try? JSONEncoder().encode(options) else { return }
@@ -536,6 +537,7 @@ struct SyncOptions: Codable, Equatable {
     var camera: Int
     var primaryCameraID, backupCameraID: String?
     var cameraKeepOnAC: Bool?
+    var standby: CameraStandby?
     var menuIcon: String?
     let limits: [String: Int]
     let shortcut: LockScreenShortcut
@@ -570,7 +572,7 @@ struct SyncOptions: Codable, Equatable {
         dialog = s.dialogMode; sudo = s.sudoMode; display = s.lockHUDDisplay
         primaryCameraID = s.primaryCameraID
         backupCameraID = s.backupCameraID
-        cameraKeepOnAC = s.cameraKeepOnAC
+        standby = s.standby
         menuIcon = d.string(forKey: "faceid.menuIcon") ?? "default"
         camera = s.cameraIndex; limits = s.limits.dictionary; shortcut = s.lockScreenShortcut
         notchSpeed = d.object(forKey: "faceid.notchSpeed") as? Double ?? 1
@@ -603,6 +605,7 @@ struct SyncOptions: Codable, Equatable {
             && [primaryCameraID, backupCameraID].compactMap { $0 }.allSatisfy {
                 $0.utf8.count <= 512 && !$0.contains(where: \.isNewline)
             }
+            && (standby?.valid ?? true)
             && (-1...1024).contains(camera) && display.utf8.count <= 256
             && SealLimits(limits)?.dictionary == limits && appearance.count == Self.choices.count
             && (notchSpeed.map { $0.isFinite && (0.75...2).contains($0) } ?? true)
@@ -635,7 +638,8 @@ struct SyncOptions: Codable, Equatable {
             s.cameraIndex = camera
             s.primaryCameraID = primaryCameraID
             if let backupCameraID { s.backupCameraID = backupCameraID }
-            if let cameraKeepOnAC { s.cameraKeepOnAC = cameraKeepOnAC }
+            if let standby { s.standby = standby }
+            else if let cameraKeepOnAC { s.standby = CameraStandby(enabled: cameraKeepOnAC) }
             s.lockHUDDisplay = display
         }
         if let notchSpeed { d.set(notchSpeed, forKey: "faceid.notchSpeed") }

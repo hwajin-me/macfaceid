@@ -6,6 +6,13 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [2.0.7] - 2026-12-24
+
+- Find settings from the sidebar using English or Korean search terms.
+- Keep the last camera ready after a scan based on power, charging state, saved places, Mac, camera name or specific device. Existing plugged-in settings keep their original behavior.
+- Start quietly at login. Reopen Mugshot or use the menu bar to show settings.
+- Identify the safety guard and authentication components as part of Mugshot in macOS. Install the signed package to refresh the system components.
+
 ## [2.0.6] - 2026-12-23
 
 - Keep Mugshot first by default and add an option to run an existing pam_reattach rule first.

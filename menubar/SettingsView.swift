@@ -3,6 +3,7 @@
 // C'est ce que voit l'utilisateur quand il ouvre l'app. Elle commence par répondre à la
 // question « est-ce que ça marche ? » et donne accès aux réglages de chaque fonction.
 import SwiftUI
+import AVFoundation
 import Sparkle
 import Carbon.HIToolbox
 
@@ -64,6 +65,7 @@ struct SettingsView: View {
     @State private var componentGeneration = UUID()
     @State private var tokenActive = false
     @State private var page: Page? = .overview
+    @State private var settingsSearch = ""
     @ObservedObject private var sync = PreferenceSync.shared
     // Listé une fois : brancher un iPhone pendant que la fenêtre est ouverte est rare,
     // et ré-interroger AVFoundation à chaque rendu réveillerait le téléphone.
@@ -118,6 +120,90 @@ struct SettingsView: View {
         }
     }
 
+    // Keep destinations aligned with the controls: cameras live under Face › Recognition;
+    // standby/power controls live under General, not Access Conditions.
+    private func searchTerms(for destination: Page) -> String {
+        let keys: [String]
+        let aliases: String
+        switch destination {
+        case .overview:
+            keys = ["settings.overview.status", "settings.version", "set.diagnose", "uninstall.action"]
+            aliases = "overview status diagnostics uninstall 개요 상태 진단 제거"
+        case .general:
+            keys = ["menu.login", "ui.show-dock", "ui.show-menu", "settings.menuIcon",
+                    "camera.keepOnAC.title", "camera.keepOnAC.desc"]
+            aliases = "general startup login dock menu bar camera name device location place power profiles standby always charging battery ac adapter plugged connected 일반 시작 로그인 독 메뉴 막대 카메라 이름 기기 장소 위치 전원 프로필 대기 항상 충전 배터리 전원연결 연결"
+        case .update:
+            keys = ["settings.version", "settings.update"]
+            aliases = "update version automatic updates 업데이트 버전 자동 업데이트"
+        case .face:
+            keys = ["face.tab.faces", "ui.recognition", "face.tab.data", "set.face.setup",
+                    "set.face.append", "set.face.reenroll", "camera.primary", "camera.backup",
+                    "set.behavior.camera", "set.behavior.camera.auto", "face.turn.title",
+                    "face.attention.title", "face.blink.title", "face.gaze.title", "face.history.clear",
+                    "ui.mugshot-wait", "ui.mugshot-lock-limit", "ui.mugshot-timing",
+                    "camera.noBackup", "camera.disconnected"]
+            aliases = "face enrollment library recognition camera primary backup threshold sensitivity model confidence head turn blink gaze history images privacy data timing wait timeout 얼굴 등록 라이브러리 인식 카메라 기본 보조 임계값 민감도 모델 정확도 고개 깜박임 시선 기록 이미지 개인정보 데이터 시간 대기 제한"
+        case .session:
+            keys = ["set.lockscreen.configure", "set.lockscreen.accessibility", "set.lockscreen.hover",
+                    "set.lockscreen.input", "set.lockscreen.triggers"]
+            aliases = "session lock screen unlock password accessibility lid hover keyboard 세션 잠금 화면 해제 암호 손쉬운 사용 덮개 마우스 키보드"
+        case .terminal:
+            keys = ["order.sudo.title", "order.reattach.title", "dialog.admin.title",
+                    "dialog.restoreFocus", "dialog.keychain.title", "autofill.title", "components.section", "components.guard.title", "token.title"]
+            aliases = "terminal sudo touch id administrator prompts keychain autofill pam authorization 터미널 관리자 인증 키체인 자동 완성"
+        case .security:
+            keys = ["token.title", "security.token.idle.title"]
+            aliases = "security smart card token lid password 보안 스마트 카드 토큰 덮개 암호"
+        case .notch:
+            keys = ["ui.preview", "notch.messages", "notch.defaultText"]
+            aliases = "notch motion animation glow color border brightness radius speed icon style success warning error 노치 움직임 애니메이션 발광 색상 테두리 밝기 반경 속도 아이콘 스타일 성공 경고 오류"
+        case .conditions:
+            keys = ["ui.mugshot-profiles", "profiles.automatic", "profiles.include", "profiles.mac",
+                    "cond.wifi", "cond.location", "cond.phone", "ui.mugshot-radius"]
+            aliases = "conditions profiles automatic location place mac device wifi network ssid iphone proximity bluetooth 조건 프로필 자동 장소 위치 기기 와이파이 네트워크 아이폰 근접 블루투스"
+        case .devices:
+            keys = ["ui.icloud-macs"]
+            aliases = "devices icloud mac sync synchronization approval 기기 맥 동기화 승인"
+        }
+        return ([destination.title, aliases] + keys.map { L($0) }).joined(separator: " ")
+    }
+
+    private var searchResults: [Page] {
+        let words = settingsSearch.split(whereSeparator: { $0.isWhitespace })
+        return Page.allCases.filter { destination in
+            let terms = searchTerms(for: destination)
+            return words.allSatisfy { terms.localizedStandardContains(String($0)) }
+        }
+    }
+
+    private var isSearching: Bool {
+        !settingsSearch.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private func openSearchResult(_ destination: Page) {
+        if destination == .face {
+            let recognitionTerms = ["camera", "카메라", L("camera.primary"), L("camera.backup"), L("ui.recognition"),
+                                    "recognition", "threshold", "sensitivity", "임계값", "민감도", "model", "모델", "인식",
+                                    "timing", "wait", "timeout", "시간", "대기", "제한"]
+            let securityTerms = ["head", "turn", "blink", "gaze", "attention", "고개", "깜박임", "시선",
+                                 L("face.turn.title"), L("face.attention.title"), L("face.blink.title"), L("face.gaze.title")]
+            let dataTerms = ["data", "history", "images", "privacy", "데이터", "기록", "이미지", "개인정보",
+                             L("face.tab.data"), L("face.history.clear")]
+            if recognitionTerms.contains(where: { settingsSearch.localizedStandardContains($0) }) {
+                faceSection = .recognition
+            } else if securityTerms.contains(where: { settingsSearch.localizedStandardContains($0) }) {
+                faceSection = .security
+            } else if dataTerms.contains(where: { settingsSearch.localizedStandardContains($0) }) {
+                faceSection = .data
+            } else {
+                faceSection = .faces
+            }
+        }
+        page = destination
+        settingsSearch = ""
+    }
+
     private func links(_ pages: [Page]) -> some View {
         ForEach(pages, id: \.self) { item in
             Label { Text(item.title) } icon: { SidebarTile(symbol: item.symbol, color: item.color) }
@@ -135,12 +221,52 @@ struct SettingsView: View {
 
     var body: some View {
         NavigationSplitView {
-            List(selection: $page) {
-                links([.overview, .face])
-                Section(L("ui.authentication")) { links([.session, .terminal, .security, .conditions]) }
-                Section(L("ui.settings")) { links([.general, .notch, .devices, .update]) }
+            VStack(spacing: 0) {
+                HStack {
+                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                    TextField(L("settings.search.placeholder"),
+                              text: $settingsSearch)
+                        .textFieldStyle(.plain)
+                        .onSubmit {
+                            if isSearching, let first = searchResults.first { openSearchResult(first) }
+                        }
+                    if !settingsSearch.isEmpty {
+                        Button { settingsSearch = "" } label: {
+                            Image(systemName: "xmark.circle.fill")
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(L("settings.search.clear"))
+                    }
+                }
+                .padding(10)
+                List(selection: $page) {
+                    if isSearching {
+                        if searchResults.isEmpty {
+                            Text(L("settings.search.empty"))
+                                .foregroundStyle(.secondary)
+                                .accessibilityAddTraits(.isStaticText)
+                        } else {
+                            ForEach(searchResults, id: \.self) { destination in
+                                Button { openSearchResult(destination) } label: {
+                                    Label {
+                                        Text(destination.title)
+                                    } icon: {
+                                        SidebarTile(symbol: destination.symbol, color: destination.color)
+                                    }
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    } else {
+                        links([.overview, .face])
+                        Section(L("ui.authentication")) { links([.session, .terminal, .security, .conditions]) }
+                        Section(L("ui.settings")) { links([.general, .notch, .devices, .update]) }
+                    }
+                }
+                .listStyle(.sidebar)
             }
-            .listStyle(.sidebar)
             .navigationSplitViewColumnWidth(min: 200, ideal: 220, max: 280)
         } detail: {
             detailPage(page ?? .overview).id(page)
@@ -1167,9 +1293,7 @@ struct SettingsView: View {
     }
 
     private var cameraStandbyToggle: some View {
-        Toggle(isOn: $settings.cameraKeepOnAC.onChange(applyDaemon)) {
-            SettingLabel(title: L("camera.keepOnAC.title"), detail: L("camera.keepOnAC.desc"))
-        }
+        StandbyOptions()
     }
 
     @ViewBuilder private var generalPage: some View {
@@ -1769,5 +1893,70 @@ private struct UpdateControls: View {
                 automaticChecks = controller.updater.automaticallyChecksForUpdates
                 automaticDownloads = controller.updater.automaticallyDownloadsUpdates
             }
+    }
+}
+
+private struct StandbyOptions: View {
+    @ObservedObject private var settings = Settings.shared
+    @ObservedObject private var monitor = RecognitionEnvironment.shared
+    @State private var devices = Cameras.fixedDevices()
+
+    var body: some View {
+        Toggle(isOn: $settings.standby.enabled) {
+            SettingLabel(title: L("camera.keepOnAC.title"), detail: L("camera.keepOnAC.desc"))
+        }
+        if settings.standby.enabled {
+            ForEach($settings.standby.rules) { $rule in
+                DisclosureGroup {
+                    Picker(L("standby.power"), selection: $rule.filter.power) {
+                        ForEach(CameraStandby.Power.allCases, id: \.self) { Text(L("standby." + $0.rawValue)).tag($0) }
+                    }
+                    Picker(L("set.behavior.camera"), selection: $rule.filter.target) {
+                        ForEach(CameraStandby.Target.allCases, id: \.self) { Text(L("standby." + $0.rawValue)).tag($0) }
+                    }
+                    if rule.filter.target == .device {
+                        Picker(L("standby.device"), selection: $rule.filter.deviceID) {
+                            Text(L("standby.choose")).tag("")
+                            if !rule.filter.deviceID.isEmpty && !devices.contains(where: { $0.uniqueID == rule.filter.deviceID }) {
+                                Text(L("camera.disconnected")).tag(rule.filter.deviceID)
+                            }
+                            ForEach(devices, id: \.uniqueID) { device in
+                                Text(device.localizedName + " · " + String(device.uniqueID.suffix(6))).tag(device.uniqueID)
+                            }
+                        }.onAppear { devices = Cameras.fixedDevices() }
+                    } else if rule.filter.target == .name {
+                        TextField(L("standby.name"), text: Binding(
+                            get: { rule.filter.name }, set: { rule.filter.name = String($0.prefix(128)) }
+                        ))
+                    }
+                    Picker(L("cond.location"), selection: $rule.place) {
+                        Text(L("standby.everywhere")).tag(UUID?.none)
+                        if let id = rule.place, !monitor.standbyPlaces.contains(where: { $0.id == id }) {
+                            Text(L("standby.missing")).tag(Optional(id))
+                        }
+                        ForEach(monitor.standbyPlaces) { Text($0.name).tag(Optional($0.id)) }
+                    }
+                    if monitor.standbyPlaces.isEmpty { Text(L("standby.places")).font(.caption).foregroundStyle(.secondary) }
+                    Picker("Mac", selection: $rule.mac) {
+                        Text(L("standby.allMacs")).tag(UUID?.none)
+                        Text(L("profiles.thisMac")).tag(Optional(monitor.macID))
+                        ForEach(otherMacs(rule), id: \.self) { Text($0.uuidString).tag(Optional($0)) }
+                    }
+                    Button(L("ui.mugshot-remove"), role: .destructive) {
+                        settings.standby.rules.removeAll { $0.id == rule.id }
+                    }
+                } label: {
+                    Text(L("standby." + rule.filter.power.rawValue) + " · " + L("standby." + rule.filter.target.rawValue))
+                }
+            }
+            Button(L("standby.add")) { settings.standby.rules.append(.init()) }
+                .disabled(settings.standby.rules.count >= CameraStandby.limit)
+            Text(L("standby.help")).font(.caption).foregroundStyle(.secondary)
+        }
+    }
+
+    private func otherMacs(_ rule: CameraStandby.Rule) -> [UUID] {
+        let ids = monitor.configuration.profiles.flatMap { $0.rules.macIDs ?? [] } + [rule.mac].compactMap { $0 }
+        return Set(ids).subtracting([monitor.macID]).sorted { $0.uuidString < $1.uuidString }
     }
 }

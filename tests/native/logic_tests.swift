@@ -10,6 +10,37 @@ import Foundation
             print("\(condition ? "PASS" : "FAIL") \(name)")
             if !condition { failures += 1 }
         }
+        do {
+            let mac = UUID(), place = UUID()
+            var policy = CameraStandby()
+            check(policy.filters(mac: mac, places: []).isEmpty, "standby defaults off")
+            policy.enabled = true
+            var rule = CameraStandby.Rule(mac: mac, place: place)
+            policy.rules = [rule]
+            check(policy.filters(mac: mac, places: []).isEmpty &&
+                  policy.filters(mac: UUID(), places: [place]).isEmpty &&
+                  policy.filters(mac: mac, places: [place]).count == 1, "standby requires Mac and fresh place")
+            func matches(_ ac: Bool?, _ charging: Bool = false, builtIn: Bool = true) -> Bool {
+                rule.filter.matches(builtIn: builtIn, id: "cam", label: "Studio Camera", external: ac, charging: charging)
+            }
+            check(matches(true) && !matches(false) && !matches(nil) && !matches(true, builtIn: false), "legacy built-in AC")
+            rule.filter.power = .charging
+            check(matches(true, true) && !matches(true) && !matches(false, true), "charging excludes plugged idle")
+            rule.filter.power = .battery
+            check(matches(false) && !matches(nil) && !matches(true), "battery excludes unknown")
+            rule.filter.power = .always
+            rule.filter.target = .name
+            check(!matches(nil), "blank names fail closed")
+            rule.filter.name = "studio"
+            check(matches(nil, builtIn: false), "name match independent of power")
+            rule.filter.target = .device
+            check(!matches(true), "missing device fails closed")
+            rule.filter.deviceID = "cam"
+            check(matches(false), "exact camera")
+            policy.rules.append(.init(filter: rule.filter))
+            let copy = try JSONDecoder().decode(CameraStandby.self, from: JSONEncoder().encode(policy))
+            check(copy == policy && copy.filters(mac: mac, places: []).count == 1, "standby rule alternatives and round trip")
+        }
         // Even a correctly signed pairing proof must never authorize the daemon.
         let requester = Curve25519.Signing.PrivateKey(), approver = Curve25519.Signing.PrivateKey()
         let nonce = Data(repeating: 1, count: 32), salt = Data(repeating: 2, count: 32)

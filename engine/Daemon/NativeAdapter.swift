@@ -103,7 +103,7 @@ final class NativeDaemonCapture: DaemonCapture {
     func close() {
         guard !closed else { return }
         closed = true
-        camera.park(keepOnPower: Config.flag("FACEID_CAMERA_KEEP_ON_AC", false))
+        camera.park()
     }
 }
 

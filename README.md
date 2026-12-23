@@ -45,7 +45,7 @@ FileVault, first login after restart, SSH sudo, browsers, and third-party passwo
 
 ## Settings
 
-- **Camera** lets each Mac select a primary and backup camera. The optional AC-power setting keeps a running camera ready for the next scan without retaining idle frames.
+- **Camera** lets each Mac select a primary and backup camera. Standby rules keep the last camera ready after a scan. Match a saved place, Mac, camera name or device, and power state. All conditions within one rule must match. Any matching rule is enough. Idle frames are discarded.
 - **Security** includes optional quick recognition after a successful scan. It requires three fresh matching frames within the configured window. Security also controls the head-turn challenge, attention checks, and pauses after failed recognition.
 - **Access Conditions** lets you limit recognition to configured environments. Missing required readings pause recognition.
 - **Notch & Motion** offers icon styles, animation speed, state-specific labels and messages, and a preview.
@@ -61,11 +61,11 @@ Open **Notch & Motion** and choose an icon, display size, animation style, and s
 
 ## Setup guide
 
-**General** contains launch at login, Dock and menu bar visibility, and menu bar icon. **Updates** lets you check manually or enable automatic checks and installation.
+Search settings in the sidebar. With launch at login enabled, Mugshot starts quietly. Use the menu bar or reopen the app to show settings. **General** contains launch at login, Dock and menu bar visibility, and menu bar icon. **Updates** lets you check manually or enable automatic checks and installation.
 
 | Goal | Where to configure it |
 | --- | --- |
-| Select a camera | In **Face**, choose a primary camera and an optional backup. The backup is tried when the primary cannot start or deliver a first frame. Enable AC camera reuse only if you want the session to stay running between scans while plugged in. |
+| Select a camera | In **Face**, choose a primary camera and an optional backup. The backup is tried when the primary cannot start or deliver a first frame. Use **General** to set when the camera stays on. Charging excludes a full battery on AC power. |
 | Configure recognition | In **Face › Security**, choose head-turn, attention, blink, and gaze checks. Quick recognition requires three fresh matching frames and a recent successful match within the configured window. |
 | Use a smart card | In **Terminal & Prompts**, pair Mugshot's smart card. If macOS offers the paired card in a supported dialog, select it and follow the PIN prompt. macOS controls card availability, prompt focus, and submission. |
 | Restore another Mac | In **iCloud & Macs**, create an encrypted face/profile backup. On the destination Mac, select the backup, enter the same passphrase, and confirm the restore. Camera and display settings are device-specific. |

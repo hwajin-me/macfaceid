@@ -614,17 +614,17 @@
       "zh-Hans": "需要已存储的登录密码（设置锁定屏幕）和辅助功能权限。"
     },
     "components.section": {
-      "de": "Systemkomponenten",
-      "en": "System Components",
-      "es": "Componentes del sistema",
-      "fr": "Composants système",
-      "it": "Componenti di sistema",
-      "ja": "システムコンポーネント",
-      "ko": "시스템 구성 요소",
-      "nl": "Systeemonderdelen",
-      "pt-BR": "Componentes do sistema",
-      "ru": "Системные компоненты",
-      "zh-Hans": "系统组件"
+      "de": "Mugshot Systemkomponenten",
+      "en": "Mugshot System Components",
+      "es": "Mugshot Componentes del sistema",
+      "fr": "Mugshot Composants système",
+      "it": "Mugshot Componenti di sistema",
+      "ja": "Mugshot システムコンポーネント",
+      "ko": "Mugshot 시스템 구성 요소",
+      "nl": "Mugshot Systeemonderdelen",
+      "pt-BR": "Mugshot Componentes do sistema",
+      "ru": "Mugshot Системные компоненты",
+      "zh-Hans": "Mugshot 系统组件"
     },
     "components.section.footer": {
       "de": "Installieren erfordert eine Administratorbestätigung. Entfernen stellt die ursprünglichen macOS-Abfragen wieder her (Touch ID und Passwort).",
@@ -692,17 +692,17 @@
       "zh-Hans": "授权插件：系统设置、安装器、访达等。"
     },
     "token.title": {
-      "de": "Face ID als Smartcard",
-      "en": "Face ID as a smart card",
-      "es": "Face ID como tarjeta inteligente",
-      "fr": "Face ID comme carte à puce",
-      "it": "Face ID come smart card",
-      "ja": "Face ID をスマートカードとして使用",
-      "ko": "스마트카드로 Face ID 사용",
-      "nl": "Face ID als smartcard",
-      "pt-BR": "Face ID como cartão inteligente",
-      "ru": "Face ID как смарт-карта",
-      "zh-Hans": "将 Face ID 用作智能卡"
+      "de": "Mugshot Face ID als Smartcard",
+      "en": "Mugshot Face ID smart card",
+      "es": "Mugshot Face ID como tarjeta inteligente",
+      "fr": "Mugshot Face ID comme carte à puce",
+      "it": "Mugshot Face ID come smart card",
+      "ja": "Mugshot Face ID をスマートカードとして使用",
+      "ko": "Mugshot Face ID 스마트카드",
+      "nl": "Mugshot Face ID als smartcard",
+      "pt-BR": "Mugshot Face ID como cartão inteligente",
+      "ru": "Mugshot Face ID как смарт-карта",
+      "zh-Hans": "Mugshot 将 Face ID 用作智能卡"
     },
     "token.desc": {
       "de": "Apples eigene sudo- und Administratorabfragen fragen dann nach einer PIN: leer lassen für Face ID oder das Anmeldepasswort eingeben. Mugshot tippt nichts für Sie ein.",
@@ -718,17 +718,17 @@
       "zh-Hans": "Apple 自带的 sudo 和管理员提示会要求输入 PIN：留空即使用 Face ID，也可以输入登录密码。Mugshot 不会代您输入任何内容。"
     },
     "components.guard.title": {
-      "de": "Sicherheitswächter",
-      "en": "Safety guard",
-      "es": "Guardián de seguridad",
-      "fr": "Garde de sécurité",
-      "it": "Guardia di sicurezza",
-      "ja": "セーフティガード",
-      "ko": "안전 장치",
-      "nl": "Veiligheidswachter",
-      "pt-BR": "Guarda de segurança",
-      "ru": "Защитный модуль",
-      "zh-Hans": "安全守护"
+      "de": "Mugshot Sicherheitswächter",
+      "en": "Mugshot Safety guard",
+      "es": "Mugshot Guardián de seguridad",
+      "fr": "Mugshot Garde de sécurité",
+      "it": "Mugshot Guardia di sicurezza",
+      "ja": "Mugshot セーフティガード",
+      "ko": "Mugshot 안전 장치",
+      "nl": "Mugshot Veiligheidswachter",
+      "pt-BR": "Mugshot Guarda de segurança",
+      "ru": "Mugshot Защитный модуль",
+      "zh-Hans": "Mugshot 安全守护"
     },
     "components.guard.desc": {
       "de": "Stellt die macOS-Abfragen wieder her, wenn eine Komponente fehlt oder beschädigt ist. Wird automatisch installiert und entfernt.",
@@ -3111,12 +3111,88 @@
       "ko": "다른 Mac"
     },
     "camera.keepOnAC.title": {
-      "en": "Always keep the camera on while plugged in",
-      "ko": "전원 연결 중 카메라 항상 켜 두기"
+      "en": "Keep the camera ready after a scan",
+      "ko": "스캔 후 카메라 대기 유지"
     },
     "camera.keepOnAC.desc": {
-      "en": "After a scan, keep the built-in camera and its light on to start the next scan faster. Idle frames are discarded. The camera is released when another app uses it.",
-      "ko": "다음 인증을 빠르게 시작하도록 첫 스캔 이후 내장 카메라와 표시등을 켜 둡니다. 대기 중에는 프레임을 버리고 다른 앱이 카메라를 사용하면 해제합니다."
+      "en": "Keep the camera and its light on for faster scans. Idle frames are discarded. Other apps take priority.",
+      "ko": "다음 스캔을 위해 카메라와 표시등을 켜 둡니다. 대기 중 프레임은 버리며 다른 앱이 사용하면 해제합니다."
+    },
+    "settings.search.placeholder": {
+      "en": "Search Settings",
+      "ko": "설정 검색"
+    },
+    "settings.search.empty": {
+      "en": "No matching settings",
+      "ko": "일치하는 설정이 없습니다"
+    },
+    "settings.search.clear": {
+      "en": "Clear Search",
+      "ko": "검색 지우기"
+    },
+    "standby.power": {
+      "en": "Power",
+      "ko": "전원"
+    },
+    "standby.external": {
+      "en": "Plugged in",
+      "ko": "전원 연결 중"
+    },
+    "standby.charging": {
+      "en": "Charging",
+      "ko": "충전 중"
+    },
+    "standby.battery": {
+      "en": "On battery",
+      "ko": "배터리 사용 중"
+    },
+    "standby.always": {
+      "en": "Always",
+      "ko": "항상"
+    },
+    "standby.builtIn": {
+      "en": "Built-in camera",
+      "ko": "내장 카메라"
+    },
+    "standby.device": {
+      "en": "Specific camera",
+      "ko": "특정 카메라"
+    },
+    "standby.name": {
+      "en": "Camera name contains",
+      "ko": "카메라 이름에 포함된 글자"
+    },
+    "standby.any": {
+      "en": "Any built-in or wired camera",
+      "ko": "모든 내장 및 유선 카메라"
+    },
+    "standby.choose": {
+      "en": "Choose a camera",
+      "ko": "카메라 선택"
+    },
+    "standby.everywhere": {
+      "en": "Any location",
+      "ko": "모든 장소"
+    },
+    "standby.missing": {
+      "en": "Location unavailable",
+      "ko": "사용할 수 없는 장소"
+    },
+    "standby.places": {
+      "en": "Add locations in Access Conditions.",
+      "ko": "접근 조건에서 장소를 추가하세요."
+    },
+    "standby.allMacs": {
+      "en": "Any Mac",
+      "ko": "모든 Mac"
+    },
+    "standby.add": {
+      "en": "Add a rule",
+      "ko": "규칙 추가"
+    },
+    "standby.help": {
+      "en": "All conditions in a rule must match. Any matching rule keeps the last used camera ready. No match turns it off. Continuity cameras are excluded.",
+      "ko": "한 규칙의 모든 조건이 맞으면 마지막으로 사용한 카메라가 대기합니다. 일치하는 규칙이 없으면 꺼집니다. 연속성 카메라는 제외됩니다."
     },
     "set.behavior.camera": {
       "de": "Kamera",

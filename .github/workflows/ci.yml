@@ -86,7 +86,7 @@ jobs:
             menubar/LockScreenTriggerPolicy.swift menubar/LockScreenDisplaysView.swift helpers/FusionDisplay.swift \
             menubar/LockScreenSetup.swift \
             menubar/LegacyAgentMigration.swift \
-            helpertool/HelperProtocol.swift menubar/RecognitionPolicy.swift menubar/RecognitionEnvironment.swift \
+            helpertool/HelperProtocol.swift engine/Core/CameraStandby.swift menubar/RecognitionPolicy.swift menubar/RecognitionEnvironment.swift \
             menubar/PreferenceSync.swift menubar/PeerProof.swift menubar/PeerApproval.swift menubar/FaceIDApp.swift \
             -framework AppKit -framework SwiftUI \
             -framework AVFoundation -framework ServiceManagement -framework Security \

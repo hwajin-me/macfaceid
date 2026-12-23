@@ -293,10 +293,11 @@ final class Settings: ObservableObject {
         didSet { d.set(try? JSONEncoder().encode(lockScreenShortcut), forKey: "faceid.lockScreenShortcut") }
     }
     @Published var lockHUDDisplay: String { didSet { d.set(lockHUDDisplay, forKey: "faceid.lockHUDDisplay") } }
-    /// Index de la caméra, ou -1 pour laisser le moteur choisir (il évite alors
-    /// l'iPhone appairé, que macOS expose comme caméra et place parfois en premier).
-    @Published var cameraKeepOnAC = UserDefaults.standard.bool(forKey: "faceid.cameraKeepOnAC") {
-        didSet { d.set(cameraKeepOnAC, forKey: "faceid.cameraKeepOnAC") }
+    @Published var standby = CameraStandby.load() {
+        didSet {
+            d.set(try? JSONEncoder().encode(standby), forKey: "faceid.cameraStandby")
+            RecognitionEnvironment.shared.standbyChanged()
+        }
     }
     @Published var backupCameraID = UserDefaults.standard.string(forKey: "faceid.backupCameraID") ?? "" {
         didSet { d.set(backupCameraID, forKey: "faceid.backupCameraID") }
@@ -357,7 +358,7 @@ final class Settings: ObservableObject {
                  "FACEID_ADAPTIVE": adaptive ? "1" : "0",
                  "FACEID_HISTORY": history ? "1" : "0",
                  "FACEID_PARALLAX": parallax ? "1" : "0",
-                 "FACEID_CAMERA_KEEP_ON_AC": cameraKeepOnAC ? "1" : "0",
+                 "FACEID_CAMERA_STANDBY": RecognitionEnvironment.shared.standbyValue,
                  "FACEID_HUD": hud ? "1" : "0",
                  FusionDisplay.preferenceKey: lockHUDDisplay]
         if let primaryCameraID, !primaryCameraID.isEmpty { e["FACEID_CAMERA_ID"] = primaryCameraID }

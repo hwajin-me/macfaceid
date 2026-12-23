@@ -32,10 +32,34 @@ final class Camera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
     private static let idleLock = NSLock()
     private static var idle: (key: String, camera: Camera)?
     private static var powerMonitor: DispatchSourceTimer?
-    private static var onExternalPower: Bool {
-        guard let info = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
-              let power = IOPSGetProvidingPowerSourceType(info)?.takeUnretainedValue() else { return false }
-        return power as String == kIOPSACPowerValue
+    private static let filters: [CameraStandby.Filter] = {
+        guard let raw = ProcessInfo.processInfo.environment["FACEID_CAMERA_STANDBY"],
+              let data = Data(base64Encoded: raw) else { return [] }
+        return (try? JSONDecoder().decode([CameraStandby.Filter].self, from: data)) ?? []
+    }()
+
+    private var shouldStayOn: Bool {
+        guard !Self.filters.isEmpty, !isVirtual, device.deviceType != .continuityCamera,
+              !device.modelID.contains("iPhone"), !device.modelID.contains("iPad") else { return false }
+        var external: Bool?
+        var charging = false
+        if let info = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
+           let power = IOPSGetProvidingPowerSourceType(info)?.takeUnretainedValue() {
+            if power as String == kIOPSACPowerValue { external = true }
+            if power as String == kIOPSBatteryPowerValue { external = false }
+            if external == true, Self.filters.contains(where: { $0.power == .charging }),
+               let sources = IOPSCopyPowerSourcesList(info)?.takeRetainedValue() as? [CFTypeRef] {
+                charging = sources.contains { source in
+                    guard let details = IOPSGetPowerSourceDescription(info, source)?.takeUnretainedValue() as? [String: Any],
+                          details[kIOPSTypeKey] as? String == kIOPSInternalBatteryType else { return false }
+                    return details[kIOPSIsChargingKey] as? Bool == true
+                }
+            }
+        }
+        return Self.filters.contains {
+            $0.matches(builtIn: device.deviceType == .builtInWideAngleCamera, id: device.uniqueID,
+                       label: device.localizedName, external: external, charging: charging)
+        }
     }
 
     /// A camera for one scan: the idle one when it is the same choice and still there.
@@ -50,7 +74,7 @@ final class Camera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
             return idle.camera
         }
         if let kept {
-            if kept.session.isRunning && (!onExternalPower || !kept.recentlyDelivered) { kept.stop() }
+            if kept.session.isRunning && (!kept.shouldStayOn || !kept.recentlyDelivered) { kept.stop() }
             kept.reusedRunningSession = kept.session.isRunning
             kept.condition.withLock { (kept.latest, kept.closed, kept.acceptingFrames) = (nil, false, true) }
             return kept
@@ -73,12 +97,11 @@ final class Camera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
         let last = condition.withLock { delivered }
         return ProcessInfo.processInfo.systemUptime - last < 0.5
     }
-    /// Keeps a healthy configured session. Optionally leave the built-in camera running on AC.
-    func park(keepOnPower: Bool = false) {
+    /// Keeps a healthy configured session. Only a matching rule can keep the last used device running.
+    func park() {
         let healthy = session.isRunning && recentlyDelivered
         guard healthy, let key else { stop(); return }
-        let keepRunning = keepOnPower && device.deviceType == .builtInWideAngleCamera
-            && Self.onExternalPower && !device.isInUseByAnotherApplication
+        let keepRunning = shouldStayOn && !device.isInUseByAnotherApplication
         if !keepRunning { stop() }
         condition.withLock { (latest, acceptingFrames) = (nil, false) }
         Self.idleLock.withLock {
@@ -92,7 +115,7 @@ final class Camera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
                 // reports it running after delivery has stalled.
                 Self.idleLock.withLock {
                     guard Self.idle?.camera === self, Self.powerMonitor != nil else { return }
-                    guard !Self.onExternalPower || !self.device.isConnected || self.device.isSuspended
+                    guard !self.shouldStayOn || !self.device.isConnected || self.device.isSuspended
                         || self.device.isInUseByAnotherApplication || !self.recentlyDelivered else { return }
                     // Finish stopping before a new scan can reopen this device.
                     self.stop()

@@ -47,7 +47,7 @@ swiftc -O -swift-version 5 -target "$MUGSHOT_SWIFT_TARGET" -o "$APP/Contents/Mac
   menubar/HelperManager.swift menubar/LoginPasswordStore.swift menubar/LockScreenUnlockCoordinator.swift menubar/DialogSignals.swift menubar/EngineRequest.swift engine/Core/EngineLocation.swift menubar/SecurityDialogFace.swift menubar/LockScreenSetup.swift \
   menubar/LockScreenTriggerPolicy.swift menubar/LockScreenDisplaysView.swift helpers/FusionDisplay.swift \
   menubar/LegacyAgentMigration.swift \
-  helpertool/HelperProtocol.swift menubar/RecognitionPolicy.swift menubar/RecognitionEnvironment.swift menubar/PreferenceSync.swift menubar/PeerProof.swift menubar/PeerApproval.swift menubar/FaceIDApp.swift \
+  helpertool/HelperProtocol.swift engine/Core/CameraStandby.swift menubar/RecognitionPolicy.swift menubar/RecognitionEnvironment.swift menubar/PreferenceSync.swift menubar/PeerProof.swift menubar/PeerApproval.swift menubar/FaceIDApp.swift \
   -framework AppKit -framework SwiftUI -framework AVFoundation -framework ServiceManagement -framework Security \
   -framework ApplicationServices -framework OpenDirectory \
   -F "$HERE/vendor/sparkle" -framework Sparkle \

@@ -25,7 +25,7 @@ final class RecognitionEnvironment: NSObject, ObservableObject, CLLocationManage
             let previousRules = oldValue.activeIndex.map { oldValue.profiles[$0].rules }
             if !persistenceFailed, oldValue.automaticSelection == configuration.automaticSelection,
                oldValue.selectedID == configuration.selectedID, previousRules == rules,
-               !automatic { return }
+               !automatic, !Settings.shared.standby.enabled { return }
             if !automatic || oldValue.automaticSelection != configuration.automaticSelection {
                 invalidatePhoneSample()
             }
@@ -206,8 +206,25 @@ final class RecognitionEnvironment: NSObject, ObservableObject, CLLocationManage
     }
 
     private var started = false
+    var standbyPlaces: [RecognitionLocation] {
+        var seen = Set<UUID>()
+        return configuration.profiles.flatMap { $0.rules.places }.filter { $0.isValid && seen.insert($0.id).inserted }
+    }
+    private(set) var standbyValue = ""
+    func standbyChanged() {
+        guard started else { return }
+        configureLocation()
+        evaluate()
+        updateTimer()
+    }
+
     private var monitoredRules: [RecognitionRules] {
-        automatic ? configuration.candidates.map(\.rules) : [rules].filter(\.enabled)
+        var result = automatic ? configuration.candidates.map(\.rules) : [rules].filter(\.enabled)
+        let policy = Settings.shared.standby
+        if policy.enabled, policy.rules.contains(where: { $0.place != nil }) {
+            result.append(RecognitionRules(location: true, locations: standbyPlaces))
+        }
+        return result
     }
     /// Polls only while there is a rule to poll for.
     private func updateTimer() {
@@ -297,6 +314,19 @@ final class RecognitionEnvironment: NSObject, ObservableObject, CLLocationManage
                     latitude: place.latitude, longitude: place.longitude)) + fix.horizontalAccuracy
             }
             return values
+        }
+        let placeRule = RecognitionRules(location: true, locations: standbyPlaces)
+        let current = distances(placeRule)
+        let inside = Set(placeRule.places.filter { (current[$0.id] ?? .infinity) <= $0.radius }.map(\.id))
+        let filters = Settings.shared.standby.filters(mac: macID, places: inside)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        let value = (try? encoder.encode(filters).base64EncodedString()) ?? ""
+        if value != standbyValue {
+            standbyValue = value
+            if started {
+                DispatchQueue.main.async { (NSApp.delegate as? AppController)?.restartDaemonIfChanged() }
+            }
         }
         let phones = Set(watched.filter(\.phone).flatMap(\.phones))
         if watched.contains(where: { $0.phone }) { refreshPhones(phones) }
