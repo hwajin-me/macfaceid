@@ -591,7 +591,7 @@ enum PeerSigningKey {
         let host = try check(c)
         guard Self.serviceName(peer.base64EncodedString()) == requestedAddress, destination == requestedAddress else { throw Failure.unavailable }
         let nonce = PeerProof.boundNonce(random, salt: Data(hello.prefix(32)))
-        let packet = try PeerProof.request(nonce, to: peer, from: key, purpose: purpose, name: Host.current().localizedName ?? "Mac")
+        let packet = try PeerProof.request(nonce, to: peer, from: key, purpose: purpose)
         showPanel(String(format: L("ui.peer-code"), Self.label(purpose), host, PeerProof.code(packet)))
         try await send(packet, c)
         let signature = try await receive(PeerProof.responseSize, c)

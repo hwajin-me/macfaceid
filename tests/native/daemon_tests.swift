@@ -585,6 +585,13 @@ private final class PromptHUD: DaemonHUDSession {
             check(reply == "FAIL" && dismissed.finished == "QUIT", "external completion silently dismisses " + command)
         }
         check(Daemon(dependencies: peerDeps).handle("VERIFY", euid: getuid()) == "OK", "non-privileged VERIFY skips peer")
+        if ProcessInfo.processInfo.environment["FACEID_TEST_HOME"] != nil {
+            let log = try String(contentsOf: Config.paths.log, encoding: .utf8)
+            check(log.contains("verify -> OK") && log.contains("verify -> FAIL"), "diagnostic outcomes")
+            for field in ["score=", "best=", "system.preferences", "euid=", Config.paths.home.path] {
+                check(!log.contains(field), "daemon log excludes private fields")
+            }
+        }
         print("daemon_tests OK")
     }
 }

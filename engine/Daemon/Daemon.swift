@@ -174,7 +174,7 @@ final class Daemon {
     init(dependencies: DaemonDependencies) { self.dependencies = dependencies }
     func handle(_ command: String, euid: uid_t, clientFD: Int32? = nil, disconnected: @escaping () -> Bool = { false }) -> String {
         guard euid == 0 || euid == getuid() else {
-            Log.log("connexion refusée (euid=\(euid))")
+            Log.log("connexion refusée")
             return "ERR forbidden"
         }
         let parts = command.split(separator: " ", maxSplits: 1).map(String.init)
@@ -197,7 +197,7 @@ final class Daemon {
         if verb == "VERIFY_AUTHZ" && euid == 0 && parts.count > 1,
             case let right = parts[1].components(separatedBy: "\t")[0], dependencies.alreadyAuthorized(right)
         {
-            Log.log("authorization: already authenticated, no scan (\(right))")
+            Log.log("authorization: already authenticated, no scan")
             return "FAIL already-authorized"
         }
         if verb == "VERIFY_AUTHZ" && euid == 0 && dependencies.dialogFace() {
@@ -258,15 +258,10 @@ final class Daemon {
         var resultReason = "no-scan"
         var resultOK = false
         defer {
-            let prefix = verb == "VERIFY_AUTHZ" ? "[authorization] " : verb == "VERIFY_DIALOG" ? "[dialog \(dialogKind)] " : ""
-            Log.log("verify -> \(resultOK ? "OK" : "FAIL") (\(prefix)\(resultReason))")
             let entry = ScanRecord(verb: verb, dialog: verb == "VERIFY_DIALOG" ? dialogKind : nil, ok: resultOK,
                                    reason: resultReason, seconds: dependencies.now() - asked)
+            Log.log("verify -> \(resultOK ? "OK" : "FAIL") (\(entry.outcome))")
             dependencies.afterAnswer { [dependencies] in dependencies.record(entry) }
-        }
-        if verb == "VERIFY_AUTHZ" {
-            Log.log(
-                "authorization right: \(parts.count > 1 ? parts[1].components(separatedBy: "\t")[0] : "")")
         }
         // Face ID replaces the password or Touch ID step, it never adds one: no chooser. The scan
         // starts at once with the HUD; any miss, cancel or timeout answers FAIL and macOS goes on

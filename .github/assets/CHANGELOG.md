@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [2.0.4] - 2026-12-23
+
+- Omit computer names from peer approval requests.
+- Remove personal paths, camera names, authorization details and face scores from new daemon logs.
+- Keep raw logs out of diagnostic summaries and request a short description in bug reports.
+
 ## [2.0.3] - 2026-12-23
 
 - Improve the Notch & Motion preview and separate profile management from recognition conditions.
@@ -496,7 +502,8 @@ checks and for adding the deployment-target audit ([#5](https://github.com/Loren
 - The PAM rule is `sufficient`: any failure falls back to the password, no lockout.
 - Face embeddings stay local and never leave the machine.
 
-[Unreleased]: https://github.com/hwajin-me/mugshot/compare/v2.0.3...HEAD
+[Unreleased]: https://github.com/hwajin-me/mugshot/compare/v2.0.4...HEAD
+[2.0.4]: https://github.com/hwajin-me/mugshot/compare/v2.0.3...v2.0.4
 [2.0.3]: https://github.com/hwajin-me/mugshot/compare/v2.0.2...v2.0.3
 [2.0.2]: https://github.com/hwajin-me/mugshot/compare/v2.0.1...v2.0.2
 [2.0.1]: https://github.com/hwajin-me/mugshot/compare/v2.0.0...v2.0.1

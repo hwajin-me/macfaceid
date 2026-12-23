@@ -169,7 +169,7 @@ final class Camera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
             String(bytes: [24, 16, 8, 0].map { UInt8((subtype >> $0) & 0xFF) }, encoding: .ascii) ?? "?"
         Log.log(
             String(
-                format: "camera: %@ %dx%d %.0f fps %@ -> BGRA 640x480 (4:3 crop)%@ (start %.2fs)", d.localizedName,
+                format: "camera: %dx%d %.0f fps %@ -> BGRA 640x480 (4:3 crop)%@ (start %.2fs)",
                 dimensions.width, dimensions.height, rate, fourCC, isVirtual ? " virtual" : "", took))
         return session.isRunning
     }

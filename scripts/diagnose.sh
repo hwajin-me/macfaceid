@@ -16,7 +16,7 @@ info() { printf '        %s\n' "$1"; }
 
 echo "== System =="
 info "macOS $(sw_vers -productVersion) ($(uname -m))"
-[ -d "$APP" ] && ok "app installed: $APP" || { bad "no app at $APP"; exit 1; }
+[ -d "$APP" ] && ok "app installed" || { bad "app missing"; exit 1; }
 info "version $(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Contents/Info.plist" 2>/dev/null)"
 
 echo "== 1. Is sudo wired to the module? =="
@@ -36,7 +36,6 @@ MOD=/usr/local/lib/pam/pam_faceid.so
 if [ -f "$MOD" ]; then
   ok "module present: $MOD"
   info "requires macOS $(vtool -show-build "$MOD" 2>/dev/null | awk '$1=="minos"{print $2; exit}')"
-  info "signed by: $(codesign -dv "$MOD" 2>&1 | awk -F'=' '/^Authority/{print $2; exit}')"
   codesign --verify "$MOD" 2>/dev/null \
     && ok "signature valid" \
     || bad "signature invalid: sudo will refuse the module"
@@ -47,12 +46,12 @@ fi
 
 echo "== 3. Is a face enrolled? =="
 [ -f "$SUPPORT/embeddings.npy" ] \
-  && ok "enrolled ($(stat -f%z "$SUPPORT/embeddings.npy") bytes)" \
+  && ok "enrolled" \
   || bad "no enrolled face: open Mugshot > Set Up My Face"
 
 echo "== 4. Is the daemon running and listening? =="
 pgrep -f "faceid daemon" >/dev/null && ok "daemon running" || bad "daemon not running (launch Mugshot)"
-[ -S "$SUPPORT/faceid.sock" ] && ok "socket present" || bad "no socket at $SUPPORT/faceid.sock"
+[ -S "$SUPPORT/faceid.sock" ] && ok "socket present" || bad "socket missing"
 
 echo "== 5. What did the module report? =="
 # Note: "Library Validation failed ... pam_faceid.so" in the system log is expected and
@@ -65,12 +64,11 @@ echo "== 5. What did the module report? =="
 #   log stream --predicate 'subsystem == "us.myong.mugshot"'
 DLOG="$SUPPORT/logs/daemon.log"
 if [ -f "$DLOG" ]; then
-  tail -3 "$DLOG" | sed 's/^/        /'
   grep -q "verify -> OK" "$DLOG" 2>/dev/null \
     && ok "the daemon has authenticated at least once" \
     || info "no successful verify recorded yet; run 'sudo -k; sudo true' and re-run this"
 else
-  info "no daemon log at $DLOG yet"
+  info "no daemon log yet"
 fi
 
 echo "== 6. Lock-screen permission identity =="
@@ -78,12 +76,10 @@ if codesign -dv "$APP" 2>&1 | grep -q '^Signature=adhoc'; then
   bad "app uses an ad-hoc signature: rebuilding changes its permission identity"
   info "If Accessibility is checked but Mugshot still waits, remove the old entry (-),"
   info "add the current app from Applications (+), enable it, then use Restart Mugshot and resume."
-else
-  info "$(codesign -dv "$APP" 2>&1 | awk -F= '/^TeamIdentifier=/{print "signing team: " $2}')"
 fi
 codesign --verify --deep --strict "$APP" 2>/dev/null \
   && ok "app signature valid" || bad "app signature invalid: permissions may be rejected"
 info "The report copied in Mugshot also includes its AX and keyboard-posting permission checks."
 
 echo
-echo "Done. Paste this output back if anything says FAIL."
+echo "Done. Summarize any failures without sharing raw output."

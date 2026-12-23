@@ -36,8 +36,7 @@ body:
     validations:
       required: true
   - type: textarea
-    id: logs
+    id: diagnostics
     attributes:
-      label: Daemon log (if relevant)
-      description: "Paste the last lines of `~/Library/Application Support/faceid/logs/daemon.log`"
-      render: shell
+      label: Diagnostic summary (optional)
+      description: Describe the outcome in your own words. Omit raw logs, screenshots, names, paths, device identifiers and face scores.

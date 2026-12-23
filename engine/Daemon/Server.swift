@@ -120,7 +120,7 @@ final class DaemonServer {
         cleanup.setEventHandler { try? ScanHistory.prune() }
         cleanup.resume()
         defer { cleanup.cancel() }
-        Log.log("daemon en écoute sur \(path)")
+        Log.log("daemon en écoute")
         SharedFaceEngine.preload()
         // The app supervises this engine (and restarts it after a crash). If the app dies, an
         // orphaned engine would keep the lock and socket, so a relaunched app could not start its

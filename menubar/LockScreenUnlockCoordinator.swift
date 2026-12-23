@@ -168,7 +168,7 @@ enum LockScreenAccessibility {
     }
 
     static var diagnostic: String {
-        "Accessibility AX=\(controlsAllApps); keyboard posting=\(CGPreflightPostEventAccess()); accepted=\(isTrusted); app=\(Bundle.main.bundleURL.path)"
+        "Accessibility AX=\(controlsAllApps); keyboard posting=\(CGPreflightPostEventAccess()); accepted=\(isTrusted)"
     }
 }
 

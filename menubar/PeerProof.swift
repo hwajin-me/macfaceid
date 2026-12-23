@@ -26,10 +26,11 @@ struct PeerProof {
         return Data(bytes)
     }
 
-    static func request(_ nonce: Data, to recipient: Data, from key: Curve25519.Signing.PrivateKey, purpose: Purpose = .sudo, name: String = "Mac", now: Date = Date()) throws -> Data {
+    static func request(_ nonce: Data, to recipient: Data, from key: Curve25519.Signing.PrivateKey, purpose: Purpose = .sudo, now: Date = Date()) throws -> Data {
         guard nonce.count == 32, recipient.count == 32 else { throw CocoaError(.coderInvalidValue) }
         var expiry = UInt64(now.timeIntervalSince1970 + lifetime).bigEndian
-        var label = Data(name.utf8.prefix(64))
+        // Preserve the v2 field width without transmitting the computer name.
+        var label = Data("Mac".utf8)
         label.append(Data(repeating: 0, count: 64 - label.count))
         let expires: Data = withUnsafeBytes(of: &expiry) { Data($0) }
         var body = Data()

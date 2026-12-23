@@ -243,7 +243,7 @@ enum SharedFaceEngine {
     static func preload() {
         DispatchQueue.global(qos: .userInitiated).async {
             do { _ = try get(privileged: Config.paths.isProtectedInstall()) } catch {
-                Log.log("préchargement du moteur impossible: \(error)")
+                Log.log("préchargement du moteur impossible")
             }
         }
     }

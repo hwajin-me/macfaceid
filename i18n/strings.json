@@ -3262,17 +3262,17 @@
       "zh-Hans": "复制诊断信息"
     },
     "set.diagnose.copied": {
-      "de": "Diagnose in die Zwischenablage kopiert. Füge sie in deinen Bericht ein.",
-      "en": "Diagnostics copied to the clipboard. Paste it into your bug report.",
-      "es": "Diagnóstico copiado al portapapeles. Pégalo en tu informe.",
-      "fr": "Diagnostic copié dans le presse-papiers. Collez-le dans votre rapport.",
-      "it": "Diagnostica copiata negli appunti. Incollala nella tua segnalazione.",
-      "ja": "診断情報をクリップボードにコピーしました。報告に貼り付けてください。",
-      "ko": "진단 정보를 클립보드에 복사했습니다. 버그 리포트에 붙여 넣으세요.",
-      "nl": "Diagnose gekopieerd naar het klembord. Plak het in je melding.",
-      "pt-BR": "Diagnóstico copiado. Cole no seu relatório de problema.",
-      "ru": "Диагностика скопирована в буфер обмена. Вставьте её в отчёт.",
-      "zh-Hans": "诊断信息已复制到剪贴板，请粘贴到你的问题报告中。"
+      "de": "Diagnose in die Zwischenablage kopiert.",
+      "en": "Diagnostics copied to the clipboard.",
+      "es": "Diagnóstico copiado al portapapeles.",
+      "fr": "Diagnostic copié dans le presse-papiers.",
+      "it": "Diagnostica copiata negli appunti.",
+      "ja": "診断情報をクリップボードにコピーしました。",
+      "ko": "진단 정보를 클립보드에 복사했습니다.",
+      "nl": "Diagnose gekopieerd naar het klembord.",
+      "pt-BR": "Diagnóstico copiado.",
+      "ru": "Диагностика скопирована в буфер обмена.",
+      "zh-Hans": "诊断信息已复制到剪贴板。"
     },
     "set.diagnose.running": {
       "de": "Wird gesammelt…",

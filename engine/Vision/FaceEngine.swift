@@ -52,7 +52,7 @@ final class FaceEngine {
                 return FaceRow(values: v)
             }
         } catch {
-            Log.log("detector: \(error)")
+            Log.log("detector failed")
             return []
         }
     }
@@ -69,7 +69,7 @@ final class FaceEngine {
     func align(_ image: BGRImage, face: FaceRow) -> BGRImage { Align.crop(image, face: face) }
     func feature(_ image: BGRImage, face: FaceRow) -> [Float] {
         do { return try embedder.feature(align(image, face: face)) } catch {
-            Log.log("embedder: \(error)")
+            Log.log("embedder failed")
             return []
         }
     }

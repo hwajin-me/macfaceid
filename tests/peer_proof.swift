@@ -8,6 +8,8 @@ import Foundation
         let p = try PeerProof.request(nonce, to: recipient, from: a)
         precondition(PeerProof.sender(of: p, nonce: nonce, recipient: recipient) == a.publicKey.rawRepresentation)
         precondition(PeerProof.sender(of: p, nonce: PeerProof.challenge(), recipient: recipient) == nil)
+        precondition(PeerProof.name(p) == "Mac")
+        precondition(p[108..<169].allSatisfy { $0 == 0 })
         let ok = try PeerProof.approval(p, by: b)
         precondition(PeerProof.valid(ok, packet: p, recipient: recipient))
         let admin = try PeerProof.request(nonce, to: recipient, from: a, purpose: .authorization)
