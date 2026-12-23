@@ -84,14 +84,21 @@ final class HelperDelegate: NSObject, NSXPCListenerDelegate, MugshotHelperProtoc
     }
 
     func sealEnrollment(authorization: Data, threshold: Double, liveness: Bool, peerRequired: Bool, peerKey: String?, camera: String?, expectedSHA256: String, reply: @escaping (Bool, String) -> Void) {
-        seal(authorization: authorization, threshold: threshold, liveness: liveness, peerRequired: peerRequired, peerKey: peerKey, requesterKey: nil, camera: camera, limits: nil, expectedSHA256: expectedSHA256, reply: reply)
+        seal(authorization: authorization, threshold: threshold, liveness: liveness, peerRequired: peerRequired, peerKey: peerKey, requesterKey: nil, camera: camera, backupCamera: nil, limits: nil, expectedSHA256: expectedSHA256, reply: reply)
     }
 
     func sealEnrollment(authorization: Data, threshold: Double, liveness: Bool, peerRequired: Bool, peerKey: String?, requesterKey: String?, camera: String?, limits: [String: Int], expectedSHA256: String, reply: @escaping (Bool, String) -> Void) {
-        seal(authorization: authorization, threshold: threshold, liveness: liveness, peerRequired: peerRequired, peerKey: peerKey, requesterKey: requesterKey, camera: camera, limits: limits, expectedSHA256: expectedSHA256, reply: reply)
+        sealEnrollment(authorization: authorization, threshold: threshold, liveness: liveness,
+                       peerRequired: peerRequired, peerKey: peerKey, requesterKey: requesterKey,
+                       camera: camera, backupCamera: nil, limits: limits,
+                       expectedSHA256: expectedSHA256, reply: reply)
     }
 
-    private func seal(authorization: Data, threshold: Double, liveness: Bool, peerRequired: Bool, peerKey: String?, requesterKey: String?, camera: String?, limits: [String: Int]?, expectedSHA256: String, reply: @escaping (Bool, String) -> Void) {
+    func sealEnrollment(authorization: Data, threshold: Double, liveness: Bool, peerRequired: Bool, peerKey: String?, requesterKey: String?, camera: String?, backupCamera: String?, limits: [String: Int], expectedSHA256: String, reply: @escaping (Bool, String) -> Void) {
+        seal(authorization: authorization, threshold: threshold, liveness: liveness, peerRequired: peerRequired, peerKey: peerKey, requesterKey: requesterKey, camera: camera, backupCamera: backupCamera, limits: limits, expectedSHA256: expectedSHA256, reply: reply)
+    }
+
+    private func seal(authorization: Data, threshold: Double, liveness: Bool, peerRequired: Bool, peerKey: String?, requesterKey: String?, camera: String?, backupCamera: String?, limits: [String: Int]?, expectedSHA256: String, reply: @escaping (Bool, String) -> Void) {
         guard let uid = NSXPCConnection.current()?.effectiveUserIdentifier else { reply(false, "missing caller"); return }
         perform({ _, report in
             guard authorization.count == MemoryLayout<AuthorizationExternalForm>.size else { return report.fail("invalid authorization") }
@@ -111,7 +118,7 @@ final class HelperDelegate: NSObject, NSXPCListenerDelegate, MugshotHelperProtoc
                 }
             }
             guard status == errAuthorizationSuccess else { return report.fail("seal authorization denied") }
-            SystemInstaller.seal(uid: uid, threshold: threshold, liveness: liveness, peerRequired: peerRequired, peerKey: peerKey, requesterKey: requesterKey, camera: camera, limits: limits, expectedSHA256: expectedSHA256, report: report)
+            SystemInstaller.seal(uid: uid, threshold: threshold, liveness: liveness, peerRequired: peerRequired, peerKey: peerKey, requesterKey: requesterKey, camera: camera, backupCamera: backupCamera, limits: limits, expectedSHA256: expectedSHA256, report: report)
         }, reply: reply)
     }
 

@@ -18,7 +18,7 @@ enum SealEntry {
     /// A peer requirement without a key would leave the engine unsealed, so it is refused.
     static func make(
         sha256: String, threshold: Double, liveness: Bool, peerRequired: Bool,
-        peerKey: String?, camera: String?, limits: [String: Int]? = nil, previous: [String: Any], carryOver: Bool = false, now: Date = Date()
+        peerKey: String?, camera: String?, backupCamera: String? = nil, limits: [String: Int]? = nil, previous: [String: Any], carryOver: Bool = false, now: Date = Date()
     ) throws -> [String: Any] {
         // Automatic re-seals (package update, `install`) read user-writable preferences: they may only
         // tighten an existing seal and keep its enrollment digest. Loosening goes through the app.
@@ -41,8 +41,20 @@ enum SealEntry {
             "liveness": liveness, "peerRequired": peerRequired,
         ]
         entry["peerKey"] = sealedPeerKey
+        if let backupCamera, backupCamera.utf8.count > 512 || backupCamera.contains(where: \.isNewline) {
+            throw Failure.invalidCamera
+        }
+        if let backupCamera {
+            if !backupCamera.isEmpty { entry["backupCamera"] = backupCamera }
+        } else if let kept = previous["backupCamera"] as? String {
+            entry["backupCamera"] = kept
+        }
         let keptCamera = (previous["camera"] as? String).flatMap { $0.isEmpty ? nil : $0 }
-        entry["camera"] = camera.map { $0.isEmpty ? nil : $0 } ?? keptCamera
+        if let camera {
+            if !camera.isEmpty { entry["camera"] = camera }
+        } else {
+            entry["camera"] = keptCamera
+        }
         // Damaged sealed limits are not carried forward: the defaults apply again.
         if let limits, SealLimits(limits) == nil { throw Failure.invalidLimits }
         let keptLimits = previous[SealLimits.key].flatMap { SealLimits($0) }

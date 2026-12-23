@@ -20,6 +20,7 @@ struct SealLimits: Equatable {
     /// The face must be towards the camera with the eyes open, as Face ID requires attention.
     var attention = true
     var blink = false, gaze = false
+    var quickWindow = 0
 
     /// Kept by the app, sealed so that a program running as the user cannot switch them off:
     /// leave keychain and system password dialogs alone, leave Return to the user in filled dialogs, seconds a keychain dialog stays readable.
@@ -47,8 +48,10 @@ struct SealLimits: Equatable {
               let blinkFlag = flag("blink", false), let gazeFlag = flag("gaze", false),
               let admin = flag("adminTurn", false), let confirm = flag("confirmDialogs", false),
               let noKeychain = flag("skipKeychain", false), let noSystem = flag("skipSystem", false),
+              case let quick = d["quickWindow"] ?? 0, (0...10).contains(quick),
               case let wait = d["keychainWait"] ?? 0, Self.keychainRange.contains(wait) else { return nil }
         (tokenLiveness, tokenIdle, failures, pauseMinutes) = (live == 1, idle, count, pause)
+        quickWindow = quick
         (blink, gaze) = (blinkFlag, gazeFlag)
         (stepUp, attention, adminTurn) = (step, look, admin)
         (confirmDialogs, keychainWait) = (confirm, wait)
@@ -60,6 +63,7 @@ struct SealLimits: Equatable {
          "adminTurn": adminTurn ? 1 : 0, "skipKeychain": skipKeychain ? 1 : 0, "skipSystem": skipSystem ? 1 : 0,
          "confirmDialogs": confirmDialogs ? 1 : 0, "keychainWait": keychainWait]
         // Preserve canonical legacy profile dictionaries when both options are off.
+        if quickWindow > 0 { values["quickWindow"] = quickWindow }
         if blink { values["blink"] = 1 }
         if gaze { values["gaze"] = 1 }
         return values

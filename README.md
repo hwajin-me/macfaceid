@@ -33,16 +33,17 @@ On macOS 27.3, the setup sheet directs you to **System Settings › Privacy & Se
 | Administrator dialogs | Uses the Authorization plug-in or fills supported dialogs with the saved login password, depending on prompt order and permissions. |
 | Supported Apple password dialogs | Fills a focused, empty password field after a match. Keychain dialogs require the matching keychain password. |
 | Lock screen | Unlocks an existing session using the login password saved in this Mac’s Keychain. **macOS Session** controls the lock-screen button, display, and recognition triggers. |
-| Optional smart card | Adds a CryptoTokenKit integration for supported macOS authentication prompts. Enable it explicitly in Mugshot. |
+| Optional smart card | Adds a CryptoTokenKit integration for supported macOS authentication prompts. Pair it in Mugshot. On newly configured accounts with a paired token, administrator dialogs default to macOS authentication. |
 
 FileVault, first login after restart, SSH sudo, browsers, and third-party password fields are outside the supported scope. macOS password entry and available Touch ID remain fallback options.
 
 ## Settings
 
-- **Security** controls the head-turn challenge, attention checks, and pauses after failed recognition.
+- **Camera** lets each Mac select a primary and backup camera. The optional AC-power setting keeps a running camera ready for the next scan without retaining idle frames.
+- **Security** includes optional quick recognition after a successful scan. It requires three fresh matching frames within the configured window. Security also controls the head-turn challenge, attention checks, and pauses after failed recognition.
 - **Access Conditions** lets you limit recognition to configured environments. Missing required readings pause recognition.
-- **Notch & Motion** offers Fusion and Glow styles, size and animation settings, and a preview.
-- **iCloud & Macs** contains optional iCloud and Mac-to-Mac settings. Where peer approval is available, the other Mac requires local approval and the requesting Mac uses its own locally stored password.
+- **Notch & Motion** offers icon styles, animation speed, state-specific labels and messages, and a preview.
+- **iCloud & Macs** contains optional encrypted iCloud face and profile backups. Camera and display choices are restored only for the Mac that saved them. Where peer approval is available, the other Mac requires local approval and the requesting Mac uses its own locally stored password.
 
 ## Screenshots
 

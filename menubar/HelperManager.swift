@@ -84,6 +84,9 @@ final class HelperManager: ObservableObject {
         add("face.admin.title", old.adminTurn, new.adminTurn, onOff)
         add("face.blink.title", old.blink, new.blink, onOff)
         add("face.gaze.title", old.gaze, new.gaze, onOff)
+        add("face.quick.title", old.quickWindow, new.quickWindow) {
+            $0 == 0 ? L("security.wait.none") : SecurityOptions.duration($0)
+        }
         add("face.attention.title", old.attention, new.attention, onOff)
         add("security.failures.title", old.failures, new.failures) {
             $0 == 0 ? L("security.failures.never") : String(format: L("security.failures.count"), $0)
@@ -92,7 +95,8 @@ final class HelperManager: ObservableObject {
         let bar = Self.sealedThreshold(entry["minThreshold"] as? Double ?? Self.privilegedFloor)
         let wanted = Self.sealedThreshold(threshold)
         if abs(bar - wanted) > 0.005 { add("set.behavior.sensitivity", bar, wanted) { String(format: "%.2f", $0) } }
-        if entry["camera"] as? String != Cameras.sealedID(index: settings.cameraIndex) { lines.append(L("seal.change.camera")) }
+        if entry["camera"] as? String != settings.sealedPrimaryCamera { lines.append(L("seal.change.camera")) }
+        if (entry["backupCamera"] as? String ?? "") != settings.backupCameraID { lines.append(L("camera.backup")) }
         add("seal.change.peer", entry["peerRequired"] as? Bool ?? false, UserDefaults.standard.bool(forKey: "peer.required"), onOff)
         add("security.token.idle.title", old.tokenIdle, new.tokenIdle) { SecurityOptions.duration($0) }
         add("security.token.liveness.title", old.tokenLiveness, new.tokenLiveness, onOff)
@@ -114,6 +118,8 @@ final class HelperManager: ObservableObject {
         settings.keychainGrace = Double(limits.keychainWait)
         settings.parallax = entry["liveness"] as? Bool ?? true
         if let threshold = entry["minThreshold"] as? Double { settings.threshold = threshold }
+        settings.primaryCameraID = entry["camera"] as? String ?? ""
+        settings.backupCameraID = entry["backupCamera"] as? String ?? ""
         if let camera = entry["camera"] as? String {
             settings.cameraIndex = Cameras.list().first { $0.uniqueID == camera }?.id ?? settings.cameraIndex
         } else {
@@ -140,13 +146,14 @@ final class HelperManager: ObservableObject {
         } else if let entry = Self.sealEntry() {
             let digest = try? enrollmentHash()
             let configured = Self.sealedThreshold(UserDefaults.standard.double(forKey: "faceid.threshold"))
-            let camera = Cameras.sealedID(index: Settings.shared.cameraIndex)
+            let camera = Settings.shared.sealedPrimaryCamera
             stale = digest == nil || entry["sha256"] as? String != digest ||
                 // The engine refuses every approval made with another key than the sealed one.
                 (entry["peerRequired"] as? Bool == true
                     && entry["requesterKey"] as? String != ownKey)
             outdated = entry["liveness"] as? Bool != Settings.shared.parallax ||
                 entry["camera"] as? String != camera ||
+                (entry["backupCamera"] as? String ?? "") != Settings.shared.backupCameraID ||
                 SealLimits(entry[SealLimits.key]) != Settings.shared.limits ||
                 entry["peerRequired"] as? Bool != UserDefaults.standard.bool(forKey: "peer.required") ||
                 (entry["minThreshold"] as? Double).map { abs(configured - $0) > 0.005 } != false
@@ -237,7 +244,8 @@ final class HelperManager: ObservableObject {
         let liveness = Settings.shared.parallax, limits = Settings.shared.limits.dictionary
         let peerRequired = UserDefaults.standard.bool(forKey: "peer.required")
         // All of it read once, here: what the dialog names is what gets sealed.
-        let camera = Cameras.sealedID(index: Settings.shared.cameraIndex) ?? ""
+        let camera = Settings.shared.sealedPrimaryCamera ?? ""
+        let backupCamera = Settings.shared.backupCameraID
         let reason = ([L("seal.reason")] + sealChanges(threshold: threshold, digest: expected)).joined(separator: "\n")
         let generation = UUID(); sealGeneration = generation
         sealState = .pending
@@ -286,7 +294,7 @@ final class HelperManager: ObservableObject {
                 }
                 let data = withUnsafeBytes(of: &form) { Data($0) }
                 DispatchQueue.main.async {
-                    self.call({ $0.sealEnrollment(authorization: data, threshold: threshold, liveness: liveness, peerRequired: peerRequired, peerKey: peerKey, requesterKey: PeerApproval.shared.ownPublicKey, camera: camera, limits: limits, expectedSHA256: expected, reply: $1) }) { ok, message in
+                    self.call({ $0.sealEnrollment(authorization: data, threshold: threshold, liveness: liveness, peerRequired: peerRequired, peerKey: peerKey, requesterKey: PeerApproval.shared.ownPublicKey, camera: camera, backupCamera: backupCamera, limits: limits, expectedSHA256: expected, reply: $1) }) { ok, message in
                         AuthorizationFree(auth, [.destroyRights])
                         finish(ok, message)
                     }

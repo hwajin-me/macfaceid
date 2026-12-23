@@ -27,6 +27,8 @@ struct SettingsView: View {
     @AppStorage("faceid.warningMotion") private var warningMotion = "pulse"
     @AppStorage("faceid.errorMotion") private var errorMotion = "shake"
     @AppStorage("faceid.successMotion") private var successMotion = "bounce"
+    @AppStorage("faceid.notchSpeed") private var notchSpeed = 1.0
+    @AppStorage("faceid.notchIcon") private var notchIcon = "theme"
     @AppStorage("faceid.notchStyle") private var notchStyle = "fusion"
     @State private var preview: Process?
     @State private var previewError = ""
@@ -133,6 +135,8 @@ struct SettingsView: View {
             Button(L("ui.turn-off"), role: .destructive, action: disableLockScreenUnlock)
             Button(L("ui.cancel-action"), role: .cancel) {}
         } message: { Text(L("lock.disable.confirm.body")) }
+        .onChange(of: settings.primaryCameraID) { _, _ in sealHelper.scheduleSeal(threshold: settings.threshold) }
+        .onChange(of: settings.backupCameraID) { _, _ in sealHelper.scheduleSeal(threshold: settings.threshold) }
         .onChange(of: settings.cameraIndex) { _, _ in sealHelper.scheduleSeal(threshold: settings.threshold) }
         .onChange(of: settings.parallax) { _, _ in sealHelper.scheduleSeal(threshold: settings.threshold) }
         .onReceive(PeerApproval.shared.$required.dropFirst().removeDuplicates()) { _ in
@@ -587,11 +591,18 @@ struct SettingsView: View {
             Picker(selection: $settings.dialogMode.onChange(applyDaemon)) {
                 Text(L("order.together")).tag("together")
                 Text(L("order.faceFirst")).tag("face-first")
-                Text(L("order.off")).tag("off")
+                Text(L("dialog.admin.systemMethods")).tag("off")
             } label: {
                 SettingLabel(title: L("dialog.admin.title"),
                              detail: L(settings.dialogMode == "together" ? "dialog.admin.desc"
-                                       : settings.dialogMode == "face-first" ? "order.dialog.faceFirst" : "order.dialog.off"))
+                                       : settings.dialogMode == "face-first" ? "order.dialog.faceFirst"
+                                       : "dialog.admin.systemMethods.desc"))
+            }
+            if tokenActive && settings.dialogMode != "off" {
+                Button(L("dialog.admin.useSmartCard")) {
+                    settings.dialogMode = "off"
+                    applyDaemon()
+                }
             }
             Toggle(isOn: $settings.dialogKeychain.onChange { applyDaemon(); sealHelper.scheduleSeal(threshold: settings.threshold) }) {
                 SettingLabel(title: L("dialog.keychain.title"), detail: L("dialog.keychain.desc"))
@@ -687,6 +698,17 @@ struct SettingsView: View {
         HelperManager.shared.withHelper({ HelperManager.shared.setComponent(component, enabled: enabled, $0) }) { ok, msg in
             componentBusy = nil
             refreshStatus()
+            if ok, component == 3 {
+                let defaults = UserDefaults.standard
+                if defaults.object(forKey: "faceid.dialogMode") == nil,
+                   defaults.object(forKey: "faceid.dialogAdmin") == nil {
+                    let defaultMode = Settings.dialogModeStored
+                    if settings.dialogMode != defaultMode {
+                        settings.applyDefaultDialogMode(defaultMode)
+                        applyDaemon()
+                    }
+                }
+            }
             guard !ok else { return }
             if enabled { note = msg } else { removalFailed(msg, component) }
         }
@@ -703,7 +725,7 @@ struct SettingsView: View {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: Paths.helpersDir).appendingPathComponent("faceid-hud")
         process.arguments = ["--preview", "--size", notchSize, "--motion", notchMotion, "--style", notchStyle,
-                             "--state", previewState, "--event-style", eventStyle.wrappedValue,
+                             "--speed", String(notchSpeed), "--icon", notchIcon, "--state", previewState, "--event-style", eventStyle.wrappedValue,
                              "--event-motion", eventMotion.wrappedValue]
         do {
             try process.run()
@@ -738,20 +760,22 @@ struct SettingsView: View {
     }
 
     @ViewBuilder private func previewIcon(_ symbol: String, scan: Bool) -> some View {
-        let image = Image(systemName: symbol).font(.system(size: 34)).foregroundStyle(eventTint)
+        let icons = ["face": "person.crop.circle", "shield": "checkmark.shield", "focus": "viewfinder", "iris": "eye"]
+        let image = Image(systemName: scan ? icons[notchIcon] ?? symbol : symbol).font(.system(size: 34)).foregroundStyle(eventTint)
         let effect = scan ? "pulse" : eventMotion.wrappedValue
         let fast = notchMotion == "quick"
         if reduceMotion || notchMotion == "reduced" || effect == "still" {
             image
         } else if effect == "pulse" {
-            image.symbolEffect(.pulse, options: .speed(fast ? 2 : 1), value: previewState + effect)
+            image.symbolEffect(.pulse, options: .speed(notchSpeed * (fast ? 2 : 1)), value: previewState + effect)
         } else {
             image.phaseAnimator([0, 1, 2, 3, 4, 5], trigger: previewState + effect) { content, phase in
                 content
                     .offset(x: effect == "shake" ? [CGFloat(0), -3, 3, -2, 2, 0][phase] : 0)
+                    .offset(y: effect == "lift" ? [CGFloat(0), -5, -2, 0, 0, 0][phase] : 0)
                     .scaleEffect(effect == "bounce" ? [CGFloat(1), 0.84, 1.09, 0.98, 1, 1][phase] : 1)
             } animation: { phase in
-                .easeInOut(duration: phase == 0 ? 1.25 : fast ? 0.05 : 0.085)
+                .easeInOut(duration: phase == 0 ? 1.25 : (fast ? 0.05 : 0.085) / notchSpeed)
             }
         }
     }
@@ -789,6 +813,7 @@ struct SettingsView: View {
                     Text(L("ui.mugshot-pulse")).tag("pulse")
                     Text(L("ui.mugshot-bounce")).tag("bounce")
                     Text(L("ui.mugshot-shake")).tag("shake")
+                    Text(L("notch.lift")).tag("lift")
                 }.disabled(reduceMotion || notchMotion == "reduced")
             }
         }.pickerStyle(.segmented)
@@ -830,12 +855,29 @@ struct SettingsView: View {
                 }
                 .disabled(reduceMotion)
             }
+            Picker(L("notch.icon"), selection: $notchIcon) {
+                ForEach(["theme", "face", "shield", "focus", "iris"], id: \.self) { icon in
+                    Text(L("notch.icon." + icon)).tag(icon)
+                }
+            }
+            LabeledContent(L("notch.speed"), value: String(format: "%.2f×", notchSpeed))
+            Slider(value: $notchSpeed, in: 0.75...2, step: 0.25)
+                .accessibilityLabel(L("notch.speed"))
+                .disabled(reduceMotion || notchMotion == "reduced")
             LabeledContent {
                 Button(L("ui.preview"), action: previewNotch)
             } label: {
                 SettingLabel(title: L("ui.preview.desc"))
                 if !previewError.isEmpty {
                     Text(previewError).font(.callout).foregroundStyle(.red)
+                }
+            }
+        }
+        Section(L("notch.messages")) {
+            ForEach(["scan", "success", "failure", "turn", "look", "blink", "light", "peer"], id: \.self) { state in
+                DisclosureGroup(L("notch.state." + state)) {
+                    NotchTextField(state: state, field: "title")
+                    NotchTextField(state: state, field: "message")
                 }
             }
         }
@@ -860,22 +902,29 @@ struct SettingsView: View {
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            if cameras.count > 1 {
-                Picker(selection: $settings.cameraIndex.onChange(applyDaemon)) {
-                    Text(L("set.behavior.camera.auto")).tag(-1)
-                    ForEach(cameras) { camera in
-                        Text(camera.isContinuity
-                             ? String(format: L("set.behavior.camera.iphone"), camera.name)
-                             : camera.name).tag(camera.id)
+            if !cameras.isEmpty {
+                let primary = settings.primaryCameraID ?? cameras.first { $0.id == settings.cameraIndex }?.uniqueID ?? ""
+                Picker(L("camera.primary"), selection: Binding(get: { primary }, set: { id in
+                    settings.primaryCameraID = id
+                    if id == settings.backupCameraID { settings.backupCameraID = "" }
+                    applyDaemon()
+                })) {
+                    Text(L("set.behavior.camera.auto")).tag("")
+                    if !primary.isEmpty && !cameras.contains(where: { $0.uniqueID == primary }) {
+                        Text(L("camera.disconnected")).tag(primary)
                     }
-                } label: {
-                    SettingLabel(title: L("set.behavior.camera"), detail: L("set.behavior.camera.desc"))
+                    ForEach(cameras) { Text($0.name).tag($0.uniqueID) }
                 }
-                if Cameras.needsExplicitChoice(index: settings.cameraIndex) {
-                    Label(L("set.behavior.camera.choose"), systemImage: "exclamationmark.triangle.fill")
-                        .font(.callout)
-                        .foregroundStyle(.orange)
-                        .fixedSize(horizontal: false, vertical: true)
+                Picker(L("camera.backup"), selection: $settings.backupCameraID.onChange(applyDaemon)) {
+                    Text(L("camera.noBackup")).tag("")
+                    if !settings.backupCameraID.isEmpty &&
+                        !cameras.contains(where: { $0.uniqueID == settings.backupCameraID }) {
+                        Text(L("camera.disconnected")).tag(settings.backupCameraID)
+                    }
+                    ForEach(cameras.filter { $0.uniqueID != primary }) { Text($0.name).tag($0.uniqueID) }
+                }
+                Toggle(isOn: $settings.cameraKeepOnAC.onChange(applyDaemon)) {
+                    SettingLabel(title: L("camera.keepOnAC.title"), detail: L("camera.keepOnAC.desc"))
                 }
             }
             sensitivityControl
@@ -1517,4 +1566,22 @@ var mugshotWarning: Color {
             ? NSColor(calibratedRed: 1, green: 0.70, blue: 0.30, alpha: 1)
             : NSColor(calibratedRed: 0.58, green: 0.28, blue: 0.02, alpha: 1)
     })
+}
+
+private struct NotchTextField: View {
+    @AppStorage private var text: String
+    let field: String
+
+    init(state: String, field: String) {
+        self.field = field
+        _text = AppStorage(wrappedValue: "", "faceid.notchText." + state + "." + field)
+    }
+
+    var body: some View {
+        TextField(L("notch.field." + field), text: $text, prompt: Text(L("notch.defaultText")))
+            .onChange(of: text) { _, value in
+                let bounded = String(value.prefix(64)).components(separatedBy: .newlines).joined(separator: " ")
+                if value != bounded { text = bounded }
+            }
+    }
 }

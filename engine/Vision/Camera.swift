@@ -2,6 +2,7 @@ import AVFoundation
 import Accelerate
 import CoreVideo
 import Foundation
+import IOKit.ps
 
 final class Camera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
     private let session = AVCaptureSession()
@@ -9,10 +10,12 @@ final class Camera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
     // Only the newest camera buffer is kept; it is converted when a reader takes it, so the
     // capture queue does no pixel work for frames nobody reads.
     private var latest: CVPixelBuffer?
+    private var acceptingFrames = true
     private var closed = false
     private var delivered: TimeInterval = 0
     private let queue = DispatchQueue(label: "faceid.camera")
     let device: AVCaptureDevice
+    private(set) var reusedRunningSession = false
     var isVirtual: Bool {
         if device.transportType == 0x7669_7274 { return true }  // 'virt'
         if device.deviceType == .builtInWideAngleCamera || device.deviceType == .external { return false }
@@ -25,37 +28,76 @@ final class Camera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
             mediaType: .video, position: .unspecified
         ).devices
     }
-    /// The configured but stopped session of the last scan: looking up the device and building a
-    /// session costs about 0.2 s. It holds no frame, and the camera and its light are off.
+    /// The last configured session, exclusively owned here between scans.
     private static let idleLock = NSLock()
     private static var idle: (key: String, camera: Camera)?
+    private static var powerMonitor: DispatchSourceTimer?
+    private static var onExternalPower: Bool {
+        guard let info = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
+              let power = IOPSGetProvidingPowerSourceType(info)?.takeUnretainedValue() else { return false }
+        return power as String == kIOPSACPowerValue
+    }
+
     /// A camera for one scan: the idle one when it is the same choice and still there.
     static func open(index: Int?, uniqueID: String?, privileged: Bool) throws -> Camera {
         let key = "\(privileged) \(index ?? -1) \(uniqueID ?? "")"
         let kept = idleLock.withLock { () -> Camera? in
-            defer { idle = nil }
-            guard let idle, idle.key == key, idle.camera.device.isConnected, !idle.camera.device.isSuspended
-            else { return nil }
+            guard let idle, idle.key == key, idle.camera.device.isConnected,
+                  !idle.camera.device.isSuspended else { return nil }
+            Self.idle = nil
+            powerMonitor?.cancel()
+            powerMonitor = nil
             return idle.camera
         }
         if let kept {
-            kept.condition.withLock { (kept.latest, kept.closed) = (nil, false) }
+            if kept.session.isRunning && (!onExternalPower || !kept.recentlyDelivered) { kept.stop() }
+            kept.reusedRunningSession = kept.session.isRunning
+            kept.condition.withLock { (kept.latest, kept.closed, kept.acceptingFrames) = (nil, false, true) }
             return kept
         }
+        // Keep the parked backup if the requested primary cannot be configured.
         let camera = try Camera(index: index, uniqueID: uniqueID, privileged: privileged)
+        let replaced = idleLock.withLock { () -> Camera? in
+            defer { idle = nil }
+            powerMonitor?.cancel()
+            powerMonitor = nil
+            return idle?.camera
+        }
+        if let replaced, replaced.session.isRunning { replaced.stop() }
         // Without a fixed choice, another camera may be the right one next time.
         if uniqueID != nil || camera.device.deviceType == .builtInWideAngleCamera { camera.key = key }
         return camera
     }
     private var key: String?
-    /// Stops the camera and keeps its session for the next scan, if it worked in this one: a
-    /// session that failed or stopped delivering is built anew.
-    func park() {
+    private var recentlyDelivered: Bool {
         let last = condition.withLock { delivered }
-        let healthy = session.isRunning && ProcessInfo.processInfo.systemUptime - last < 0.5
-        stop()
-        condition.withLock { (latest, delivered) = (nil, 0) }
-        if healthy, let key { Self.idleLock.withLock { Self.idle = (key, self) } }
+        return ProcessInfo.processInfo.systemUptime - last < 0.5
+    }
+    /// Keeps a healthy configured session. Optionally leave the built-in camera running on AC.
+    func park(keepOnPower: Bool = false) {
+        let healthy = session.isRunning && recentlyDelivered
+        guard healthy, let key else { stop(); return }
+        let keepRunning = keepOnPower && device.deviceType == .builtInWideAngleCamera && Self.onExternalPower
+        if !keepRunning { stop() }
+        condition.withLock { (latest, acceptingFrames) = (nil, false) }
+        Self.idleLock.withLock {
+            Self.idle = (key, self)
+            guard keepRunning else { return }
+            let timer = DispatchSource.makeTimerSource(queue: .global(qos: .utility))
+            timer.schedule(deadline: .now() + .seconds(1), repeating: .seconds(1), leeway: .milliseconds(100))
+            timer.setEventHandler { [weak self] in
+                Self.idleLock.withLock {
+                    guard let self, Self.idle?.camera === self else { return }
+                    guard !Self.onExternalPower || !self.device.isConnected || self.device.isSuspended else { return }
+                    self.stop()
+                    self.condition.withLock { self.latest = nil }
+                    Self.powerMonitor?.cancel()
+                    Self.powerMonitor = nil
+                }
+            }
+            Self.powerMonitor = timer
+            timer.resume()
+        }
     }
     init(index: Int? = Config.cameraIndex, uniqueID: String? = nil, privileged: Bool = false) throws {
         let all = Self.devices
@@ -87,13 +129,13 @@ final class Camera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
         if session.canSetSessionPreset(.vga640x480) {
             session.sessionPreset = .vga640x480
         } else {
-            let formats = d.formats.sorted {
+            let format = d.formats.min {
                 let a = CMVideoFormatDescriptionGetDimensions($0.formatDescription)
                 let b = CMVideoFormatDescriptionGetDimensions($1.formatDescription)
                 return abs(Int(a.width) - 640) + abs(Int(a.height) - 480) < abs(Int(b.width) - 640)
                     + abs(Int(b.height) - 480)
             }
-            if let f = formats.first {
+            if let f = format {
                 try d.lockForConfiguration()
                 d.activeFormat = f
                 d.unlockForConfiguration()
@@ -106,7 +148,8 @@ final class Camera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
         guard session.canAddOutput(output) else { throw CoreError.invalid("camera output") }
         session.addOutput(output)
     }
-    func start() {
+    @discardableResult func start() -> Bool {
+        guard !session.isRunning else { return true }
         let began = ProcessInfo.processInfo.systemUptime
         session.startRunning()
         let took = ProcessInfo.processInfo.systemUptime - began
@@ -121,6 +164,7 @@ final class Camera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
             String(
                 format: "camera: %@ %dx%d %.0f fps %@ -> BGRA 640x480 (4:3 crop)%@ (start %.2fs)", d.localizedName,
                 dimensions.width, dimensions.height, rate, fourCC, isVirtual ? " virtual" : "", took))
+        return session.isRunning
     }
     func stop() {
         session.stopRunning()
@@ -131,6 +175,17 @@ final class Camera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
         queue.sync {}   // the last callback is over before anyone reopens this camera
     }
     deinit { session.stopRunning() }
+    /// Checks that a started capture is delivering before committing to it. Leaves the
+    /// first buffer available to the regular reader and does no pixel conversion.
+    func waitForFrame(timeout: TimeInterval) -> Bool {
+        let deadline = Date(timeIntervalSinceNow: timeout)
+        condition.lock()
+        defer { condition.unlock() }
+        while latest == nil && !closed {
+            if !condition.wait(until: deadline) { return false }
+        }
+        return latest != nil && !closed
+    }
     func read(timeout: TimeInterval = 2) -> BGRImage? {
         let deadline = Date(timeIntervalSinceNow: timeout)
         condition.lock()
@@ -208,8 +263,13 @@ final class Camera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
         guard let buffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
         condition.lock()
         // A frame still on its way when the camera stopped belongs to no scan.
-        if !closed { (latest, delivered) = (buffer, ProcessInfo.processInfo.systemUptime) }
-        condition.signal()
+        if !closed {
+            delivered = ProcessInfo.processInfo.systemUptime
+            if acceptingFrames {
+                latest = buffer
+                condition.signal()
+            }
+        }
         condition.unlock()
     }
 }

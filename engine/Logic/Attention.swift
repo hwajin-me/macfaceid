@@ -119,11 +119,11 @@ enum Facing {
         return max(ratios.0, ratios.1) >= shut
     }
 
-    enum Eyes { case open, closed, unknown }
+    enum Eyes { case open, closed, unknown, unreadable }
 
     static func eyes(_ img: BGRImage, _ face: FaceRow, gaze: Bool, strict: Bool) -> Eyes {
         guard frontal(face) else { return .unknown }
-        guard let result = measurement(img, face, gaze: gaze) else { return strict ? .unknown : .open }
+        guard let result = measurement(img, face, gaze: gaze) else { return strict ? .unknown : .unreadable }
         if max(result.left, result.right) < shut { return .closed }
         guard strict else { return .open }
         guard min(result.left, result.right) >= 0.15, result.centered else { return .unknown }

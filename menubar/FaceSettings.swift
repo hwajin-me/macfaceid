@@ -77,6 +77,16 @@ struct FaceSecurityOptions: View {
             Toggle(isOn: settings.sealed(\.gaze)) {
                 SettingLabel(title: L("face.gaze.title"), detail: L("face.gaze.desc"))
             }
+            Toggle(L("face.quick.title"), isOn: Binding(
+                get: { settings.limits.quickWindow > 0 },
+                set: { settings.sealed(\.quickWindow).wrappedValue = $0 ? 3 : 0 }
+            ))
+            if settings.limits.quickWindow > 0 {
+                Picker(L("face.quick.window"), selection: settings.sealed(\.quickWindow)) {
+                    ForEach(1...10, id: \.self) { Text(SecurityOptions.duration($0)).tag($0) }
+                }
+                Text(L("face.quick.desc")).font(.caption).foregroundStyle(.secondary)
+            }
         } header: {
             Text(L("security.scans"))
         }

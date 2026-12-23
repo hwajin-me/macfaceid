@@ -11,6 +11,18 @@ import IOKit
 /// secure text field turns secure input on), whether the user typed since it appeared and, with
 /// the engine's note, that it is an administrator dialog for a right Mugshot wraps.
 enum DialogSignals {
+    /// A successful or ambiguous AX write can be followed by the user clearing the field.
+    /// Only a known unsupported operation permits the keyboard fallback.
+    static func canTypeAfterWrite(unsupported: Bool, initial: Int, current: Int?, sameInput: Bool) -> Bool {
+        unsupported && initial == 0 && current == 0 && sameInput
+    }
+
+    static func canConfirm(expected: Int, current: Int?, originalKeys: UInt32,
+                           currentKeys: UInt32, sameTarget: Bool) -> Bool {
+        expected > 0 && current == expected && originalKeys == currentKeys && sameTarget
+    }
+
+
     struct Window: Equatable {
         let id: CGWindowID
         let bounds: CGRect

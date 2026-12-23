@@ -6,6 +6,14 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [1.5.2] - 2026-12-23
+
+- Add per-Mac primary and backup cameras, optional camera reuse on AC power, and three-frame quick recognition.
+- Add custom notch icons, animation speeds, and state-specific messages.
+- Preserve device-specific camera and display choices during iCloud profile restore.
+- Continue face scanning during manual entry and stop automatic submission when the input, focus, or dialog changes.
+- Default to macOS authentication for newly configured accounts with a paired Mugshot smart card.
+
 ## [1.5.1] - 2026-12-23
 
 ### Added
@@ -457,7 +465,8 @@ checks and for adding the deployment-target audit ([#5](https://github.com/Loren
 - The PAM rule is `sufficient`: any failure falls back to the password, no lockout.
 - Face embeddings stay local and never leave the machine.
 
-[Unreleased]: https://github.com/hwajin-me/macfaceid/compare/v1.5.1...HEAD
+[Unreleased]: https://github.com/hwajin-me/macfaceid/compare/v1.5.2...HEAD
+[1.5.2]: https://github.com/hwajin-me/macfaceid/compare/v1.5.1...v1.5.2
 [1.5.1]: https://github.com/hwajin-me/macfaceid/compare/v1.5.0...v1.5.1
 [1.5.0]: https://github.com/hwajin-me/macfaceid/compare/v1.4.3...v1.5.0
 [1.4.3]: https://github.com/hwajin-me/macfaceid/releases/tag/v1.4.3

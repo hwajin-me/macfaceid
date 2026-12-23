@@ -176,6 +176,40 @@ private final class PromptHUD: DaemonHUDSession {
         let turnedAway = [DaemonObservation](repeating: seen(0.8, facing: false), count: 20)
         check(quick(turnedAway) != "OK" && prompts.seen == ["LOOK"], "eyes shut or averted: no match")
         check(quick([seen(0.8), seen(0.8, facing: false), seen(0.8)]) == "OK", "a blink only skips its frame")
+        var repeatLimits = SealLimits()
+        repeatLimits.quickWindow = 3
+        check(SealLimits(repeatLimits.dictionary) == repeatLimits, "quick time is sealed")
+        var badQuick = repeatLimits.dictionary
+        badQuick["quickWindow"] = 11
+        check(SealLimits(badQuick) == nil, "quick time out of range")
+        var repeatDeps = quickDeps
+        repeatDeps.snapshot = { DaemonPolicy(enrolled: [[1]], liveness: false, limits: repeatLimits) }
+        let repeatDaemon = Daemon(dependencies: repeatDeps)
+        let warm = DaemonObservation(score: -1, brightness: 100)
+        let strong = seen(0.84)
+        func repeatScan(_ candidates: [DaemonObservation], command: String = "VERIFY_LOCK") -> String {
+            frames = [warm, warm] + candidates
+            return repeatDaemon.handle(command, euid: command == "VERIFY_LOCK" ? 0 : getuid())
+        }
+        check(repeatScan([strong, strong]) == "OK", "full scan primes quick recognition")
+        check(repeatScan([strong, strong, strong, strong]) == "OK" && records.last?.reason.contains("quick-repeat") == true
+              && last?.rows.count == 1, "quick recognition consumes exactly three fresh strong frames")
+        check(repeatScan([strong, strong]) == "OK" && records.last?.reason.contains("quick-repeat") == false,
+              "a quick match never renews the window")
+        var unreadableEyes = strong
+        unreadableEyes.eyes = { .unreadable }
+        check(repeatScan([unreadableEyes, strong, strong]) == "OK" && records.last?.reason.contains("quick-repeat") == false,
+              "unreadable attention cannot use quick recognition")
+        check(repeatScan([strong, strong], command: "VERIFY_DIALOG admin") == "OK"
+              && records.last?.reason.contains("quick-repeat") == false, "admin does not use quick recognition")
+        repeatLimits.quickWindow = 1
+        check(repeatScan([strong, strong]) == "OK", "short window primed")
+        Thread.sleep(forTimeInterval: 1.05)
+        check(repeatScan([strong, strong]) == "OK" && records.last?.reason.contains("quick-repeat") == false,
+              "quick recognition expires")
+        repeatLimits.quickWindow = 2
+        check(repeatScan([strong, strong]) == "OK" && records.last?.reason.contains("quick-repeat") == false,
+              "policy changes invalidate the reference")
         var eyeLimits = SealLimits()
         eyeLimits.blink = true
         eyeLimits.gaze = true

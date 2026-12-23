@@ -332,6 +332,9 @@ struct FaceLibraryView: View {
                 var options = copy.options
                 if copy.device != deviceID {
                     options.camera = Settings.shared.cameraIndex
+                    options.primaryCameraID = Settings.shared.primaryCameraID
+                    options.backupCameraID = Settings.shared.backupCameraID
+                    options.cameraKeepOnAC = Settings.shared.cameraKeepOnAC
                     options.display = Settings.shared.lockHUDDisplay
                 }
                 guard let data = try? JSONEncoder().encode(options) else { return }
@@ -536,9 +539,16 @@ struct SyncOptions: Codable, Equatable {
     let dialog, sudo: String
     var display: String
     var camera: Int
+    var primaryCameraID, backupCameraID: String?
+    var cameraKeepOnAC: Bool?
     let limits: [String: Int]
     let shortcut: LockScreenShortcut
     let appearance: [String: String]
+    var notchText: [String: String]?
+    var notchSpeed: Double?
+    var notchIcon: String?
+    var notchLift: [String]?
+    static let notchTextStates = ["scan", "success", "failure", "turn", "look", "blink", "light", "peer"]
     static let choices = [
         "notchStyle": ["fusion", "glow", "faceid", "ice"],
         "notchSize": ["standard", "compact", "large"],
@@ -560,9 +570,23 @@ struct SyncOptions: Codable, Equatable {
         dock = d.bool(forKey: "faceid.showDock"); menu = d.object(forKey: "faceid.showMenuBar") as? Bool ?? true
         analysis = d.bool(forKey: "faceid.keepAnalysis")
         dialog = s.dialogMode; sudo = s.sudoMode; display = s.lockHUDDisplay
+        primaryCameraID = s.primaryCameraID
+        backupCameraID = s.backupCameraID
+        cameraKeepOnAC = s.cameraKeepOnAC
         camera = s.cameraIndex; limits = s.limits.dictionary; shortcut = s.lockScreenShortcut
+        notchSpeed = d.object(forKey: "faceid.notchSpeed") as? Double ?? 1
+        notchIcon = d.string(forKey: "faceid.notchIcon") ?? "theme"
+        notchText = Dictionary(uniqueKeysWithValues: Self.notchTextStates.flatMap { state in
+            ["title", "message"].compactMap { field in
+                let key = "notchText." + state + "." + field
+                return d.string(forKey: "faceid." + key).map { (key, $0) }
+            }
+        })
+        let motionKeys = ["successMotion", "warningMotion", "errorMotion"]
+        notchLift = motionKeys.filter { d.string(forKey: "faceid." + $0) == "lift" }
         appearance = Dictionary(uniqueKeysWithValues: Self.choices.map { key, values in
-            (key, d.string(forKey: "faceid." + key) ?? values[0])
+            let value = d.string(forKey: "faceid." + key) ?? values[0]
+            return (key, value == "lift" && motionKeys.contains(key) ? values[0] : value)
         })
     }
 
@@ -572,8 +596,19 @@ struct SyncOptions: Codable, Equatable {
             && (0...10).contains(keychainGrace) && (dock || menu)
             && ["together", "face-first", "off"].contains(dialog)
             && ["together", "face-first", "touchid-first", "off"].contains(sudo)
+            && [primaryCameraID, backupCameraID].compactMap { $0 }.allSatisfy {
+                $0.utf8.count <= 512 && !$0.contains(where: \.isNewline)
+            }
             && (-1...1024).contains(camera) && display.utf8.count <= 256
             && SealLimits(limits)?.dictionary == limits && appearance.count == Self.choices.count
+            && (notchSpeed.map { $0.isFinite && (0.75...2).contains($0) } ?? true)
+            && (notchIcon.map { ["theme", "face", "shield", "focus", "iris"].contains($0) } ?? true)
+            && (notchLift?.allSatisfy { ["successMotion", "warningMotion", "errorMotion"].contains($0) } ?? true)
+            && (notchText?.allSatisfy { key, value in
+                Self.notchTextStates.contains { state in
+                    key == "notchText." + state + ".title" || key == "notchText." + state + ".message"
+                } && value.count <= 64 && value.utf8.count <= 256 && !value.contains(where: \.isNewline)
+            } ?? true)
             && appearance.allSatisfy { Self.choices[$0.key]?.contains($0.value) == true }
     }
 
@@ -587,8 +622,25 @@ struct SyncOptions: Codable, Equatable {
         s.dialogMode = dialog; s.sudoMode = sudo; s.lockScreenShortcut = shortcut
         s.dialogKeychain = !security.skipKeychain; s.autofillSystem = !security.skipSystem
         s.dialogConfirm = security.confirmDialogs; s.limits = security
-        if sameDevice { s.cameraIndex = camera; s.lockHUDDisplay = display }
+        if sameDevice {
+            s.cameraIndex = camera
+            s.primaryCameraID = primaryCameraID
+            if let backupCameraID { s.backupCameraID = backupCameraID }
+            if let cameraKeepOnAC { s.cameraKeepOnAC = cameraKeepOnAC }
+            s.lockHUDDisplay = display
+        }
+        if let notchSpeed { d.set(notchSpeed, forKey: "faceid.notchSpeed") }
+        if let notchIcon { d.set(notchIcon, forKey: "faceid.notchIcon") }
+        if let notchText {
+            for state in Self.notchTextStates {
+                for field in ["title", "message"] {
+                    let key = "notchText." + state + "." + field
+                    d.set(notchText[key], forKey: "faceid." + key)
+                }
+            }
+        }
         for (key, value) in appearance { d.set(value, forKey: "faceid." + key) }
+        for key in notchLift ?? [] { d.set("lift", forKey: "faceid." + key) }
         d.set(analysis, forKey: "faceid.keepAnalysis")
         d.set(dock, forKey: "faceid.showDock"); d.set(menu, forKey: "faceid.showMenuBar")
         (NSApp.delegate as? AppController)?.applyVisibility()

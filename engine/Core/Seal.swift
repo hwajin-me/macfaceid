@@ -10,6 +10,7 @@ struct SealSnapshot {
     let peerRequired: Bool
     let peerKey: Data?
     let camera: String?
+    var backupCamera: String? = nil
     var limits = SealLimits()
 }
 struct Seal {
@@ -72,6 +73,7 @@ struct Seal {
             var peer = false
             var key: Data?
             var camera: String?
+            var backupCamera: String?
             var limits = SealLimits()
             if !legacy {
                 guard installCheck() else { throw CoreError.invalid("untrusted-install") }
@@ -99,6 +101,11 @@ struct Seal {
                     else { throw CoreError.invalid("unsealed") }
                     key = decoded
                 }
+                if let value = e["backupCamera"] {
+                    guard let id = value as? String, !id.isEmpty, id.utf8.count <= 512,
+                          !id.contains(where: \.isNewline) else { throw CoreError.invalid("backup camera") }
+                    backupCamera = id
+                }
                 if let value = e["camera"] {
                     guard let text = value as? String, !text.isEmpty else {
                         throw CoreError.invalid("unsealed")
@@ -115,7 +122,7 @@ struct Seal {
             }
             return SealSnapshot(
                 threshold: minimum, enrolled: rows, liveness: live, peerRequired: peer, peerKey: key,
-                camera: camera, limits: limits)
+                camera: camera, backupCamera: backupCamera, limits: limits)
         } catch { throw CoreError.invalid("unsealed") }
     }
 }

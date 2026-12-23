@@ -172,10 +172,10 @@ enum LockScreenAccessibility {
     }
 }
 
-private extension LockScreenInput {
+extension LockScreenInput {
     static var keyPressCount: UInt32 { CGEventSource.counterForEventType(.hidSystemState, eventType: .keyDown) }
 
-    static var current: Self {
+    fileprivate static var current: Self {
         let flags = CGEventSource.flagsState(.hidSystemState).intersection(LockScreenShortcut.modifierMask)
         return Self(keyPresses: keyPressCount,
                     clicks: CGEventSource.counterForEventType(.hidSystemState, eventType: .leftMouseDown)

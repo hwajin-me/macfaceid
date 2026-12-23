@@ -18,12 +18,12 @@ import Foundation
         let key = Data(repeating: 7, count: 32).base64EncodedString()
         let other = Data(repeating: 9, count: 32).base64EncodedString()
         func make(
-            required: Bool = false, peerKey: String? = nil, camera: String? = nil,
+            required: Bool = false, peerKey: String? = nil, camera: String? = nil, backupCamera: String? = nil,
             previous: [String: Any] = [:], threshold: Double = 0.42
         ) throws -> [String: Any] {
             try SealEntry.make(
                 sha256: "ab", threshold: threshold, liveness: true, peerRequired: required,
-                peerKey: peerKey, camera: camera, previous: previous)
+                peerKey: peerKey, camera: camera, backupCamera: backupCamera, previous: previous)
         }
         check(failure { try make(required: true) } == .peerKeyMissing, "required without key refused")
         check(
@@ -54,6 +54,11 @@ import Foundation
         entry = try make(camera: "", previous: ["camera": "cam-1"])
         check(entry["camera"] == nil, "empty camera forgets it")
 
+        entry = try make(camera: "cam-1", backupCamera: "cam-2")
+        check(entry["backupCamera"] as? String == "cam-2", "backup camera sealed")
+        check((try make(previous: entry))["backupCamera"] as? String == "cam-2", "nil keeps backup")
+        check((try make(backupCamera: "", previous: entry))["backupCamera"] == nil, "empty clears backup")
+        check(failure { try make(backupCamera: "a\nb") } == .invalidCamera, "malformed backup refused")
         check((try make(threshold: 0.1))["minThreshold"] as? Double == 0.30, "threshold floor")
         check((try make(threshold: 2))["minThreshold"] as? Double == 0.9, "threshold ceiling")
         let plain = try make()

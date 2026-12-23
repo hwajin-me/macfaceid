@@ -18,10 +18,24 @@ final class NativeDaemonCapture: DaemonCapture {
         self.policy = policy
         self.privileged = privileged
         engine = try SharedFaceEngine.get(privileged: privileged)
-        camera = try Camera.open(
-            index: privileged ? nil : Config.cameraIndex, uniqueID: policy.camera, privileged: privileged)
-        camera.start()
+        let index = privileged ? nil : Config.cameraIndex
+        func startCamera(index: Int?, id: String?, checksDelivery: Bool) throws -> Camera {
+            let candidate = try Camera.open(index: index, uniqueID: id, privileged: privileged)
+            guard candidate.start(), !checksDelivery || candidate.waitForFrame(timeout: 0.25) else {
+                candidate.stop()
+                throw CoreError.invalid("camera did not deliver")
+            }
+            return candidate
+        }
+        do {
+            let hasBackup = policy.backupCamera.map { $0 != policy.camera } ?? false
+            camera = try startCamera(index: index, id: policy.camera, checksDelivery: hasBackup)
+        } catch {
+            guard let backup = policy.backupCamera, backup != policy.camera else { throw error }
+            camera = try startCamera(index: nil, id: backup, checksDelivery: false)
+        }
     }
+    var requiresWarmup: Bool { !camera.reusedRunningSession }
     func next() throws -> DaemonObservation? { try next(warmingUp: false) }
     func next(warmingUp: Bool) throws -> DaemonObservation? {
         let image: BGRImage, brightness: Float
@@ -89,7 +103,7 @@ final class NativeDaemonCapture: DaemonCapture {
     func close() {
         guard !closed else { return }
         closed = true
-        camera.park()
+        camera.park(keepOnPower: Config.flag("FACEID_CAMERA_KEEP_ON_AC", false))
     }
 }
 
@@ -106,7 +120,7 @@ extension Daemon {
                     let s = try Seal().snapshot(required: true)
                     return DaemonPolicy(
                         enrolled: s.enrolled, threshold: max(Config.defaultCosineThreshold, s.threshold), liveness: s.liveness,
-                        peerRequired: s.peerRequired, peerKey: s.peerKey, camera: s.camera, limits: s.limits)
+                        peerRequired: s.peerRequired, peerKey: s.peerKey, camera: s.camera, backupCamera: s.backupCamera, limits: s.limits)
                 },
                 userPolicy: {
                     let rows = try NPY.read(Data(contentsOf: Config.embeddingsPath))
@@ -117,6 +131,8 @@ extension Daemon {
                     return DaemonPolicy(
                         enrolled: rows, threshold: Config.cosineThreshold, liveness: Config.parallaxEnabled,
                         peerRequired: Config.flag("FACEID_PEER_REQUIRED", false),
+                        camera: ProcessInfo.processInfo.environment["FACEID_CAMERA_ID"],
+                        backupCamera: ProcessInfo.processInfo.environment["FACEID_BACKUP_CAMERA_ID"],
                         limits: (try? Seal().snapshot(required: false))?.limits ?? SealLimits())
                 },
                 capture: { try NativeDaemonCapture(policy: $0, privileged: $1) },

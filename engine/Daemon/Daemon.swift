@@ -17,7 +17,7 @@ struct BlinkCheck {
         if let last, now - last > 0.45 { self = BlinkCheck() }
         last = now
         switch eyes {
-        case .unknown: self = BlinkCheck()
+        case .unknown, .unreadable: self = BlinkCheck()
         case .closed:
             if started && closedAt == nil { closedAt = now }
         case .open:
@@ -30,13 +30,14 @@ struct BlinkCheck {
     }
 }
 
-struct DaemonPolicy {
+struct DaemonPolicy: Equatable {
     var enrolled: [[Float]]
     var threshold: Float = Config.defaultCosineThreshold
     var liveness = true
     var peerRequired = false
     var peerKey: Data? = nil
     var camera: String? = nil
+    var backupCamera: String? = nil
     var limits = SealLimits()
 }
 struct DaemonObservation {
@@ -56,11 +57,13 @@ struct DaemonObservation {
     var learn: (() -> Void)? = nil
 }
 protocol DaemonCapture: AnyObject {
+    var requiresWarmup: Bool { get }
     func next() throws -> DaemonObservation?
     func close()
     func next(warmingUp: Bool) throws -> DaemonObservation?
 }
 extension DaemonCapture {
+    var requiresWarmup: Bool { true }
     func next(warmingUp: Bool) throws -> DaemonObservation? { try next() }
 }
 
@@ -148,9 +151,19 @@ final class Daemon {
     private let holderLock = NSLock()
     private var heldSince: TimeInterval?
     private var limit = FailureLimit()
+    private struct QuickMatch {
+        let scope: String
+        let policy: DaemonPolicy
+        let vector: [Float]
+        let time: ContinuousClock.Instant
+    }
+    private let quickClock = ContinuousClock()
+    private var quickMatch: QuickMatch?
+    private var quickGeneration: UInt64 = 0
     /// 8 s of scan, 35 s for a paired Mac, and margin.
     static let longestHold: TimeInterval = 60
     /// This far above the bar a frame is a clear match: two of them authenticate.
+    static let quickMinimumFrames = 3
     static let clearMargin: Float = 0.08
 
     private func hold() { holderLock.withLock { heldSince = dependencies.now() } }
@@ -268,9 +281,11 @@ final class Daemon {
             } : nil
         if budget.cancelled { return "FAIL" }
         var finishScan: ((Bool) -> Void)?
+        var releaseScan: (() -> Void)?
         let reply = scan(
             policy, privileged: privileged, lockScreen: verb == "VERIFY_LOCK", budget: budget,
-            reason: &resultReason, finishScan: &finishScan, clientFD: clientFD, peer: peerStep,
+            reason: &resultReason, finishScan: &finishScan, releaseScan: &releaseScan, clientFD: clientFD, peer: peerStep,
+            quickScope: ["VERIFY", "VERIFY_LOCK"].contains(verb) ? "\(euid):\(verb)" : nil,
             context: verb == "VERIFY_AUTHZ"
                 ? Self.authorizationSubtitle(parts.count > 1 ? parts[1] : "")
                 : verb == "VERIFY_DIALOG" ? (dialogKind == "keychain" ? "Keychain" : dialogKind == "system" ? "Password" : "Administrator")
@@ -278,11 +293,13 @@ final class Daemon {
         let answer = budget.cancelled ? "FAIL" : reply
         resultOK = answer == "OK"
         finishScan?(resultOK)
+        releaseScan?()
         return answer
     }
     private func scan(
         _ policy: DaemonPolicy, privileged: Bool, lockScreen: Bool, budget: RequestBudget,
-        reason: inout String, finishScan: inout ((Bool) -> Void)?, clientFD: Int32?, peer: (() -> Bool)? = nil, context: String? = nil
+        reason: inout String, finishScan: inout ((Bool) -> Void)?, releaseScan: inout (() -> Void)?, clientFD: Int32?, peer: (() -> Bool)? = nil,
+        quickScope: String? = nil, context: String? = nil
     )
         -> String
     {
@@ -308,16 +325,30 @@ final class Daemon {
         // and the HUD about a second, enough to push a late match past its deadline.
         defer {
             let camera = openCamera, held = !cameraReleased
-            if camera == nil {
-                if held { release() }
-            } else {
-                dependencies.afterAnswer { [self] in
-                    camera?.close()
-                    if held { release() }
+            // Publish the accepted result before another scan takes the camera slot.
+            releaseScan = { [self] in
+                if let camera {
+                    dependencies.afterAnswer { [self] in
+                        camera.close()
+                        if held { release() }
+                    }
+                } else if held {
+                    release()
                 }
             }
         }
         guard !budget.cancelled else { reason = "cancelled-before-camera"; return "FAIL" }
+        let quickAllowed = quickScope != nil && policy.limits.quickWindow > 0
+            && !policy.liveness && !policy.peerRequired && !policy.limits.blink && !policy.limits.gaze
+        let (previousMatch, generation) = holderLock.withLock { () -> (QuickMatch?, UInt64) in
+            defer { quickMatch = nil }
+            quickGeneration &+= 1
+            return (quickMatch, quickGeneration)
+        }
+        let reference = previousMatch.flatMap { match in
+            quickAllowed && match.scope == quickScope && match.policy == policy ? match : nil
+        }
+        var fullMatch: QuickMatch?
         let hud =
             (privileged || Config.hudEnabled)
             ? dependencies.hud(
@@ -335,7 +366,12 @@ final class Daemon {
             let gone = budget.disconnected()
             if gone && !reason.hasPrefix("cancelled") { reason = "cancelled " + reason }
             let quiet = gone || hud?.cancelled == true
-            finishScan = { [dependencies, finalPrompt, learning] accepted in
+            finishScan = { [self, finalPrompt, learning, fullMatch] accepted in
+                if accepted && !quiet, let fullMatch {
+                    holderLock.withLock {
+                        if generation == quickGeneration { quickMatch = fullMatch }
+                    }
+                }
                 let last = quiet || (finalPrompt == "SUCCESS" && !accepted) ? "QUIT" : finalPrompt
                 let learn = accepted && !quiet ? learning : nil
                 guard hud != nil || learn != nil else { return }
@@ -373,9 +409,10 @@ final class Daemon {
         var maximumBrightness: Float = 0
         var gaveUp = false
         var matches = 0
+        var quickFrames = 0
         var frames = 0
         var faces = 0
-        var warmup = CaptureWarmup()
+        var warmup = CaptureWarmup(limit: capture.requiresWarmup ? Config.cameraWarmupFrames : 0)
         var occluded = false
         var occlusionSeen = false
         var strangerFrames = 0, ownerFrames = 0   // below and above the bar
@@ -517,8 +554,10 @@ final class Daemon {
             }
             below = 0
             // Not during the turn itself. A blink or a glance away only skips its frames.
+            var reliableAttention = false
             if (policy.limits.attention || strictEyes) && baseline == nil {
                 let eyes = row.eyes()
+                reliableAttention = eyes == .open
                 if policy.limits.blink {
                     blink.update(eyes, vector: row.vector, now: lastFrame)
                     if !blink.done {
@@ -528,7 +567,7 @@ final class Daemon {
                         continue
                     }
                 }
-                if eyes != .open {
+                if eyes != .open && (strictEyes || eyes != .unreadable) {
                     finalPrompt = "ATTENTION"
                     averted += 1
                     if averted == 6 || strictEyes { hud?.prompt("LOOK"); looked = true }
@@ -549,7 +588,21 @@ final class Daemon {
             if turning && streak < 3 { continue }
             // Two clear frames are enough; a match close to the bar has to hold for four.
             let clear = turning || row.score >= bar + Self.clearMargin
-            if matches >= (privileged ? 2 : Config.verifyRequiredMatches) + (clear ? 0 : 2) + (occluded ? 1 : 0) {
+            let required = (privileged ? 2 : Config.verifyRequiredMatches) + (clear ? 0 : 2) + (occluded ? 1 : 0)
+            let freshReference = reference.flatMap { candidate in
+                candidate.time.duration(to: quickClock.now) < .seconds(policy.limits.quickWindow) ? candidate : nil
+            }
+            // Require consecutive fresh frames. The frame count includes observations skipped
+            // for lighting, attention or identity, so they break the quick sequence.
+            if let freshReference, frames == quickFrames + 1, !turning, !occluded, !spoof.suspicious,
+               reliableAttention, row.spoof?.glare != nil,
+               row.score >= max(0.65, bar + Self.clearMargin),
+               Cosine.similarity(row.vector, freshReference.vector) >= 0.8 {
+                quickFrames += 1
+            }
+            let repeatMatch = freshReference != nil && quickFrames >= Self.quickMinimumFrames
+            let minimum = freshReference == nil ? required : max(required, Self.quickMinimumFrames)
+            if repeatMatch || matches >= minimum {
                 if hud?.cancelled == true { reason = "cancelled"; return "CANCEL" }
                 guard !budget.cancelled && ProcessInfo.processInfo.systemUptime < end else { break }
                 if let peer {
@@ -569,13 +622,20 @@ final class Daemon {
                     }
                 }
                 guard !budget.cancelled else { reason = "cancelled"; return "FAIL" }
-                if !occluded { learning = row.learn }
+                if !occluded && !repeatMatch { learning = row.learn }
+                if !repeatMatch, quickAllowed, reliableAttention, !turning, !occluded,
+                   !spoof.suspicious, row.score >= max(0.65, bar + Self.clearMargin), !row.vector.isEmpty,
+                   let quickScope {
+                    fullMatch = QuickMatch(scope: quickScope, policy: policy, vector: row.vector,
+                                           time: quickClock.now)
+                }
                 reason =
                     String(
                         format: "score=%.3f frames=%d faces=%d bright=%.0f t=%.1fs",
                         row.score, frames, faces, maximumBrightness,
                         ProcessInfo.processInfo.systemUptime - start)
                     + timing()
+                    + (repeatMatch ? " quick-repeat" : "")
                     + (turning ? " head-turn" : "") + (occluded ? " possible-lower-face-occlusion" : "")
                 finalPrompt = "SUCCESS"
                 matched = true

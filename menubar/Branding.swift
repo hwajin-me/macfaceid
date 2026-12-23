@@ -227,7 +227,10 @@ final class Settings: ObservableObject {
     static var dialogModeStored: String {
         let d = UserDefaults.standard
         if let mode = d.string(forKey: "faceid.dialogMode"), ["together", "face-first", "off"].contains(mode) { return mode }
-        return d.object(forKey: "faceid.dialogAdmin") as? Bool == false ? "face-first" : "together"
+        if let legacy = d.object(forKey: "faceid.dialogAdmin") as? Bool {
+            return legacy ? "together" : "face-first"
+        }
+        return Status.tokenActive ? "off" : "together"
     }
 
     @Published var faceWait: Double { didSet { d.set(faceWait, forKey: "faceid.faceWait") } }
@@ -259,7 +262,15 @@ final class Settings: ObservableObject {
     /// Face ID inside Apple's administrator and login-keychain dialogs (SecurityDialogFace).
     /// Administrator and other authorization dialogs: "together" (Face ID while the dialog is open),
     /// "face-first" (scan before the dialog) or "off".
-    @Published var dialogMode: String { didSet { d.set(dialogMode, forKey: "faceid.dialogMode") } }
+    private var applyingDefaultDialogMode = false
+    @Published var dialogMode: String {
+        didSet { if !applyingDefaultDialogMode { d.set(dialogMode, forKey: "faceid.dialogMode") } }
+    }
+    func applyDefaultDialogMode(_ mode: String) {
+        applyingDefaultDialogMode = true
+        defer { applyingDefaultDialogMode = false }
+        dialogMode = mode
+    }
     /// sudo: "together", "face-first", "touchid-first" or "off".
     @Published var sudoMode: String { didSet { d.set(sudoMode, forKey: "faceid.sudoMode") } }
     @Published var dialogKeychain: Bool { didSet { d.set(dialogKeychain, forKey: "faceid.dialogKeychain"); limits.skipKeychain = !dialogKeychain } }
@@ -284,6 +295,19 @@ final class Settings: ObservableObject {
     @Published var lockHUDDisplay: String { didSet { d.set(lockHUDDisplay, forKey: "faceid.lockHUDDisplay") } }
     /// Index de la caméra, ou -1 pour laisser le moteur choisir (il évite alors
     /// l'iPhone appairé, que macOS expose comme caméra et place parfois en premier).
+    @Published var cameraKeepOnAC = UserDefaults.standard.bool(forKey: "faceid.cameraKeepOnAC") {
+        didSet { d.set(cameraKeepOnAC, forKey: "faceid.cameraKeepOnAC") }
+    }
+    @Published var backupCameraID = UserDefaults.standard.string(forKey: "faceid.backupCameraID") ?? "" {
+        didSet { d.set(backupCameraID, forKey: "faceid.backupCameraID") }
+    }
+    @Published var primaryCameraID = UserDefaults.standard.string(forKey: "faceid.primaryCameraID") {
+        didSet { d.set(primaryCameraID, forKey: "faceid.primaryCameraID") }
+    }
+    var sealedPrimaryCamera: String? {
+        if let primaryCameraID, !primaryCameraID.isEmpty { return primaryCameraID }
+        return Cameras.sealedID(index: primaryCameraID == nil ? cameraIndex : -1)
+    }
     @Published var cameraIndex: Int { didSet { d.set(cameraIndex, forKey: "faceid.camera") } }
 
     private static func keychainWait(_ seconds: Double) -> Int {
@@ -333,9 +357,12 @@ final class Settings: ObservableObject {
                  "FACEID_ADAPTIVE": adaptive ? "1" : "0",
                  "FACEID_HISTORY": history ? "1" : "0",
                  "FACEID_PARALLAX": parallax ? "1" : "0",
+                 "FACEID_CAMERA_KEEP_ON_AC": cameraKeepOnAC ? "1" : "0",
                  "FACEID_HUD": hud ? "1" : "0",
                  FusionDisplay.preferenceKey: lockHUDDisplay]
-        if cameraIndex >= 0 { e["FACEID_CAMERA"] = String(cameraIndex) }
+        if let primaryCameraID, !primaryCameraID.isEmpty { e["FACEID_CAMERA_ID"] = primaryCameraID }
+        if primaryCameraID == nil && cameraIndex >= 0 { e["FACEID_CAMERA"] = String(cameraIndex) }
+        if !backupCameraID.isEmpty { e["FACEID_BACKUP_CAMERA_ID"] = backupCameraID }
         // The app scans administrator dialogs itself: the plug-in's sequential scan steps aside.
         if SecurityDialogFace.adminActive { e["FACEID_DIALOG_FACE"] = "1" }
         e["FACEID_DIALOG_MODE"] = dialogMode

@@ -152,6 +152,18 @@ private let notchScale: CGFloat = {
     }
 }()
 private let notchStyle = option("--style", key: "faceid.notchStyle") ?? "fusion"
+private let iconChoice = option("--icon", key: "faceid.notchIcon") ?? "theme"
+private let animationSpeed: Double = {
+    guard let value = option("--speed", key: "faceid.notchSpeed").flatMap(Double.init),
+          value.isFinite, (0.75...2).contains(value) else { return 1 }
+    return value
+}()
+private func customText(_ state: String, _ field: String, _ fallback: String) -> String {
+    guard let raw = preferences?.string(forKey: "faceid.notchText." + state + "." + field) else { return fallback }
+    let value = String(raw.prefix(64)).components(separatedBy: .newlines).joined(separator: " ")
+        .trimmingCharacters(in: .whitespacesAndNewlines)
+    return value.isEmpty ? fallback : value
+}
 private let motion = option("--motion", key: "faceid.notchMotion")
 
 /// Les dimensions sont en points. L'encoche vient des zones sûres du véritable
@@ -514,7 +526,7 @@ final class HUD: NSObject, NSApplicationDelegate {
         root = CALayer()
         root.frame = host.bounds
         root.contentsScale = scale
-        root.speed = motion == "quick" && !reduceMotion ? 1.45 : 1
+        root.speed = reduceMotion ? 1 : Float(animationSpeed) * (motion == "quick" ? 1.45 : 1)
         host.addSublayer(root)
 
         pill = CAShapeLayer()
@@ -591,8 +603,11 @@ final class HUD: NSObject, NSApplicationDelegate {
         expression.move(to: CGPoint(x: 23, y: 23))
         expression.addQuadCurve(to: CGPoint(x: 41, y: 23), control: CGPoint(x: 32, y: 15))
         _ = line(expression, width: 2.3)
-        if ["faceid", "ice"].contains(notchStyle),
-           let symbol = NSImage(systemSymbolName: "faceid", accessibilityDescription: nil)?
+        let symbols = ["face": "person.crop.circle", "shield": "checkmark.shield",
+                       "focus": "viewfinder", "iris": "eye"]
+        let icon = symbols[iconChoice] ?? (["faceid", "ice"].contains(notchStyle) ? "faceid" : nil)
+        if let icon,
+           let symbol = NSImage(systemSymbolName: icon, accessibilityDescription: nil)?
             .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: ICON * scale, weight: .regular)
                 .applying(.init(paletteColors: [notchStyle == "ice" ? .systemCyan : GREEN]))) {
             faceLayer.sublayers = nil
@@ -637,10 +652,10 @@ final class HUD: NSObject, NSApplicationDelegate {
 
         let textX = left + ICON + 20
         let textWidth = geometry.centerX + 148 - 24 - textX
-        label = textLayer(requestContext == "Mugshot" ? "Face ID" : requestContext, size: 18, weight: .semibold,
+        label = textLayer(customText("scan", "title", requestContext == "Mugshot" ? "Face ID" : requestContext), size: 18, weight: .semibold,
                           frame: CGRect(x: textX, y: top - 36 - 24, width: textWidth, height: 24),
                           color: .white, scale: scale)
-        subtitle = textLayer(T("Looking for your face", "Recherche du visage"),
+        subtitle = textLayer(customText("scan", "message", T("Looking for your face", "Recherche du visage")),
                              size: 11, weight: .regular,
                              frame: CGRect(x: textX + 9, y: top - 64 - 17,
                                            width: textWidth - 9, height: 17),
@@ -712,7 +727,7 @@ final class HUD: NSObject, NSApplicationDelegate {
 
     // ---------- animations ancrées à l'encoche ----------
     func appear() {
-        morph(width: geometry.width, bodyHeight: 112 * notchScale, duration: 0.32)
+        morph(width: geometry.width, bodyHeight: 112 * notchScale, duration: 0.16)
         fade(pill, to: 1, duration: 0.18)
         let resting = content.position
         moveContent(to: resting, from: CGPoint(x: resting.x, y: resting.y + 9))
@@ -830,11 +845,12 @@ final class HUD: NSObject, NSApplicationDelegate {
         CATransaction.commit()
         guard !reduceMotion, effect != "still" else { return }
         let animation = CAKeyframeAnimation(keyPath: effect == "shake" ? "transform.translation.x" :
-            effect == "pulse" ? "opacity" : "transform.scale")
+            effect == "pulse" ? "opacity" : effect == "lift" ? "transform.translation.y" : "transform.scale")
         switch effect {
         case "shake": animation.values = [0, -3, 3, -2, 2, 0]
         case "bounce": animation.values = [0.84, 1.09, 0.98, 1]
         case "pulse": animation.values = [1, 0.42, 1]
+        case "lift": animation.values = [0, 5, 2, 0]
         default: return
         }
         animation.duration = effect == "pulse" ? 0.56 : 0.36
@@ -858,7 +874,7 @@ final class HUD: NSObject, NSApplicationDelegate {
         stopScanning()
         let waiting = !lockScreenMode && ProcessInfo.processInfo.environment["FACEID_PEER_REQUIRED"] == "1"
         let detail = waiting ? T("Check other Mac", "Vérifiez l’autre Mac") : T("Face matched", "Visage reconnu")
-        setText(T("Recognized", "Reconnu"), detail: detail, color: GREEN)
+        setStateText("success", title: T("Recognized", "Reconnu"), detail: detail, color: GREEN)
         fade(faceLayer, to: 0, duration: 0.18)
         fade(circle, to: 1, duration: 0.12)
         fade(mark, to: 1, duration: 0.12)
@@ -871,7 +887,7 @@ final class HUD: NSObject, NSApplicationDelegate {
 
     func showPassword(_ detail: String, color: NSColor = AMBER) {
         stopScanning()
-        setText(T("Password", "Mot de passe"), detail: detail, color: color)
+        setStateText("failure", title: T("Password", "Mot de passe"), detail: detail, color: color)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         mark.path = lockPath()
@@ -889,6 +905,10 @@ final class HUD: NSObject, NSApplicationDelegate {
         showPassword(detail, color: color)
         eventAppearance("error", color: color)
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in self?.dismiss() }
+    }
+
+    func setStateText(_ state: String, title: String, detail: String, color: NSColor) {
+        setText(customText(state, "title", title), detail: customText(state, "message", detail), color: color)
     }
 
     func setText(_ title: String, detail: String, color: NSColor) {
@@ -1002,18 +1022,18 @@ final class HUD: NSObject, NSApplicationDelegate {
         switch event {
         case "SUCCESS", "OK": succeed()
         case "LIGHT" where !done:
-            setText(requestContext, detail: T("Use even lighting", "Éclairage uniforme"), color: AMBER)
+            setStateText("light", title: requestContext, detail: T("Use even lighting", "Éclairage uniforme"), color: AMBER)
         case "SCAN" where !done:   // back to the plain scan after a hint
-            setText(requestContext, detail: "", color: .white)
+            setStateText("scan", title: requestContext, detail: "", color: .white)
         case "TURN" where !done:
-            setText(requestContext, detail: T("Turn your head slightly", "Tournez un peu la tête"), color: .white)
+            setStateText("turn", title: requestContext, detail: T("Turn your head slightly", "Tournez un peu la tête"), color: .white)
         case "BLINK" where !done:
-            setText(requestContext, detail: T("Blink once", "Clignez des yeux"), color: .systemCyan)
+            setStateText("blink", title: requestContext, detail: T("Blink once", "Clignez des yeux"), color: .systemCyan)
         case "LOOK" where !done:
-            setText(requestContext, detail: T("Look at camera", "Regardez la caméra"), color: .systemCyan)
+            setStateText("look", title: requestContext, detail: T("Look at camera", "Regardez la caméra"), color: .systemCyan)
         case "PEER" where !done:
             quit(after: 45)   // a person decides on the other Mac: longer than the scan
-            setText(requestContext, detail: T("Approve on your other Mac", "Approuvez sur votre autre Mac"), color: .systemCyan)
+            setStateText("peer", title: requestContext, detail: T("Approve on your other Mac", "Approuvez sur votre autre Mac"), color: .systemCyan)
         case "MISMATCH": failed(T("No match", "Visage inconnu"), color: .systemRed)
         case "ATTENTION": failed(T("Check gaze", "Vérifiez le regard"), color: .systemCyan)
         case "DARK": failed(T("Check lighting", "Vérifiez la lumière"), color: AMBER)

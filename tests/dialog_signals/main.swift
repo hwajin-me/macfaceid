@@ -8,6 +8,18 @@ func check(_ ok: Bool, _ name: String) {
     if !ok { failures += 1 }
 }
 
+check(!DialogSignals.canTypeAfterWrite(unsupported: false, initial: 0, current: 0, sameInput: true),
+      "cleared or ambiguous AX write is not retried")
+check(DialogSignals.canTypeAfterWrite(unsupported: true, initial: 0, current: 0, sameInput: true),
+      "untouched unsupported field permits fallback")
+check(!DialogSignals.canTypeAfterWrite(unsupported: true, initial: 2, current: 0, sameInput: true),
+      "cleared partial entry is not retyped")
+for (count, keys, target, allowed) in [(8 as Int?, UInt32(3), true, true), (0, 3, true, false),
+    (7, 3, true, false), (8, 5, true, false), (8, 3, false, false), (nil, 3, true, false)] {
+    check(DialogSignals.canConfirm(expected: 8, current: count, originalKeys: 3, currentKeys: keys,
+                                   sameTarget: target) == allowed, "confirmation requires unchanged input and target")
+}
+
 let t0 = Date(timeIntervalSince1970: 1_000_000)
 let dialog = DialogSignals.Window(id: 7, bounds: CGRect(x: 0, y: 0, width: 440, height: 300), title: nil)
 let keychainWords = { (s: String) in s.lowercased().contains("keychain") }
