@@ -38,7 +38,11 @@ jobs:
           [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
           grep -qxF "  version \"${tag#v}\"" "$cask"
           grep -qxF "  sha256 \"${digest#sha256:}\"" "$cask"
-          grep -qF "url \"https://github.com/$SOURCE/releases/download/v#{version}/Mugshot.pkg\"" "$cask"
+          if ! grep -qxF "  url \"https://github.com/$SOURCE/releases/download/v#{version}/Mugshot.pkg\"" "$cask"; then
+            # A release published before the rename keeps its original asset URL.
+            [[ "$SOURCE" == hwajin-me/mugshot ]]
+            grep -qxF '  url "https://github.com/hwajin-me/macfaceid/releases/download/v#{version}/Mugshot.pkg"' "$cask"
+          fi
           mkdir -p Casks
           cp "$cask" Casks/mugshot.rb
           git add Casks/mugshot.rb

@@ -20,12 +20,21 @@ done
 [[ "$MARKETING" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo 'Expected a numeric semantic version' >&2; exit 1; }
 [[ "$BUILD" =~ ^[1-9][0-9]*$ ]] || { echo 'Expected a positive build number' >&2; exit 1; }
 [ -z "$(git status --porcelain)" ] || { echo 'Commit all release sources before building or publishing' >&2; exit 1; }
-REPO="${RELEASE_REPO:-hwajin-me/macfaceid}"
-# The source checked, the release and the appcast must all be the same repository.
-case "$(git remote get-url origin)" in
-  *"github.com:$REPO.git" | *"github.com/$REPO.git" | *"github.com:$REPO" | *"github.com/$REPO") ;;
-  *) echo "origin is not $REPO: set RELEASE_REPO or fix the remote" >&2; exit 1 ;;
+# GitHub resolves the previous origin name after a rename. Use the current name for
+# the release, the cask URL and the update feed embedded in the app.
+ORIGIN="$(git remote get-url origin)"
+ORIGIN="${ORIGIN%.git}"
+case "$ORIGIN" in
+  https://github.com/*) ORIGIN_REPO="${ORIGIN#https://github.com/}" ;;
+  git@github.com:*) ORIGIN_REPO="${ORIGIN#git@github.com:}" ;;
+  ssh://git@github.com/*) ORIGIN_REPO="${ORIGIN#ssh://git@github.com/}" ;;
+  *) echo 'origin must point to a GitHub repository' >&2; exit 1 ;;
 esac
+[[ "$ORIGIN_REPO" =~ ^[[:alnum:]_.-]+/[[:alnum:]_.-]+$ ]] || { echo 'Invalid GitHub origin' >&2; exit 1; }
+REPO="$(gh api "repos/$ORIGIN_REPO" --jq .full_name)"
+[[ "$REPO" =~ ^[[:alnum:]_.-]+/[[:alnum:]_.-]+$ ]] || { echo 'Could not resolve GitHub origin' >&2; exit 1; }
+[[ "${RELEASE_REPO:-$REPO}" == "$REPO" ]] || { echo "RELEASE_REPO must match the current origin name: $REPO" >&2; exit 1; }
+export RELEASE_REPO="$REPO"
 TAG="v$MARKETING"
 COMMIT="$(git rev-parse HEAD)"
 DMG="$HERE/dist/Mugshot.dmg"
@@ -78,7 +87,7 @@ fi
 if [ "$PUBLISH" = true ]; then
   gh release edit "$TAG" --repo "$REPO" --draft=false --latest
   # Publishing starts the cask update workflow in this repository.
-  echo "Mugshot $MARKETING is public. Homebrew tap: brew tap $REPO https://github.com/$REPO.git"
+  echo "Mugshot $MARKETING is public. Homebrew tap: brew tap ${REPO%/*}/mugshot https://github.com/$REPO.git"
 else
   echo "Draft ready. Complete the real installation/lock/uninstall checks before --reuse --publish."
 fi

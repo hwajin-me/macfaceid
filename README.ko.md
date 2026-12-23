@@ -6,7 +6,7 @@ Mac 카메라로 로컬 관리자 인증과 sudo를 수행하고, 이미 로그�
 
 ## 설치 및 초기 설정
 
-[GitHub Releases](../../releases)에서 `Mugshot.pkg`를 받아 설치하거나 `brew tap hwajin-me/macfaceid https://github.com/hwajin-me/macfaceid.git` 후 `brew install --cask hwajin-me/macfaceid/mugshot`을 실행하세요. 앱을 열고 카메라 권한을 허용한 뒤 **얼굴**에서 등록하고 **개요**에서 인식을 테스트합니다.
+[GitHub Releases](../../releases)에서 `Mugshot.pkg`를 받아 설치하거나 `brew tap hwajin-me/mugshot https://github.com/hwajin-me/macfaceid.git` 후 `brew install --cask hwajin-me/mugshot/mugshot`을 실행하세요. 앱을 열고 카메라 권한을 허용한 뒤 **얼굴**에서 등록하고 **개요**에서 인식을 테스트합니다.
 
 ## 상세 설정
 
