@@ -1,3 +1,5 @@
+[English](README.md) · [한국어](README.ko.md) · [日本語](README.ja.md)
+
 <div align="center">
   <img src=".github/assets/logo.png" width="104" alt="Mugshot app icon">
   <h1>Mugshot</h1>
@@ -44,6 +46,26 @@ FileVault, first login after restart, SSH sudo, browsers, and third-party passwo
 - **Access Conditions** lets you limit recognition to configured environments. Missing required readings pause recognition.
 - **Notch & Motion** offers icon styles, animation speed, state-specific labels and messages, and a preview.
 - **iCloud & Macs** contains optional encrypted iCloud face and profile backups. Camera and display choices are restored only for the Mac that saved them. Where peer approval is available, the other Mac requires local approval and the requesting Mac uses its own locally stored password.
+
+## Notch and HUD
+
+Open **Notch & Motion** and choose an icon, display size, animation style, and speed. Select **Preview** to see changes without starting authentication. Customize the title and message for each recognition state, including success, failure, lighting, and requests to look at the camera or turn your head.
+
+| Success | Lighting guidance | Recognition failure |
+| --- | --- | --- |
+| ![Success HUD](.github/assets/screenshots/notch-success.png) | ![Lighting HUD](.github/assets/screenshots/notch-warning.png) | ![Failure HUD](.github/assets/screenshots/notch-error.png) |
+
+## Setup guide
+
+**General** contains launch at login, Dock and menu bar visibility, and menu bar icon. **Updates** lets you check manually or enable automatic checks and installation.
+
+| Goal | Where to configure it |
+| --- | --- |
+| Select a camera | In **Face**, choose a primary camera and an optional backup. The backup is tried when the primary cannot start or deliver a first frame. Enable AC camera reuse only if you want the session to stay running between scans while plugged in. |
+| Configure recognition | In **Face › Security**, choose head-turn, attention, blink, and gaze checks. Quick recognition requires three fresh matching frames and a recent successful match within the configured window. |
+| Use a smart card | In **Terminal & Prompts**, pair Mugshot's smart card. If macOS offers the paired card in a supported dialog, select it and follow the PIN prompt. macOS controls card availability, prompt focus, and submission. |
+| Restore another Mac | In **iCloud & Macs**, create an encrypted face/profile backup. On the destination Mac, select the backup, enter the same passphrase, and confirm the restore. Camera and display settings are device-specific. |
+| Customize lock-screen behavior | In **macOS Session**, grant the requested permission, choose the display, and configure recognition triggers. |
 
 ## Screenshots
 

@@ -6,6 +6,14 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [1.5.3] - 2026-12-23
+
+- Add General settings for launch at login, Dock and menu bar visibility, and menu bar icons.
+- Add an Updates page with manual checks, automatic update controls, and the last check time.
+- Show version, face enrollment, camera, smart card and iCloud status in Overview.
+- Restore focus to the original administrator dialog within a bounded retry when the user has not switched targets.
+- Add English, Korean and Japanese setup guides and transparent HUD preview captures.
+
 ## [1.5.2] - 2026-12-23
 
 - Add per-Mac primary and backup cameras, optional camera reuse on AC power, and three-frame quick recognition.
@@ -465,7 +473,8 @@ checks and for adding the deployment-target audit ([#5](https://github.com/Loren
 - The PAM rule is `sufficient`: any failure falls back to the password, no lockout.
 - Face embeddings stay local and never leave the machine.
 
-[Unreleased]: https://github.com/hwajin-me/macfaceid/compare/v1.5.2...HEAD
+[Unreleased]: https://github.com/hwajin-me/macfaceid/compare/v1.5.3...HEAD
+[1.5.3]: https://github.com/hwajin-me/macfaceid/compare/v1.5.2...v1.5.3
 [1.5.2]: https://github.com/hwajin-me/macfaceid/compare/v1.5.1...v1.5.2
 [1.5.1]: https://github.com/hwajin-me/macfaceid/compare/v1.5.0...v1.5.1
 [1.5.0]: https://github.com/hwajin-me/macfaceid/compare/v1.4.3...v1.5.0

@@ -1887,6 +1887,81 @@
       "ru": "Проверить распознавание",
       "zh-Hans": "测试识别"
     },
+    "settings.general": {
+      "en": "General",
+      "ko": "일반",
+      "ja": "一般"
+    },
+    "settings.update": {
+      "en": "Updates",
+      "ko": "업데이트",
+      "ja": "アップデート"
+    },
+    "settings.menuIcon": {
+      "en": "Menu bar icon",
+      "ko": "메뉴 막대 아이콘",
+      "ja": "メニューバーのアイコン"
+    },
+    "settings.menuIcon.default": {
+      "en": "Mugshot",
+      "ko": "Mugshot",
+      "ja": "Mugshot"
+    },
+    "settings.menuIcon.face": {
+      "en": "Face",
+      "ko": "얼굴",
+      "ja": "顔"
+    },
+    "settings.menuIcon.shield": {
+      "en": "Shield",
+      "ko": "방패",
+      "ja": "シールド"
+    },
+    "settings.menuIcon.camera": {
+      "en": "Camera",
+      "ko": "카메라",
+      "ja": "カメラ"
+    },
+    "settings.overview.status": {
+      "en": "Status",
+      "ko": "상태",
+      "ja": "状態"
+    },
+    "settings.ready": {
+      "en": "Ready",
+      "ko": "준비됨",
+      "ja": "準備完了"
+    },
+    "settings.notReady": {
+      "en": "Not configured",
+      "ko": "설정 안 됨",
+      "ja": "未設定"
+    },
+    "settings.version": {
+      "en": "Version",
+      "ko": "버전",
+      "ja": "バージョン"
+    },
+    "settings.update.download": {
+      "en": "Automatically install updates",
+      "ko": "업데이트 자동 설치",
+      "ja": "アップデートを自動インストール"
+    },
+    "settings.update.last": {
+      "en": "Last checked",
+      "ko": "최근 확인",
+      "ja": "最終確認"
+    },
+    "settings.update.check": {
+      "en": "Check for Updates…",
+      "ko": "업데이트 확인…",
+      "ja": "アップデートを確認…"
+    },
+    "settings.update.unavailable": {
+      "en": "This build has no update feed.",
+      "ko": "이 빌드에는 업데이트 피드가 없습니다.",
+      "ja": "このビルドには更新フィードがありません。"
+    },
     "set.update.auto": {
       "de": "Automatisch nach Updates suchen",
       "en": "Check for updates automatically",

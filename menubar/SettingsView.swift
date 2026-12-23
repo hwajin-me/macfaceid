@@ -3,6 +3,7 @@
 // C'est ce que voit l'utilisateur quand il ouvre l'app. Elle commence par répondre à la
 // question « est-ce que ça marche ? » et donne accès aux réglages de chaque fonction.
 import SwiftUI
+import Sparkle
 import Carbon.HIToolbox
 
 struct SettingsView: View {
@@ -43,7 +44,8 @@ struct SettingsView: View {
     @State private var showingLockSetup = false
     @State private var testResult: TestResult?
     @State private var isTesting = false
-    @State private var autoUpdate = true
+    @State private var loginEnabled = false
+    @AppStorage("faceid.menuIcon") private var menuIcon = "default"
     @State private var accessibilityTrusted = LockScreenAccessibility.isTrusted
     @State private var hasPassword = false
     // Root-owned bundle (installer package): the engine refuses privileged checks otherwise.
@@ -64,10 +66,12 @@ struct SettingsView: View {
     struct TestResult { let ok: Bool; let detail: String; var failure: String? = nil }
 
     private enum Page: String, Hashable, CaseIterable {
-        case overview, face, session, terminal, security, notch, conditions, devices
+        case overview, general, update, face, session, terminal, security, notch, conditions, devices
         var title: String {
             switch self {
             case .overview: return L("ui.overview")
+            case .general: return L("settings.general")
+            case .update: return L("settings.update")
             case .face: return L("home.face")
             case .session: return L("home.session")
             case .terminal: return L("page.prompts")
@@ -80,6 +84,8 @@ struct SettingsView: View {
         var symbol: String {
             switch self {
             case .overview: return "rectangle.grid.2x2"
+            case .general: return "gearshape"
+            case .update: return "arrow.trianglehead.clockwise"
             case .face: return "faceid"
             case .session: return "lock.display"
             case .terminal: return "terminal"
@@ -92,6 +98,8 @@ struct SettingsView: View {
         var color: Color {
             switch self {
             case .overview: return .gray
+            case .general: return .gray
+            case .update: return .blue
             case .face: return .green
             case .session: return .indigo
             case .terminal: return Color(white: 0.28)
@@ -123,7 +131,7 @@ struct SettingsView: View {
             List(selection: $page) {
                 links([.overview, .face])
                 Section(L("ui.authentication")) { links([.session, .terminal, .security, .conditions]) }
-                Section(L("ui.settings")) { links([.notch, .devices]) }
+                Section(L("ui.settings")) { links([.general, .notch, .devices, .update]) }
             }
             .listStyle(.sidebar)
             .navigationSplitViewColumnWidth(min: 200, ideal: 220, max: 280)
@@ -191,6 +199,8 @@ struct SettingsView: View {
                 if destination != .overview || !privilegedBlocked { attentionSection }
                 switch destination {
                 case .overview: overviewPage
+                case .general: generalPage
+                case .update: updatePage
                 case .face: facePage
                 case .session: lockScreenPage
                 case .terminal: terminalPage
@@ -290,17 +300,14 @@ struct SettingsView: View {
         } footer: {
             automaticFooter
         }
-        Section {
-            Toggle(L("ui.show-dock"), isOn: $showDock)
-                .onChange(of: showDock) { _, on in
-                    if !on { showMenuBar = true }
-                    (NSApp.delegate as? AppController)?.applyVisibility()
-                }
-            Toggle(L("ui.show-menu"), isOn: $showMenuBar)
-                .onChange(of: showMenuBar) { _, on in
-                    if !on { showDock = true }
-                    (NSApp.delegate as? AppController)?.applyVisibility()
-                }
+        Section(L("settings.overview.status")) {
+            LabeledContent(L("settings.version"), value: appVersion)
+            LabeledContent(L("home.face"), value: L(enrolled ? "settings.ready" : "settings.notReady"))
+            LabeledContent(L("token.title"), value: L(tokenActive ? "settings.ready" : "settings.notReady"))
+            LabeledContent(L("ui.icloud-macs"), value: sync.status)
+            LabeledContent(L("camera.primary"), value: cameras.first {
+                $0.uniqueID == settings.primaryCameraID
+            }?.name ?? L("set.behavior.camera.auto"))
         }
         supportSection
     }
@@ -1061,13 +1068,53 @@ struct SettingsView: View {
         PeerOptions(apply: applyDaemon)
     }
 
+    private var appVersion: String {
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
+        let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? ""
+        return "\(version) (\(build))"
+    }
+
+    @ViewBuilder private var generalPage: some View {
+        Section {
+            Toggle(L("menu.login"), isOn: Binding(get: { loginEnabled }, set: { desired in
+                guard let controller = NSApp.delegate as? AppController else { return }
+                if controller.loginEnabled != desired { controller.toggleLogin() }
+                loginEnabled = controller.loginEnabled
+            }))
+
+            Toggle(L("ui.show-dock"), isOn: $showDock)
+                .onChange(of: showDock) { _, on in
+                    if !on { showMenuBar = true }
+                    (NSApp.delegate as? AppController)?.applyVisibility()
+                }
+            Toggle(L("ui.show-menu"), isOn: $showMenuBar)
+                .onChange(of: showMenuBar) { _, on in
+                    if !on { showDock = true }
+                    (NSApp.delegate as? AppController)?.applyVisibility()
+                }
+            Picker(L("settings.menuIcon"), selection: $menuIcon) {
+                ForEach(["default", "face", "shield", "camera"], id: \.self) {
+                    Text(L("settings.menuIcon." + $0)).tag($0)
+                }
+            }
+            .onChange(of: menuIcon) { _, _ in (NSApp.delegate as? AppController)?.applyMenuIcon() }
+        }
+        .onAppear { loginEnabled = (NSApp.delegate as? AppController)?.loginEnabled ?? false }
+    }
+
+    @ViewBuilder private var updatePage: some View {
+        Section {
+            LabeledContent(L("settings.version"), value: appVersion)
+            if let controller = (NSApp.delegate as? AppController)?.updater {
+                UpdateControls(controller: controller)
+            } else {
+                Text(L("settings.update.unavailable")).foregroundStyle(.secondary)
+            }
+        }
+    }
+
     private var supportSection: some View {
         Section {
-            if let updater = (NSApp.delegate as? AppController)?.updater {
-                Toggle(L("set.update.auto"), isOn: $autoUpdate)
-                    .onAppear { autoUpdate = updater.updater.automaticallyChecksForUpdates }
-                    .onChange(of: autoUpdate) { _, on in updater.updater.automaticallyChecksForUpdates = on }
-            }
             HStack {
                 Button(L("set.diagnose")) { copyDiagnostics() }
                 Spacer()
@@ -1582,6 +1629,37 @@ private struct NotchTextField: View {
             .onChange(of: text) { _, value in
                 let bounded = String(value.prefix(64)).components(separatedBy: .newlines).joined(separator: " ")
                 if value != bounded { text = bounded }
+            }
+    }
+}
+
+private struct UpdateControls: View {
+    let controller: SPUStandardUpdaterController
+    @State private var automaticChecks = false
+    @State private var automaticDownloads = false
+    @State private var canCheck = false
+    @State private var lastCheck: Date?
+
+    var body: some View {
+        Toggle(L("set.update.auto"), isOn: Binding(get: { automaticChecks }, set: { enabled in
+            controller.updater.automaticallyChecksForUpdates = enabled
+            automaticChecks = controller.updater.automaticallyChecksForUpdates
+        }))
+        if controller.updater.allowsAutomaticUpdates {
+            Toggle(L("settings.update.download"), isOn: Binding(get: { automaticDownloads }, set: { enabled in
+                controller.updater.automaticallyDownloadsUpdates = enabled
+                automaticDownloads = controller.updater.automaticallyDownloadsUpdates
+            })).disabled(!automaticChecks)
+        }
+        if let lastCheck {
+            LabeledContent(L("settings.update.last")) { Text(lastCheck.formatted(date: .abbreviated, time: .shortened)) }
+        }
+        Button(L("settings.update.check")) { controller.checkForUpdates(nil) }.disabled(!canCheck)
+            .onReceive(controller.updater.publisher(for: \.canCheckForUpdates)) { canCheck = $0 }
+            .onReceive(controller.updater.publisher(for: \.lastUpdateCheckDate)) { lastCheck = $0 }
+            .onAppear {
+                automaticChecks = controller.updater.automaticallyChecksForUpdates
+                automaticDownloads = controller.updater.automaticallyDownloadsUpdates
             }
     }
 }

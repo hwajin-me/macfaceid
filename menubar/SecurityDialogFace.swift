@@ -303,13 +303,14 @@ final class SecurityDialogFace {
         // The camera starts the moment the prompt is seen; the grace period (Touch ID and typing
         // first) only holds back the typing, so a match is filled the instant it ends.
         let appeared = Date()
+        let clickBaseline = Self.pointerButtonCount
         let grace = Self.graceDelay(for: kind, touchID: touchIDAvailable)
         let fill: @MainActor () -> Void = { [weak self] in
             guard let self else { return }
             switch kind {
             case .system: self.deliverSystem(to: id, pid: pid)
             case .panel: self.deliverPanel(to: id, pid: pid)
-            case .admin, .keychain: self.deliver(to: id, kind: kind, pid: pid)
+            case .admin, .keychain: self.deliver(to: id, kind: kind, pid: pid, clickBaseline: clickBaseline)
             }
         }
         if kind == .admin, freshEarlyMatch {
@@ -578,17 +579,37 @@ final class SecurityDialogFace {
         return count > 0
     }
 
-    private func deliver(to id: AXUIElement, kind: Kind, pid: pid_t) {
-        // Everything is checked again: the dialog may have changed or closed during the scan,
-        // or the Mac may have locked.
-        guard Self.sessionAllowsTyping,
-              let (window, current, owner) = Self.openDialog(), CFEqual(window, id),
-              current == kind, owner == pid,
-              let field = Self.secureField(in: window) else { return }
-        if kind == .admin, !Self.fillAdministratorName(in: window) { return }
-        guard AXUIElementSetAttributeValue(field, kAXFocusedAttribute as CFString, kCFBooleanTrue) == .success,
-              Self.isFocused(field) else { return }
-        Self.fill(field, in: window, pid: pid, submit: Self.submits)
+    private static var pointerButtonCount: UInt32 {
+        CGEventSource.counterForEventType(.hidSystemState, eventType: .leftMouseDown)
+            &+ CGEventSource.counterForEventType(.hidSystemState, eventType: .rightMouseDown)
+            &+ CGEventSource.counterForEventType(.hidSystemState, eventType: .otherMouseDown)
+    }
+
+    private func deliver(to id: AXUIElement, kind: Kind, pid: pid_t, clickBaseline: UInt32) {
+        let keys = LockScreenInput.keyPressCount
+        // Reacquire only the original dialog and only while the user has not started
+        // interacting again. A failed focus attempt never writes credentials.
+        func attempt(_ remaining: Int) {
+            guard Self.sessionAllowsTyping, LockScreenInput.keyPressCount == keys,
+                  let (window, current, owner) = Self.openDialog(), CFEqual(window, id),
+                  current == kind, owner == pid, let field = Self.secureField(in: window) else { return }
+            if !Self.isFocused(field) {
+                guard Self.pointerButtonCount == clickBaseline else { return }
+                if remaining == 2 { AXUIElementPerformAction(window, kAXRaiseAction as CFString) }
+                AXUIElementSetAttributeValue(field, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+                guard Self.isFocused(field) else {
+                    if remaining > 0 {
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { attempt(remaining - 1) }
+                    }
+                    return
+                }
+            }
+            guard LockScreenInput.keyPressCount == keys else { return }
+            if kind == .admin, !Self.fillAdministratorName(in: window) { return }
+            guard Self.isFocused(field), LockScreenInput.keyPressCount == keys else { return }
+            Self.fill(field, in: window, pid: pid, submit: Self.submits, originalKeys: keys)
+        }
+        attempt(2)
     }
 
     /// A system prompt must still own the focused field. Leave submission to the user.
@@ -626,8 +647,10 @@ final class SecurityDialogFace {
     /// keystrokes, stopped the moment the field loses focus. Either way the field must then hold
     /// exactly the password's length before anything is submitted, and submitting presses the
     /// dialog's default button itself (Return only when it has none, with the field focused).
-    private static func fill(_ field: AXUIElement, in window: AXUIElement?, pid: pid_t, submit: Bool) {
-        let keys = LockScreenInput.keyPressCount
+    private static func fill(_ field: AXUIElement, in window: AXUIElement?, pid: pid_t, submit: Bool,
+                             originalKeys: UInt32? = nil) {
+        let keys = originalKeys ?? LockScreenInput.keyPressCount
+        guard LockScreenInput.keyPressCount == keys else { return }
         guard let initialCount = characterCount(field), initialCount >= 0,
               var password = LoginPasswordStore.load() else { return }
         defer { password.resetBytes(in: 0..<password.count) }

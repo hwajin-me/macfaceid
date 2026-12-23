@@ -235,6 +235,19 @@ extension AppController: SPUUpdaterDelegate {
             .paramDescriptor(forKeyword: 0x70726474)?.enumCodeValue == 0x6c676974
     }
 
+    func applyMenuIcon() {
+        guard let button = statusItem.button else { return }
+        let icon = UserDefaults.standard.string(forKey: "faceid.menuIcon") ?? "default"
+        let symbols = ["face": "faceid", "shield": "checkmark.shield", "camera": "camera"]
+        let image = symbols[icon].flatMap { NSImage(systemSymbolName: $0, accessibilityDescription: "Mugshot") }
+            ?? Bundle.main.path(forResource: "menubar-icon", ofType: "png").flatMap { NSImage(contentsOfFile: $0) }
+        image?.isTemplate = true
+        image?.size = NSSize(width: 18, height: 18)
+        button.image = image
+        button.imagePosition = .imageOnly
+        button.toolTip = "Mugshot"
+    }
+
     func applyVisibility() {
         let defaults = UserDefaults.standard
         let dock = defaults.bool(forKey: "faceid.showDock")
@@ -287,16 +300,7 @@ extension AppController: SPUUpdaterDelegate {
         // Only an unexpected exit reaches here (stop() detaches first): bring the engine back so
         // Face ID does not silently stay off until the app is relaunched.
         daemon.onExit = { [weak self] in self?.refresh(); self?.recoverDaemon() }
-        if let b = statusItem.button {
-            if let p = Bundle.main.path(forResource: "menubar-icon", ofType: "png"),
-               let img = NSImage(contentsOfFile: p) {
-                img.isTemplate = true
-                img.size = NSSize(width: 18, height: 18)
-                b.image = img
-            }
-            b.imagePosition = .imageOnly
-            b.toolTip = "Mugshot"
-        }
+        applyMenuIcon()
         let environment = RecognitionEnvironment.shared
         environment.changed = { [weak self] allowed in
             guard let self else { return }
