@@ -5,7 +5,7 @@
   <h1>Mugshot</h1>
   <p>Use your Mac’s camera to authenticate local macOS prompts and unlock an open session.</p>
   <p>macOS 14 or later · Apple silicon · <a href="../../releases">Download</a></p>
-  <img src=".github/assets/screenshots/overview.jpg" width="860" alt="Mugshot Overview with recognition test and setup shortcuts">
+  <img src=".github/assets/screenshots/overview.png" width="860" alt="Mugshot Overview with recognition test and setup shortcuts">
 </div>
 
 ## Install and set up
@@ -69,15 +69,15 @@ Open **Notch & Motion** and choose an icon, display size, animation style, and s
 
 ## Screenshots
 
-These captures show Mugshot 1.5.0. System permission labels vary with macOS.
+These captures show Mugshot 1.5.1. System permission labels vary with macOS.
 
 | Terminal & Prompts | macOS Session |
 | --- | --- |
-| ![Local sudo and administrator prompt controls](.github/assets/screenshots/terminal-prompts.jpg) | ![Lock-screen controls and recognition triggers](.github/assets/screenshots/macos-session.jpg) |
+| ![Local sudo and administrator prompt controls](.github/assets/screenshots/terminal-prompts.png) | ![Lock-screen controls and recognition triggers](.github/assets/screenshots/macos-session.png) |
 | **Security** | **Notch & Motion** |
-| ![Head-turn and recognition security settings](.github/assets/screenshots/face-security.jpg) | ![Fusion and Glow settings and preview](.github/assets/screenshots/notch-motion.jpg) |
+| ![Security settings for password dialogs, smart card and lock screen](.github/assets/screenshots/face-security.png) | ![Fusion and Glow settings and preview](.github/assets/screenshots/notch-motion.png) |
 
-See the [lock-screen setup checklist](.github/assets/screenshots/lock-screen-setup.jpg).
+See **Customize lock-screen behavior** in the [setup guide](#setup-guide).
 
 ## Security and privacy
 
