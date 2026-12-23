@@ -1962,6 +1962,41 @@
       "ko": "이 빌드에는 업데이트 피드가 없습니다.",
       "ja": "このビルドには更新フィードがありません。"
     },
+    "notch.effects": {
+      "en": "Border & Glow",
+      "ko": "테두리 및 광원",
+      "ja": "枠線と発光"
+    },
+    "notch.border.color": {
+      "en": "Border color",
+      "ko": "테두리 색상",
+      "ja": "枠線の色"
+    },
+    "notch.glow.color": {
+      "en": "Glow color",
+      "ko": "광원 색상",
+      "ja": "発光色"
+    },
+    "notch.glow.intensity": {
+      "en": "Glow spread",
+      "ko": "광원 강도",
+      "ja": "発光の広がり"
+    },
+    "notch.glow.brightness": {
+      "en": "Glow brightness",
+      "ko": "광원 밝기",
+      "ja": "発光の明るさ"
+    },
+    "dialog.restoreFocus": {
+      "en": "Refocus administrator prompts after clicking elsewhere",
+      "ko": "다른 곳을 클릭해도 관리자 창 포커스 복구",
+      "ja": "別の場所をクリックした後に管理者ダイアログに戻る"
+    },
+    "dialog.restoreFocus.desc": {
+      "en": "After a face match, return focus to the verified administrator prompt. New keystrokes during delivery stop autofill.",
+      "ko": "얼굴이 일치하면 확인된 관리자 창으로 포커스를 돌립니다. 자동입력 도중 새 키 입력이 감지되면 중단합니다.",
+      "ja": "顔認証後、確認済みの管理者ダイアログにフォーカスを戻します。入力中に新しいキー操作があると自動入力を停止します。"
+    },
     "set.update.auto": {
       "de": "Automatisch nach Updates suchen",
       "en": "Check for updates automatically",

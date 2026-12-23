@@ -164,6 +164,19 @@ private func customText(_ state: String, _ field: String, _ fallback: String) ->
         .trimmingCharacters(in: .whitespacesAndNewlines)
     return value.isEmpty ? fallback : value
 }
+private func effectTint(_ key: String, fallback: NSColor) -> NSColor {
+    guard let hex = preferences?.string(forKey: "faceid." + key), hex.count == 6,
+          let rgb = UInt32(hex, radix: 16) else { return fallback }
+    return NSColor(srgbRed: CGFloat((rgb >> 16) & 255) / 255, green: CGFloat((rgb >> 8) & 255) / 255,
+                   blue: CGFloat(rgb & 255) / 255, alpha: 1)
+}
+private func effectValue(_ key: String, range: ClosedRange<Double>, fallback: Double) -> Double {
+    guard let value = preferences?.object(forKey: "faceid." + key) as? Double,
+          value.isFinite, range.contains(value) else { return fallback }
+    return value
+}
+private let glowRadius = CGFloat(effectValue("notchGlowRadius", range: 0...40, fallback: 16))
+private let glowBrightness = Float(effectValue("notchGlowBrightness", range: 0...1, fallback: 0.85))
 private let motion = option("--motion", key: "faceid.notchMotion")
 
 /// Les dimensions sont en points. L'encoche vient des zones sûres du véritable
@@ -667,11 +680,11 @@ final class HUD: NSObject, NSApplicationDelegate {
         content.addSublayer(statusDot)
         if notchStyle == "glow" || notchStyle == "ice" {
             let tint = notchStyle == "ice" ? NSColor.systemCyan : GREEN
-            pill.strokeColor = tint.withAlphaComponent(0.8).cgColor
+            pill.strokeColor = effectTint("notchBorderColor", fallback: tint).withAlphaComponent(0.8).cgColor
             pill.lineWidth = 1.5
-            pill.shadowColor = tint.cgColor
-            pill.shadowOpacity = 0.85
-            pill.shadowRadius = 16
+            pill.shadowColor = effectTint("notchGlowColor", fallback: tint).cgColor
+            pill.shadowOpacity = glowBrightness
+            pill.shadowRadius = glowRadius
             pill.shadowOffset = .zero
             iconBox.shadowColor = tint.cgColor
             iconBox.shadowOpacity = 0.65
@@ -834,12 +847,12 @@ final class HUD: NSObject, NSApplicationDelegate {
             ?? (state == "warning" ? "pulse" : state == "error" ? "shake" : "bounce")
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        pill.strokeColor = color.cgColor
+        pill.strokeColor = effectTint("notchBorderColor", fallback: color).cgColor
         pill.lineWidth = style == "standard" ? 0 : 1.5
-        pill.shadowColor = color.cgColor
-        pill.shadowRadius = 16
+        pill.shadowColor = effectTint("notchGlowColor", fallback: color).cgColor
+        pill.shadowRadius = glowRadius
         pill.shadowOffset = .zero
-        pill.shadowOpacity = style == "glow" ? 0.85 : 0
+        pill.shadowOpacity = style == "glow" ? glowBrightness : 0
         iconBox.shadowOpacity = 0
         iconBox.removeAnimation(forKey: "event")
         CATransaction.commit()
@@ -860,10 +873,10 @@ final class HUD: NSObject, NSApplicationDelegate {
     private func restoreScanAppearance() {
         let glow = notchStyle == "ice" || notchStyle == "glow"
         let color = notchStyle == "ice" ? NSColor.systemCyan : GREEN
-        pill.strokeColor = color.withAlphaComponent(0.8).cgColor
+        pill.strokeColor = effectTint("notchBorderColor", fallback: color).withAlphaComponent(0.8).cgColor
         pill.lineWidth = glow ? 1.5 : 0
-        pill.shadowColor = color.cgColor
-        pill.shadowOpacity = glow ? 0.85 : 0
+        pill.shadowColor = effectTint("notchGlowColor", fallback: color).cgColor
+        pill.shadowOpacity = glow ? glowBrightness : 0
         iconBox.shadowOpacity = glow ? 0.65 : 0
         iconBox.removeAnimation(forKey: "event")
     }

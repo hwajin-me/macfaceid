@@ -49,7 +49,7 @@ FileVault, first login after restart, SSH sudo, browsers, and third-party passwo
 
 ## Notch and HUD
 
-Open **Notch & Motion** and choose an icon, display size, animation style, and speed. Select **Preview** to see changes without starting authentication. Customize the title and message for each recognition state, including success, failure, lighting, and requests to look at the camera or turn your head.
+Open **Notch & Motion** and choose an icon, display size, animation style, and speed. Select **Preview** to see changes without starting authentication. In **Border & Glow**, choose separate border and glow colors and adjust glow spread and brightness. In **Terminal & Prompts**, the optional refocus setting can return to a verified administrator dialog after a click elsewhere. Customize the title and message for each recognition state, including success, failure, lighting, and requests to look at the camera or turn your head.
 
 | Success | Lighting guidance | Recognition failure |
 | --- | --- | --- |

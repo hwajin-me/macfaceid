@@ -12,6 +12,8 @@ All notable changes to this project are documented here. The format is based on
 - Add an Updates page with manual checks, automatic update controls, and the last check time.
 - Show version, face enrollment, camera, smart card and iCloud status in Overview.
 - Restore focus to the original administrator dialog within a bounded retry when the user has not switched targets.
+- Add customizable notch border color, glow color, spread and brightness, with iCloud profile sync.
+- Add an opt-in to restore the original administrator prompt after a click elsewhere.
 - Add English, Korean and Japanese setup guides and transparent HUD preview captures.
 
 ## [1.5.2] - 2026-12-23

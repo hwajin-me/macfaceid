@@ -548,6 +548,8 @@ struct SyncOptions: Codable, Equatable {
     var notchSpeed: Double?
     var notchIcon: String?
     var notchLift: [String]?
+    var notchGlowColor, notchBorderColor: String?
+    var notchGlowRadius, notchGlowBrightness: Double?
     static let notchTextStates = ["scan", "success", "failure", "turn", "look", "blink", "light", "peer"]
     static let choices = [
         "notchStyle": ["fusion", "glow", "faceid", "ice"],
@@ -576,6 +578,10 @@ struct SyncOptions: Codable, Equatable {
         camera = s.cameraIndex; limits = s.limits.dictionary; shortcut = s.lockScreenShortcut
         notchSpeed = d.object(forKey: "faceid.notchSpeed") as? Double ?? 1
         notchIcon = d.string(forKey: "faceid.notchIcon") ?? "theme"
+        notchGlowColor = d.string(forKey: "faceid.notchGlowColor") ?? ""
+        notchBorderColor = d.string(forKey: "faceid.notchBorderColor") ?? ""
+        notchGlowRadius = d.object(forKey: "faceid.notchGlowRadius") as? Double ?? 16
+        notchGlowBrightness = d.object(forKey: "faceid.notchGlowBrightness") as? Double ?? 0.85
         notchText = Dictionary(uniqueKeysWithValues: Self.notchTextStates.flatMap { state in
             ["title", "message"].compactMap { field in
                 let key = "notchText." + state + "." + field
@@ -603,6 +609,11 @@ struct SyncOptions: Codable, Equatable {
             && SealLimits(limits)?.dictionary == limits && appearance.count == Self.choices.count
             && (notchSpeed.map { $0.isFinite && (0.75...2).contains($0) } ?? true)
             && (notchIcon.map { ["theme", "face", "shield", "focus", "iris"].contains($0) } ?? true)
+            && [notchGlowColor, notchBorderColor].compactMap { $0 }.allSatisfy {
+                $0.isEmpty || ($0.count == 6 && UInt32($0, radix: 16) != nil)
+            }
+            && (notchGlowRadius.map { (0...40).contains($0) } ?? true)
+            && (notchGlowBrightness.map { (0...1).contains($0) } ?? true)
             && (notchLift?.allSatisfy { ["successMotion", "warningMotion", "errorMotion"].contains($0) } ?? true)
             && (notchText?.allSatisfy { key, value in
                 Self.notchTextStates.contains { state in
@@ -631,6 +642,10 @@ struct SyncOptions: Codable, Equatable {
         }
         if let notchSpeed { d.set(notchSpeed, forKey: "faceid.notchSpeed") }
         if let notchIcon { d.set(notchIcon, forKey: "faceid.notchIcon") }
+        if let notchGlowColor { d.set(notchGlowColor, forKey: "faceid.notchGlowColor") }
+        if let notchBorderColor { d.set(notchBorderColor, forKey: "faceid.notchBorderColor") }
+        if let notchGlowRadius { d.set(notchGlowRadius, forKey: "faceid.notchGlowRadius") }
+        if let notchGlowBrightness { d.set(notchGlowBrightness, forKey: "faceid.notchGlowBrightness") }
         if let notchText {
             for state in Self.notchTextStates {
                 for field in ["title", "message"] {

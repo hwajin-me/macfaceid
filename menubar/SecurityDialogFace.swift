@@ -594,7 +594,8 @@ final class SecurityDialogFace {
                   let (window, current, owner) = Self.openDialog(), CFEqual(window, id),
                   current == kind, owner == pid, let field = Self.secureField(in: window) else { return }
             if !Self.isFocused(field) {
-                guard Self.pointerButtonCount == clickBaseline else { return }
+                guard Self.pointerButtonCount == clickBaseline ||
+                    (kind == .admin && UserDefaults.standard.bool(forKey: "faceid.adminRestoreFocusAfterClick")) else { return }
                 if remaining == 2 { AXUIElementPerformAction(window, kAXRaiseAction as CFString) }
                 AXUIElementSetAttributeValue(field, kAXFocusedAttribute as CFString, kCFBooleanTrue)
                 guard Self.isFocused(field) else {

@@ -19,6 +19,11 @@ struct SettingsView: View {
 
     @AppStorage("faceid.showDock") private var showDock = false
     @AppStorage("faceid.showMenuBar") private var showMenuBar = true
+    @AppStorage("faceid.notchGlowColor") private var glowColor = ""
+    @AppStorage("faceid.notchBorderColor") private var borderColor = ""
+    @AppStorage("faceid.notchGlowRadius") private var glowRadius = 16.0
+    @AppStorage("faceid.notchGlowBrightness") private var glowBrightness = 0.85
+    @AppStorage("faceid.adminRestoreFocusAfterClick") private var adminRestoreFocusAfterClick = false
     @AppStorage("faceid.notchSize") private var notchSize = "standard"
     @AppStorage("faceid.notchMotion") private var notchMotion = "smooth"
     @State private var previewState = "scan"
@@ -611,6 +616,9 @@ struct SettingsView: View {
                     applyDaemon()
                 }
             }
+            Toggle(isOn: $adminRestoreFocusAfterClick) {
+                SettingLabel(title: L("dialog.restoreFocus"), detail: L("dialog.restoreFocus.desc"))
+            }.disabled(settings.dialogMode != "together")
             Toggle(isOn: $settings.dialogKeychain.onChange { applyDaemon(); sealHelper.scheduleSeal(threshold: settings.threshold) }) {
                 SettingLabel(title: L("dialog.keychain.title"), detail: L("dialog.keychain.desc"))
             }
@@ -805,8 +813,8 @@ struct SettingsView: View {
             }
             .padding(.horizontal, 24).padding(.vertical, 14)
             .background(.black, in: Capsule())
-            .overlay(Capsule().stroke(eventTint, lineWidth: style == "standard" ? 0 : 1.5))
-            .shadow(color: style == "glow" ? eventTint : .clear, radius: 9)
+            .overlay(Capsule().stroke(previewTint(borderColor, fallback: eventTint), lineWidth: style == "standard" ? 0 : 1.5))
+            .shadow(color: style == "glow" ? previewTint(glowColor, fallback: eventTint).opacity(glowBrightness) : .clear, radius: glowRadius * 0.56)
             .scaleEffect(notchSize == "compact" ? 0.84 : notchSize == "large" ? 1.18 : 1)
             .frame(height: 96)
             if !scan {
@@ -880,6 +888,18 @@ struct SettingsView: View {
                 }
             }
         }
+        Section(L("notch.effects")) {
+            notchColor(L("notch.border.color"), selection: $borderColor)
+            notchColor(L("notch.glow.color"), selection: $glowColor)
+            LabeledContent(L("notch.glow.intensity")) {
+                Slider(value: $glowRadius, in: 0...40, step: 1)
+                    .accessibilityLabel(L("notch.glow.intensity"))
+            }
+            LabeledContent(L("notch.glow.brightness")) {
+                Slider(value: $glowBrightness, in: 0...1, step: 0.05)
+                    .accessibilityLabel(L("notch.glow.brightness"))
+            }
+        }
         Section(L("notch.messages")) {
             ForEach(["scan", "success", "failure", "turn", "look", "blink", "light", "peer"], id: \.self) { state in
                 DisclosureGroup(L("notch.state." + state)) {
@@ -887,6 +907,29 @@ struct SettingsView: View {
                     NotchTextField(state: state, field: "message")
                 }
             }
+        }
+    }
+
+    private func previewTint(_ hex: String, fallback: Color) -> Color {
+        guard let rgb = UInt32(hex, radix: 16), hex.count == 6 else { return fallback }
+        return Color(red: Double((rgb >> 16) & 255) / 255, green: Double((rgb >> 8) & 255) / 255,
+                     blue: Double(rgb & 255) / 255)
+    }
+
+    private func notchColor(_ title: String, selection: Binding<String>) -> some View {
+        HStack {
+            ColorPicker(title, selection: Binding(get: {
+                guard let rgb = UInt32(selection.wrappedValue, radix: 16) else { return .green }
+                return Color(red: Double((rgb >> 16) & 255) / 255, green: Double((rgb >> 8) & 255) / 255,
+                             blue: Double(rgb & 255) / 255)
+            }, set: { color in
+                guard let rgb = NSColor(color).usingColorSpace(.sRGB) else { return }
+                selection.wrappedValue = String(format: "%02X%02X%02X",
+                    Int((rgb.redComponent * 255).rounded()), Int((rgb.greenComponent * 255).rounded()),
+                    Int((rgb.blueComponent * 255).rounded()))
+            }), supportsOpacity: false)
+            Button(L("notch.defaultText")) { selection.wrappedValue = "" }
+                .disabled(selection.wrappedValue.isEmpty)
         }
     }
 
