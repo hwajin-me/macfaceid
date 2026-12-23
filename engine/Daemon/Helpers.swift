@@ -114,16 +114,41 @@ final class DaemonHUD: DaemonHUDSession {
             return nil
         }
     }
+    // Watch the caller independently of camera reads, model loading and peer approval.
+    // The source owns a duplicate so a late callback cannot poll a reused descriptor.
+    func watchDisconnect(_ fd: Int32) -> DispatchSourceRead? {
+        let copy = fcntl(fd, F_DUPFD_CLOEXEC, 0)
+        guard copy >= 0 else { return nil }
+        let watch = DispatchSource.makeReadSource(fileDescriptor: copy, queue: .global(qos: .userInitiated))
+        watch.setCancelHandler { close(copy) }
+        watch.setEventHandler { [weak self, weak watch] in
+            // One request per socket. Do not spin if the client supplied trailing bytes.
+            watch?.cancel()
+            if UnixSocket.disconnected(copy) { self?.prompt("QUIT") }
+        }
+        watch.resume()
+        return watch
+    }
+
     func prompt(_ value: String) {
+        lock.withLock { sendPrompt(value) }
+    }
+
+    private func sendPrompt(_ value: String) {
+        guard !stopped, shown != "QUIT" else { return }
         // Called per frame ("TURN" while the head is still): only changes are sent.
         guard value != shown else { return }
         shown = value
         try? input.fileHandleForWriting.write(contentsOf: Data((value + "\n").utf8))
     }
     func finish(_ value: String) {
-        guard !stopped else { return }
-        stopped = true
-        prompt(value)
+        let first = lock.withLock {
+            guard !stopped else { return false }
+            sendPrompt(value)
+            stopped = true
+            return true
+        }
+        guard first else { return }
         try? input.fileHandleForWriting.close()
         let end = ProcessInfo.processInfo.systemUptime + 1
         while process.isRunning && ProcessInfo.processInfo.systemUptime < end {

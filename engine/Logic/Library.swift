@@ -193,7 +193,9 @@ enum Library {
             else {
                 throw CocoaError(.coderInvalidValue)
             }
-            CVPixelBufferLockBaseAddress(result, [])
+            guard CVPixelBufferLockBaseAddress(result, []) == kCVReturnSuccess else {
+                throw CocoaError(.coderInvalidValue)
+            }
             defer { CVPixelBufferUnlockBaseAddress(result, []) }
             guard let raw = CVPixelBufferGetBaseAddress(result) else { throw CocoaError(.coderInvalidValue) }
             let base = raw.assumingMemoryBound(to: UInt8.self)
@@ -208,6 +210,7 @@ enum Library {
             }
             return result
         }
+        var referenceBuffer: CVPixelBuffer?
         for i in 1..<entries.count {
             let img = try decode(entries[i]["aligned"])
             let b = grayscale(img)
@@ -217,17 +220,26 @@ enum Library {
             var magnitude = [UInt8](repeating: 0, count: w * h)
             // Constant fields have no identifiable displacement; reject aperture noise.
             if a.min() != a.max() && b.min() != b.max() && a != b {
+                let refBuf: CVPixelBuffer
+                if let cached = referenceBuffer {
+                    refBuf = cached
+                } else {
+                    refBuf = try buffer(reference)
+                    referenceBuffer = refBuf
+                }
                 let request = VNGenerateOpticalFlowRequest(targetedCVPixelBuffer: try buffer(img))
                 request.computationAccuracy = .high
                 request.outputPixelFormat = kCVPixelFormatType_TwoComponent32Float
-                try VNImageRequestHandler(cvPixelBuffer: buffer(reference)).perform([request])
-                guard let flow = request.results?.first?.pixelBuffer else {
+                try VNImageRequestHandler(cvPixelBuffer: refBuf).perform([request])
+                guard let flow = request.results?.first?.pixelBuffer,
+                    CVPixelBufferGetWidth(flow) == w, CVPixelBufferGetHeight(flow) == h,
+                    CVPixelBufferLockBaseAddress(flow, .readOnly) == kCVReturnSuccess
+                else {
                     throw CocoaError(.coderInvalidValue)
                 }
-                CVPixelBufferLockBaseAddress(flow, .readOnly)
                 defer { CVPixelBufferUnlockBaseAddress(flow, .readOnly) }
                 let stride = CVPixelBufferGetBytesPerRow(flow) / MemoryLayout<Float>.size
-                guard let raw = CVPixelBufferGetBaseAddress(flow) else {
+                guard stride >= w * 2, let raw = CVPixelBufferGetBaseAddress(flow) else {
                     throw CocoaError(.coderInvalidValue)
                 }
                 let base = raw.assumingMemoryBound(to: Float.self)

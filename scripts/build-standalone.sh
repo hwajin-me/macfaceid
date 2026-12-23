@@ -85,6 +85,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>CFBundleVersion</key>         <string>${BUILD_VERSION}</string>
   <key>LSUIElement</key>             <true/>
   <key>LSMinimumSystemVersion</key>  <string>${MACOSX_DEPLOYMENT_TARGET}</string>
+  <key>NSBonjourServices</key><array><string>_mugshot._tcp</string></array>
   <key>NSLocalNetworkUsageDescription</key><string>Request an additional sudo approval from your other awake Mac on the same network.</string>
   <key>NSLocationUsageDescription</key><string>Check your selected Wi-Fi network and recognition area.</string>
   <key>NSLocationWhenInUseUsageDescription</key><string>Check your selected Wi-Fi network and recognition area.</string>

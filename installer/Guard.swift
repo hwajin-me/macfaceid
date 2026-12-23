@@ -65,7 +65,7 @@ enum Guard {
             let n = read(input, &buffer, buffer.count)
             if n == 0 { break }
             if n < 0 { good = errno == EINTR; continue }
-            good = buffer.withUnsafeBytes { write(output, $0.baseAddress, n) } == n
+            good = buffer.withUnsafeBytes { SystemInstaller.writeAll(output, bytes: $0.baseAddress, count: n) }
         }
         good = good && fchown(output, 0, 0) == 0 && fchmod(output, mode) == 0 && fsync(output) == 0
         close(output)
@@ -109,8 +109,8 @@ enum Guard {
             unlink(staged)
             let fd = open(staged, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0o644)
             guard fd >= 0 else { return report.warn("safety guard not installed: cannot write \(plistPath)") }
-            let written = data.withUnsafeBytes { write(fd, $0.baseAddress, data.count) }
-            let ok = written == data.count && fchown(fd, 0, 0) == 0 && fchmod(fd, 0o644) == 0 && fsync(fd) == 0
+            let written = data.withUnsafeBytes { SystemInstaller.writeAll(fd, bytes: $0.baseAddress, count: data.count) }
+            let ok = written && fchown(fd, 0, 0) == 0 && fchmod(fd, 0o644) == 0 && fsync(fd) == 0
             close(fd)
             guard ok, rename(staged, plistPath) == 0 else {
                 unlink(staged)

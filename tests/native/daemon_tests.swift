@@ -14,9 +14,13 @@ private final class CancelHUD: DaemonHUDSession {
     func finish(_ value: String) {}
 }
 private final class SequenceCapture: DaemonCapture {
+    var interval: TimeInterval = 0
     var rows: [DaemonObservation]
     init(_ rows: [DaemonObservation]) { self.rows = rows }
-    func next() throws -> DaemonObservation? { rows.isEmpty ? nil : rows.removeFirst() }
+    func next() throws -> DaemonObservation? {
+        if interval > 0 { Thread.sleep(forTimeInterval: interval) }
+        return rows.isEmpty ? nil : rows.removeFirst()
+    }
     func close() {}
 }
 private final class PromptHUD: DaemonHUDSession {
@@ -146,11 +150,24 @@ private final class PromptHUD: DaemonHUDSession {
         func seen(_ score: Float, facing: Bool = true, framed: Bool = false, nose: CGFloat = 0) -> DaemonObservation {
             let face = CGRect(x: 200, y: 150, width: 150, height: 150)
             var row = DaemonObservation(score: score, brightness: 100)
-            row.facing = facing
+            row.eyes = { facing ? .open : .unknown }
+            row.vector = [1, 0]
             row.parallax = ParallaxSample(hull: [], nose: CGPoint(x: nose, y: 0), brightness: 100)
             row.spoof = SpoofReading(glare: 0, rectangles: framed ? [face.insetBy(dx: -30, dy: -30)] : [], face: face,
                                      scene: .shift(.zero))
             return row
+        }
+        // A face arriving after the old 2.5-second cutoff still needs two clear matches.
+        if Config.verifyNoFaceAbortS >= 4 && Config.lockTimeoutS >= 5 {
+            var delayed = quickDeps
+            var empty = DaemonObservation(score: -1, brightness: 100)
+            empty.singleFace = false
+            let camera = SequenceCapture(Array(repeating: empty, count: 32) + [seen(0.8), seen(0.8)])
+            camera.interval = 0.1
+            delayed.capture = { _, _ in camera }
+            delayed.snapshot = { DaemonPolicy(enrolled: [[1]], liveness: false) }
+            check(Daemon(dependencies: delayed).handle("VERIFY_LOCK", euid: 0) == "OK" && camera.rows.isEmpty,
+                  "late face accepted only after both matches")
         }
         check(quick([seen(0.8), seen(0.8), seen(0.8)]) == "OK" && last?.rows.count == 1 && prompts.seen.isEmpty,
               "two clear frontal frames, no gesture asked")
@@ -159,14 +176,55 @@ private final class PromptHUD: DaemonHUDSession {
         let turnedAway = [DaemonObservation](repeating: seen(0.8, facing: false), count: 20)
         check(quick(turnedAway) != "OK" && prompts.seen == ["LOOK"], "eyes shut or averted: no match")
         check(quick([seen(0.8), seen(0.8, facing: false), seen(0.8)]) == "OK", "a blink only skips its frame")
+        var eyeLimits = SealLimits()
+        eyeLimits.blink = true
+        eyeLimits.gaze = true
+        check(SealLimits(eyeLimits.dictionary) == eyeLimits && SealLimits().dictionary["blink"] == nil, "legacy and strict seal")
+        var invalid = eyeLimits.dictionary
+        invalid["gaze"] = 2
+        check(SealLimits(invalid) == nil, "invalid gaze flag")
+        let corners = [CGPoint(x: 0, y: 0), CGPoint(x: 20, y: 0)]
+        check(Facing.central(corners, CGPoint(x: 10, y: 1)) && !Facing.central(corners, nil)
+            && !Facing.central(corners, CGPoint(x: 2, y: 0)), "pupil center, missing and averted")
+        var blink = BlinkCheck()
+        blink.update(.open, vector: [1,0], now: 0)
+        blink.update(.closed, vector: [1,0], now: 0.1)
+        check(!blink.sameFace([0,1], threshold: 0.4), "identity continuity")
+        blink.update(.unknown, vector: [1,0], now: 0.15)
+        blink.update(.open, vector: [1,0], now: 0.2)
+        check(!blink.done, "unknown is never a blink")
+        blink.update(.closed, vector: [1,0], now: 0.3)
+        blink.update(.open, vector: [1,0], now: 1.4)
+        check(!blink.done, "stale closure")
+        blink.update(.closed, vector: [1,0], now: 1.5)
+        blink.update(.open, vector: [1,0], now: 1.6)
+        check(blink.done, "open shut open")
+        check(quick(Array(repeating: seen(0.8), count: 300), eyeLimits) != "OK" && prompts.seen.contains("BLINK"), "still eyes cannot satisfy blink")
+        var blinkDeps = quickDeps
+        var shut = seen(0.8)
+        shut.eyes = { .closed }
+        let open = seen(0.8)
+        let blinkCamera = SequenceCapture([open, open, open, shut, open, open])
+        blinkCamera.interval = 0.04
+        blinkDeps.capture = { _, _ in blinkCamera }
+        blinkDeps.snapshot = { DaemonPolicy(enrolled: [[1]], liveness: false, limits: eyeLimits) }
+        check(Daemon(dependencies: blinkDeps).handle("VERIFY_LOCK", euid: 0) == "OK", "blink plus gaze")
         var lax = SealLimits()
         lax.attention = false
         check(quick(turnedAway, lax) == "OK", "attention is a setting")
-        check(quick([DaemonObservation](repeating: seen(0.8, framed: true), count: 60)) != "OK" && prompts.seen.first == "TURN",
+        check(quick([DaemonObservation](repeating: seen(0.8, framed: true), count: 60)) != "OK" && prompts.seen.prefix(2) == ["LOOK", "TURN"],
               "a face inside a frame has to turn")
         let still = [DaemonObservation](repeating: seen(0.8, framed: true), count: 2)
         let turnedHead = [DaemonObservation](repeating: seen(0.8, framed: true, nose: 1), count: 4)
         check(quick(still + turnedHead) == "OK", "and passes once it does")
+        var eyeChecks = 0
+        let countedFrames = (still + turnedHead).map { frame in
+            var row = frame
+            row.eyes = { eyeChecks += 1; return .open }
+            return row
+        }
+        check(quick(countedFrames) == "OK" && eyeChecks > 0 && eyeChecks <= still.count,
+              "attention runs before the turn and skips mid-turn frames")
         var blurred = seen(0.8, framed: true)
         blurred.parallax = nil
         check(quick(still + [blurred, blurred] + turnedHead) == "OK", "unreadable frames mid-turn do not start over")
@@ -186,7 +244,7 @@ private final class PromptHUD: DaemonHUDSession {
         for (verb, uid) in [("VERIFY_SUDO", uid_t(0)), ("VERIFY_AUTHZ system.privilege.admin\tX", 0), ("VERIFY_TOKEN", getuid()),
                             ("VERIFY_DIALOG admin", getuid())] {
             prompts.seen = []
-            check(Daemon(dependencies: adminDeps).handle(verb, euid: uid) == "FAIL" && prompts.seen.contains("TURN") && records.last?.outcome == "turn",
+            check(Daemon(dependencies: adminDeps).handle(verb, euid: uid) == "FAIL" && prompts.seen == ["LOOK", "TURN"] && records.last?.outcome == "turn",
                   "administrator rights ask for a turn")
         }
         check(Daemon(dependencies: adminDeps).handle("VERIFY_DIALOG keychain", euid: getuid()) != "OK", "a keychain dialog too")
@@ -378,6 +436,35 @@ private final class PromptHUD: DaemonHUDSession {
         check(ProcessInfo.processInfo.systemUptime - start < 0.2, "read deadline bounded")
         close(pair[0])
         close(pair[1])
+        // A closed request must dismiss even when no more camera frames arrive.
+        do {
+            let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
+            defer { try? FileManager.default.removeItem(at: dir) }
+            let stub = dir.appendingPathComponent("test-hud")
+            let result = dir.appendingPathComponent("test-hud.result")
+            try """
+            #!/bin/sh
+            IFS= read -r event && echo "$event" > "$0.result"
+            """.write(to: stub, atomically: true, encoding: .utf8)
+            check(chmod(stub.path, 0o700) == 0, "test HUD executable")
+            guard let live = DaemonHUD(path: stub.path, lockScreen: false) else { fatalError("stub HUD") }
+            var sockets: [Int32] = [-1, -1]
+            check(socketpair(AF_UNIX, SOCK_STREAM, 0, &sockets) == 0, "HUD socketpair")
+            let watch = live.watchDisconnect(sockets[1])
+            let began = ProcessInfo.processInfo.systemUptime
+            close(sockets[0])
+            while ProcessInfo.processInfo.systemUptime - began < 0.75 {
+                if (try? String(contentsOf: result, encoding: .utf8)) == "QUIT\n" { break }
+                Thread.sleep(forTimeInterval: 0.005)
+            }
+            let elapsed = ProcessInfo.processInfo.systemUptime - began
+            check((try? String(contentsOf: result, encoding: .utf8)) == "QUIT\n", "QUIT before camera cleanup")
+            print("PASS early HUD dismissal in \(Int(elapsed * 1000)) ms")
+            watch?.cancel()
+            close(sockets[1])
+            live.finish("FAIL")
+        }
         // No chooser: the HUD opens at once and names what is asking.
         var contexts = [String?]()
         var helperRuns = 0
@@ -438,7 +525,17 @@ private final class PromptHUD: DaemonHUDSession {
         let denied = RecordingHUD()
         peerDeps.hud = { _, _, _ in denied }
         check(Daemon(dependencies: peerDeps).handle("VERIFY_AUTHZ system.preferences\tSettings", euid: 0) == "FAIL", "peer denial fails")
-        check(denied.finished != "SUCCESS", "no success shown on peer denial")
+        check(denied.finished == "FAIL", "a real peer denial keeps its failure prompt")
+        for command in ["VERIFY_LOCK", "VERIFY_SUDO", "VERIFY_AUTHZ system.preferences", "VERIFY_DIALOG admin"] {
+            let dismissed = RecordingHUD()
+            var gone = false
+            var external = peerDeps
+            external.hud = { _, _, _ in dismissed }
+            external.peer = { _, _, _ in gone = true; return false }
+            let uid = command.hasPrefix("VERIFY_DIALOG") ? getuid() : 0
+            let reply = Daemon(dependencies: external).handle(command, euid: uid, disconnected: { gone })
+            check(reply == "FAIL" && dismissed.finished == "QUIT", "external completion silently dismisses " + command)
+        }
         check(Daemon(dependencies: peerDeps).handle("VERIFY", euid: getuid()) == "OK", "non-privileged VERIFY skips peer")
         print("daemon_tests OK")
     }

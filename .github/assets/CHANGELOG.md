@@ -6,6 +6,19 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [1.5.1] - 2026-12-23
+
+### Added
+
+- Optional blink and horizontal gaze checks in Face Security.
+- Per-profile and per-device settings, and iCloud synchronization for settings and face libraries.
+
+### Fixed
+
+- Dismiss the notch promptly when another authentication method completes.
+- Establish a frontal reference before prompting for a head turn.
+- Skip redundant eye analysis and avoid opening the camera for expired requests.
+
 ## [1.5.0] - 2026-12-23
 
 ### Added
@@ -444,7 +457,8 @@ checks and for adding the deployment-target audit ([#5](https://github.com/Loren
 - The PAM rule is `sufficient`: any failure falls back to the password, no lockout.
 - Face embeddings stay local and never leave the machine.
 
-[Unreleased]: https://github.com/hwajin-me/macfaceid/compare/v1.5.0...HEAD
+[Unreleased]: https://github.com/hwajin-me/macfaceid/compare/v1.5.1...HEAD
+[1.5.1]: https://github.com/hwajin-me/macfaceid/compare/v1.5.0...v1.5.1
 [1.5.0]: https://github.com/hwajin-me/macfaceid/compare/v1.4.3...v1.5.0
 [1.4.3]: https://github.com/hwajin-me/macfaceid/releases/tag/v1.4.3
 [1.4.1]: https://github.com/Lorenzo-Coslado/macos-faceid/compare/v1.4.0...v1.4.1

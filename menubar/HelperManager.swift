@@ -82,6 +82,8 @@ final class HelperManager: ObservableObject {
             L("face.turn.\($0.rawValue)")
         }
         add("face.admin.title", old.adminTurn, new.adminTurn, onOff)
+        add("face.blink.title", old.blink, new.blink, onOff)
+        add("face.gaze.title", old.gaze, new.gaze, onOff)
         add("face.attention.title", old.attention, new.attention, onOff)
         add("security.failures.title", old.failures, new.failures) {
             $0 == 0 ? L("security.failures.never") : String(format: L("security.failures.count"), $0)
@@ -395,12 +397,20 @@ final class HelperManager: ObservableObject {
 
         if let teamID = selfInfo[kSecCodeInfoTeamIdentifier as String] as? String,
            !teamID.isEmpty {
-            return "anchor apple generic and certificate leaf[subject.OU] = \"\(teamID)\""
+            return "identifier \"MugshotHelper\" and anchor apple generic and certificate leaf[subject.OU] = \"\(teamID)\""
+        }
+
+        if let certificates = selfInfo[kSecCodeInfoCertificates as String] as? [SecCertificate],
+           let leaf = certificates.first {
+            let digest = Insecure.SHA1.hash(data: SecCertificateCopyData(leaf) as Data)
+            let hex = digest.map { String(format: "%02X", $0) }.joined()
+            return "identifier \"MugshotHelper\" and certificate leaf = H\"\(hex)\""
         }
 
         var helperCode: SecStaticCode?
         guard SecStaticCodeCreateWithPath(URL(fileURLWithPath: helperPath) as CFURL, [], &helperCode) == errSecSuccess,
-              let helperCode else { return nil }
+              let helperCode,
+              SecStaticCodeCheckValidity(helperCode, [], nil) == errSecSuccess else { return nil }
         var helperInfoRef: CFDictionary?
         guard SecCodeCopySigningInformation(helperCode, SecCSFlags(rawValue: kSecCSSigningInformation), &helperInfoRef) == errSecSuccess,
               let helperInfo = helperInfoRef as? [String: Any],
@@ -408,27 +418,35 @@ final class HelperManager: ObservableObject {
         return "cdhash H\"\(cdhash.map { String(format: "%02x", $0) }.joined())\""
     }
 
-    private func newConnection() -> NSXPCConnection {
+    private func newConnection() -> NSXPCConnection? {
+        guard let requirement = helperCodeSigningRequirement() else { return nil }
         let c = NSXPCConnection(machServiceName: kMugshotHelperMachService, options: .privileged)
         c.remoteObjectInterface = NSXPCInterface(with: MugshotHelperProtocol.self)
-        if let requirement = helperCodeSigningRequirement() {
-            c.setCodeSigningRequirement(requirement)
-        } else {
-            NSLog("Mugshot: impossible de construire l'exigence de signature du helper; validation côté helper uniquement")
-        }
+        c.setCodeSigningRequirement(requirement)
         c.resume()
         return c
     }
 
     private func call(_ invoke: @escaping (MugshotHelperProtocol, @escaping (Bool, String) -> Void) -> Void,
                       _ done: @escaping (Bool, String) -> Void) {
-        let c = newConnection()
-        let proxy = c.remoteObjectProxyWithErrorHandler { err in
-            DispatchQueue.main.async { c.invalidate(); done(false, String(format: L("helper.connection.error"), err.localizedDescription)) }
-        } as? MugshotHelperProtocol
-        guard let proxy else { done(false, L("helper.proxy.unavailable")); return }
-        invoke(proxy) { ok, msg in
+        guard let c = newConnection() else { done(false, L("helper.proxy.unavailable")); return }
+        let onceLock = NSLock()
+        var finished = false
+        let finish: (Bool, String) -> Void = { ok, msg in
+            let shouldRun = onceLock.withLock { () -> Bool in
+                guard !finished else { return false }
+                finished = true
+                return true
+            }
+            guard shouldRun else { return }
             DispatchQueue.main.async { c.invalidate(); done(ok, msg) }
+        }
+        let proxy = c.remoteObjectProxyWithErrorHandler { err in
+            finish(false, String(format: L("helper.connection.error"), err.localizedDescription))
+        } as? MugshotHelperProtocol
+        guard let proxy else { finish(false, L("helper.proxy.unavailable")); return }
+        invoke(proxy) { ok, msg in
+            finish(ok, msg)
         }
     }
 
@@ -537,26 +555,11 @@ final class HelperManager: ObservableObject {
 
     /// Teste uniquement le canal XPC; ne modifie pas la configuration PAM.
     func probe(_ done: @escaping (Bool, String) -> Void) {
-        let c = newConnection()
-        let proxy = c.remoteObjectProxyWithErrorHandler { err in
-            DispatchQueue.main.async {
-                c.invalidate()
-                done(false, String(format: L("helper.connection.error"), err.localizedDescription))
+        call({ proxy, finish in
+            proxy.version { version in
+                let matches = version == kMugshotHelperVersion
+                finish(matches, String(format: matches ? L("helper.version.reachable") : L("helper.version.incompatible"), version))
             }
-        } as? MugshotHelperProtocol
-        guard let proxy else {
-            c.invalidate()
-            done(false, L("helper.proxy.unavailable"))
-            return
-        }
-        proxy.version { version in
-            DispatchQueue.main.async {
-                c.invalidate()
-                done(version == kMugshotHelperVersion,
-                     version == kMugshotHelperVersion
-                        ? String(format: L("helper.version.reachable"), version)
-                        : String(format: L("helper.version.incompatible"), version))
-            }
-        }
+        }, done)
     }
 }

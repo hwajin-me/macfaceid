@@ -4,8 +4,12 @@ final class Log {
     static let shared = Log()
     private let lock = NSLock()
     private let path: URL
+    private let formatter: DateFormatter
     init(path: URL = Config.paths.log) {
         self.path = path
+        let formatter = DateFormatter()
+        formatter.dateFormat = "HH:mm:ss"
+        self.formatter = formatter
         // The app reads our output through a pipe. If it ever stops reading, lines are dropped:
         // a full pipe must not block a scan (or every later one, behind this lock).
         var info = stat()
@@ -32,8 +36,6 @@ final class Log {
                 try FileManager.default.moveItem(at: path, to: backup)
             }
         } catch {}
-        let formatter = DateFormatter()
-        formatter.dateFormat = "HH:mm:ss"
         let data = Data((formatter.string(from: Date()) + " " + line + "\n").utf8)
         if !FileManager.default.fileExists(atPath: path.path) {
             FileManager.default.createFile(atPath: path.path, contents: nil)

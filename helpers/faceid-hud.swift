@@ -56,13 +56,16 @@ final class LockScreenSpaceBridge {
         guard let library = dlopen(
             "/System/Library/PrivateFrameworks/SkyLight.framework/Versions/A/SkyLight",
             RTLD_NOW
-        ),
-        let mainSymbol = dlsym(library, "SLSMainConnectionID"),
-        let createSymbol = dlsym(library, "SLSSpaceCreate"),
-        let levelSymbol = dlsym(library, "SLSSpaceSetAbsoluteLevel"),
-        let showSymbol = dlsym(library, "SLSShowSpaces"),
-        let addSymbol = dlsym(library, "SLSSpaceAddWindowsAndRemoveFromSpaces")
-        else { return nil }
+        ) else { return nil }
+        guard let mainSymbol = dlsym(library, "SLSMainConnectionID"),
+              let createSymbol = dlsym(library, "SLSSpaceCreate"),
+              let levelSymbol = dlsym(library, "SLSSpaceSetAbsoluteLevel"),
+              let showSymbol = dlsym(library, "SLSShowSpaces"),
+              let addSymbol = dlsym(library, "SLSSpaceAddWindowsAndRemoveFromSpaces")
+        else {
+            dlclose(library)
+            return nil
+        }
 
         let main = unsafeBitCast(mainSymbol, to: MainConnection.self)
         let create = unsafeBitCast(createSymbol, to: SpaceCreate.self)
@@ -115,6 +118,7 @@ let hudTranslations: [String: [String: String]] = [
     "Scan failed": ["es": "Error al escanear", "de": "Scan fehlgeschlagen", "it": "Scansione non riuscita", "pt-BR": "Falha na leitura", "nl": "Scannen mislukt", "ja": "スキャン失敗", "zh-Hans": "扫描失败", "ko": "스캔 실패", "ru": "Ошибка сканирования"],
     "Use even lighting": ["es": "Usa luz uniforme", "de": "Gleichmäßig beleuchten", "it": "Usa luce uniforme", "pt-BR": "Use iluminação uniforme", "nl": "Zorg voor gelijkmatig licht", "ja": "均一な明るさにしてください", "zh-Hans": "请使用均匀的光线", "ko": "조명을 고르게 해주세요", "ru": "Обеспечьте ровное освещение"],
     "Turn your head slightly": ["es": "Gira un poco la cabeza", "de": "Kopf leicht drehen", "it": "Gira leggermente la testa", "pt-BR": "Vire um pouco a cabeça", "nl": "Draai uw hoofd iets", "ja": "顔を少し横に向けてください", "zh-Hans": "请稍微转头", "ko": "고개를 살짝 돌리세요", "ru": "Слегка поверните голову"],
+    "Blink once": ["ko": "한 번 깜빡이세요", "ja": "一度まばたきしてください", "zh-Hans": "请眨眼一次", "de": "Einmal blinzeln", "es": "Parpadea una vez", "it": "Sbatti le palpebre", "pt-BR": "Pisque uma vez", "nl": "Knipper één keer", "ru": "Моргните один раз"],
     "Look at camera": ["es": "Mira a la cámara", "de": "In die Kamera sehen", "it": "Guarda la fotocamera", "pt-BR": "Olhe para a câmera", "nl": "Kijk naar de camera", "ja": "カメラを見てください", "zh-Hans": "请看向摄像头", "ko": "카메라를 바라보세요", "ru": "Посмотрите в камеру"],
     "No match": ["es": "Sin coincidencia", "de": "Keine Übereinstimmung", "it": "Nessuna corrispondenza", "pt-BR": "Sem correspondência", "nl": "Geen overeenkomst", "ja": "一致しません", "zh-Hans": "面容不匹配", "ko": "일치하지 않음", "ru": "Нет совпадения"],
     "Check gaze": ["es": "Revisa tu mirada", "de": "Blickrichtung prüfen", "it": "Controlla lo sguardo", "pt-BR": "Verifique o olhar", "nl": "Controleer je blik", "ja": "視線を確認", "zh-Hans": "请调整视线", "ko": "시선을 확인하세요", "ru": "Проверьте направление взгляда"],
@@ -347,7 +351,16 @@ final class HUD: NSObject, NSApplicationDelegate {
             return
         }
         if previewMode && !standbyMode {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in self?.succeed() }
+            let state = option("--state", key: "faceid.previewState")
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
+                switch state {
+                case "warning":
+                    self?.command("LIGHT")
+                    self?.quit(after: 2)
+                case "error": self?.command("MISMATCH")
+                default: self?.succeed()
+                }
+            }
         } else if !previewMode {
             listenStdin()
         }
@@ -578,6 +591,14 @@ final class HUD: NSObject, NSApplicationDelegate {
         expression.move(to: CGPoint(x: 23, y: 23))
         expression.addQuadCurve(to: CGPoint(x: 41, y: 23), control: CGPoint(x: 32, y: 15))
         _ = line(expression, width: 2.3)
+        if ["faceid", "ice"].contains(notchStyle),
+           let symbol = NSImage(systemSymbolName: "faceid", accessibilityDescription: nil)?
+            .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: ICON * scale, weight: .regular)
+                .applying(.init(paletteColors: [notchStyle == "ice" ? .systemCyan : GREEN]))) {
+            faceLayer.sublayers = nil
+            eyes.removeAll()
+            faceLayer.contents = symbol.cgImage(forProposedRect: nil, context: nil, hints: nil)
+        }
         iconBox.addSublayer(faceLayer)
 
         let gradient = CAGradientLayer()
@@ -629,14 +650,15 @@ final class HUD: NSObject, NSApplicationDelegate {
         statusDot.backgroundColor = GREEN.cgColor
         statusDot.cornerRadius = 2
         content.addSublayer(statusDot)
-        if notchStyle == "glow" {
-            pill.strokeColor = GREEN.withAlphaComponent(0.8).cgColor
+        if notchStyle == "glow" || notchStyle == "ice" {
+            let tint = notchStyle == "ice" ? NSColor.systemCyan : GREEN
+            pill.strokeColor = tint.withAlphaComponent(0.8).cgColor
             pill.lineWidth = 1.5
-            pill.shadowColor = GREEN.cgColor
+            pill.shadowColor = tint.cgColor
             pill.shadowOpacity = 0.85
             pill.shadowRadius = 16
             pill.shadowOffset = .zero
-            iconBox.shadowColor = GREEN.cgColor
+            iconBox.shadowColor = tint.cgColor
             iconBox.shadowOpacity = 0.65
             iconBox.shadowRadius = 8
         }
@@ -790,6 +812,46 @@ final class HUD: NSObject, NSApplicationDelegate {
         statusDot.removeAnimation(forKey: "pulse")
     }
 
+    private func eventAppearance(_ state: String, color: NSColor) {
+        let style = option("--event-style", key: "faceid." + state + "Style")
+            ?? (state == "warning" ? "outline" : state == "error" ? "glow" : "standard")
+        let effect = option("--event-motion", key: "faceid." + state + "Motion")
+            ?? (state == "warning" ? "pulse" : state == "error" ? "shake" : "bounce")
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        pill.strokeColor = color.cgColor
+        pill.lineWidth = style == "standard" ? 0 : 1.5
+        pill.shadowColor = color.cgColor
+        pill.shadowRadius = 16
+        pill.shadowOffset = .zero
+        pill.shadowOpacity = style == "glow" ? 0.85 : 0
+        iconBox.shadowOpacity = 0
+        iconBox.removeAnimation(forKey: "event")
+        CATransaction.commit()
+        guard !reduceMotion, effect != "still" else { return }
+        let animation = CAKeyframeAnimation(keyPath: effect == "shake" ? "transform.translation.x" :
+            effect == "pulse" ? "opacity" : "transform.scale")
+        switch effect {
+        case "shake": animation.values = [0, -3, 3, -2, 2, 0]
+        case "bounce": animation.values = [0.84, 1.09, 0.98, 1]
+        case "pulse": animation.values = [1, 0.42, 1]
+        default: return
+        }
+        animation.duration = effect == "pulse" ? 0.56 : 0.36
+        iconBox.add(animation, forKey: "event")
+    }
+
+    private func restoreScanAppearance() {
+        let glow = notchStyle == "ice" || notchStyle == "glow"
+        let color = notchStyle == "ice" ? NSColor.systemCyan : GREEN
+        pill.strokeColor = color.withAlphaComponent(0.8).cgColor
+        pill.lineWidth = glow ? 1.5 : 0
+        pill.shadowColor = color.cgColor
+        pill.shadowOpacity = glow ? 0.85 : 0
+        iconBox.shadowOpacity = glow ? 0.65 : 0
+        iconBox.removeAnimation(forKey: "event")
+    }
+
     func succeed() {
         guard !done else { return }
         done = true
@@ -800,13 +862,7 @@ final class HUD: NSObject, NSApplicationDelegate {
         fade(faceLayer, to: 0, duration: 0.18)
         fade(circle, to: 1, duration: 0.12)
         fade(mark, to: 1, duration: 0.12)
-        if !reduceMotion {
-            let bounce = CAKeyframeAnimation(keyPath: "transform.scale")
-            bounce.values = [0.84, 1.09, 0.98, 1]
-            bounce.keyTimes = [0, 0.5, 0.8, 1]
-            bounce.duration = 0.34
-            iconBox.add(bounce, forKey: "confirmed")
-        }
+        eventAppearance("success", color: GREEN)
         stroke(circle, duration: 0.26)
         stroke(mark, duration: 0.20, delay: 0.10)
         compact()
@@ -831,12 +887,7 @@ final class HUD: NSObject, NSApplicationDelegate {
         guard !done else { return }
         done = true
         showPassword(detail, color: color)
-        if !reduceMotion {
-            let shake = CAKeyframeAnimation(keyPath: "transform.translation.x")
-            shake.values = [0, -3, 3, -2, 2, 0]
-            shake.duration = 0.36
-            iconBox.add(shake, forKey: "shake")
-        }
+        eventAppearance("error", color: color)
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in self?.dismiss() }
     }
 
@@ -935,12 +986,20 @@ final class HUD: NSObject, NSApplicationDelegate {
     }
 
     // ---------- protocole du daemon (inchangé) ----------
+    private var lastHint: String?
     func command(_ line: String) {
         if standbyMode {
             if line == "QUIT" { quit() }
             return
         }
-        switch line.trimmingCharacters(in: .whitespacesAndNewlines).uppercased() {
+        let event = line.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        if !done {
+            if ["LIGHT", "TURN", "LOOK", "BLINK", "SCAN"].contains(event), lastHint == event { return }
+            lastHint = event
+            if ["LIGHT", "TURN", "LOOK", "BLINK"].contains(event) { eventAppearance("warning", color: AMBER) }
+            if ["SCAN", "PEER"].contains(event) { restoreScanAppearance() }
+        }
+        switch event {
         case "SUCCESS", "OK": succeed()
         case "LIGHT" where !done:
             setText(requestContext, detail: T("Use even lighting", "Éclairage uniforme"), color: AMBER)
@@ -948,6 +1007,8 @@ final class HUD: NSObject, NSApplicationDelegate {
             setText(requestContext, detail: "", color: .white)
         case "TURN" where !done:
             setText(requestContext, detail: T("Turn your head slightly", "Tournez un peu la tête"), color: .white)
+        case "BLINK" where !done:
+            setText(requestContext, detail: T("Blink once", "Clignez des yeux"), color: .systemCyan)
         case "LOOK" where !done:
             setText(requestContext, detail: T("Look at camera", "Regardez la caméra"), color: .systemCyan)
         case "PEER" where !done:

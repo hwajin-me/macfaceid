@@ -230,6 +230,8 @@ final class Settings: ObservableObject {
         return d.object(forKey: "faceid.dialogAdmin") as? Bool == false ? "face-first" : "together"
     }
 
+    @Published var faceWait: Double { didSet { d.set(faceWait, forKey: "faceid.faceWait") } }
+    @Published var lockWait: Double { didSet { d.set(lockWait, forKey: "faceid.lockWait") } }
     @Published var timeout: Double { didSet { d.set(timeout, forKey: "faceid.timeout") } }
     @Published var threshold: Double { didSet { d.set(threshold, forKey: "faceid.threshold") } }
     // Off by default, as Face ID: a frontal face authenticates at once and the head turn is asked
@@ -288,6 +290,10 @@ final class Settings: ObservableObject {
         seconds.isFinite ? Int(min(max(seconds, 0), Double(SealLimits.keychainRange.upperBound))) : 0
     }
     private init() {
+        let wait = d.object(forKey: "faceid.faceWait") as? Double ?? 5
+        faceWait = wait.isFinite ? min(8, max(2.5, wait)) : 5
+        let lock = d.object(forKey: "faceid.lockWait") as? Double ?? 6
+        lockWait = lock.isFinite ? min(6, max(4.5, lock)) : 6
         let savedTimeout = d.object(forKey: "faceid.timeout") as? Double ?? 8
         timeout = savedTimeout.isFinite ? min(15, max(3, savedTimeout)) : 8
         threshold = d.object(forKey: "faceid.threshold") as? Double ?? 0.36
@@ -321,6 +327,8 @@ final class Settings: ObservableObject {
 
     var env: [String: String] {
         var e = ["FACEID_TIMEOUT": String(timeout),
+                 "FACEID_NO_FACE_ABORT": String(faceWait),
+                 "FACEID_LOCK_TIMEOUT": String(lockWait),
                  "FACEID_THRESHOLD": String(format: "%.2f", threshold),
                  "FACEID_ADAPTIVE": adaptive ? "1" : "0",
                  "FACEID_HISTORY": history ? "1" : "0",

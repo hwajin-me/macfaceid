@@ -57,7 +57,8 @@ enum LoginPasswordStore {
             throw StoreError.invalidPassword
         }
 
-        let data = Data(password.utf8)
+        var data = Data(password.utf8)
+        defer { data.resetBytes(in: 0..<data.count) }
         delete()
         defer { changes &+= 1 }
         var query = dataProtectionQuery

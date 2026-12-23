@@ -1,6 +1,35 @@
 import Darwin
 import Foundation
 
+struct BlinkCheck {
+    private var reference: [Float] = []
+    private var closedAt: TimeInterval?
+    private var last: TimeInterval?
+    var started: Bool { !reference.isEmpty }
+    private(set) var done = false
+
+    func sameFace(_ v: [Float], threshold: Float) -> Bool {
+        !started || Cosine.similarity(reference, v) >= threshold
+    }
+
+    mutating func update(_ eyes: Facing.Eyes, vector: [Float], now: TimeInterval) {
+        guard !done else { return }
+        if let last, now - last > 0.45 { self = BlinkCheck() }
+        last = now
+        switch eyes {
+        case .unknown: self = BlinkCheck()
+        case .closed:
+            if started && closedAt == nil { closedAt = now }
+        case .open:
+            if let closedAt {
+                done = (0.015...0.8).contains(now - closedAt)
+                self.closedAt = nil
+            }
+            if !started { reference = vector }
+        }
+    }
+}
+
 struct DaemonPolicy {
     var enrolled: [[Float]]
     var threshold: Float = Config.defaultCosineThreshold
@@ -16,7 +45,8 @@ struct DaemonObservation {
     var singleFace = true
     var largeEnough = true
     /// Towards the camera with the eyes open (judged on frames that could match).
-    var facing = true
+    var eyes: () -> Facing.Eyes = { .open }
+    var vector: [Float] = []
     var occluded = false
     var parallax: ParallaxSample? = nil
     /// Passive presentation-attack cues for the matched face.
@@ -129,7 +159,7 @@ final class Daemon {
         verification.signal()
     }
     init(dependencies: DaemonDependencies) { self.dependencies = dependencies }
-    func handle(_ command: String, euid: uid_t, disconnected: @escaping () -> Bool = { false }) -> String {
+    func handle(_ command: String, euid: uid_t, clientFD: Int32? = nil, disconnected: @escaping () -> Bool = { false }) -> String {
         guard euid == 0 || euid == getuid() else {
             Log.log("connexion refusée (euid=\(euid))")
             return "ERR forbidden"
@@ -209,7 +239,7 @@ final class Daemon {
             policy.liveness = true
         }
         let budget = RequestBudget(
-            seconds: verb == "VERIFY_LOCK" ? 4.5 : privileged ? 8 : Config.verifyTimeoutS + 2,
+            seconds: verb == "VERIFY_LOCK" ? Config.lockTimeoutS : privileged ? 8 : Config.verifyTimeoutS + 2,
             disconnected: disconnected)
         let asked = dependencies.now()
         var resultReason = "no-scan"
@@ -237,19 +267,22 @@ final class Daemon {
                 return self.dependencies.peer(policy.peerKey, purpose, budget)
             } : nil
         if budget.cancelled { return "FAIL" }
+        var finishScan: ((Bool) -> Void)?
         let reply = scan(
             policy, privileged: privileged, lockScreen: verb == "VERIFY_LOCK", budget: budget,
-            reason: &resultReason, peer: peerStep,
+            reason: &resultReason, finishScan: &finishScan, clientFD: clientFD, peer: peerStep,
             context: verb == "VERIFY_AUTHZ"
                 ? Self.authorizationSubtitle(parts.count > 1 ? parts[1] : "")
                 : verb == "VERIFY_DIALOG" ? (dialogKind == "keychain" ? "Keychain" : dialogKind == "system" ? "Password" : "Administrator")
                 : verb == "VERIFY_SUDO" ? "sudo" : verb == "VERIFY_TOKEN" ? "Mugshot Face ID" : nil)
-        resultOK = !budget.cancelled && reply == "OK"
-        return budget.cancelled ? "FAIL" : reply
+        let answer = budget.cancelled ? "FAIL" : reply
+        resultOK = answer == "OK"
+        finishScan?(resultOK)
+        return answer
     }
     private func scan(
         _ policy: DaemonPolicy, privileged: Bool, lockScreen: Bool, budget: RequestBudget,
-        reason: inout String, peer: (() -> Bool)? = nil, context: String? = nil
+        reason: inout String, finishScan: inout ((Bool) -> Void)?, clientFD: Int32?, peer: (() -> Bool)? = nil, context: String? = nil
     )
         -> String
     {
@@ -284,17 +317,28 @@ final class Daemon {
                 }
             }
         }
+        guard !budget.cancelled else { reason = "cancelled-before-camera"; return "FAIL" }
         let hud =
             (privileged || Config.hudEnabled)
             ? dependencies.hud(
                 dependencies.helperDirectory.appendingPathComponent("faceid-hud").path, lockScreen, context)
             : nil
+        // The caller may finish via Touch ID or password while camera startup blocks.
+        let disconnectWatch = clientFD.flatMap { fd in
+            (hud as? DaemonHUD)?.watchDisconnect(fd)
+        }
         var finalPrompt = "FAIL"
         var learning: (() -> Void)?
         defer {
             // Decided now: the request's socket is closed by the time this runs.
-            let last = finalPrompt, learn = budget.cancelled ? nil : learning
-            if hud != nil || learn != nil {
+            disconnectWatch?.cancel()
+            let gone = budget.disconnected()
+            if gone && !reason.hasPrefix("cancelled") { reason = "cancelled " + reason }
+            let quiet = gone || hud?.cancelled == true
+            finishScan = { [dependencies, finalPrompt, learning] accepted in
+                let last = quiet || (finalPrompt == "SUCCESS" && !accepted) ? "QUIT" : finalPrompt
+                let learn = accepted && !quiet ? learning : nil
+                guard hud != nil || learn != nil else { return }
                 dependencies.afterAnswer {
                     hud?.finish(last)
                     learn?()
@@ -303,7 +347,8 @@ final class Daemon {
         }
         // Always asked for (strict), or only once something in this scan looks wrong (step-up).
         var turning = policy.liveness
-        if turning { hud?.prompt("TURN") }
+        // Establish a frontal reference before asking the person to move.
+        if turning { hud?.prompt("LOOK") }
         let capture: DaemonCapture
         let began = ProcessInfo.processInfo.systemUptime
         do { capture = try dependencies.capture(policy, privileged) } catch {
@@ -353,6 +398,8 @@ final class Daemon {
                 }
             }
         }
+        let strictEyes = policy.limits.blink || policy.limits.gaze
+        var blink = BlinkCheck()
         var sawFace = false
         var lastUsable: TimeInterval = 0
         var lastFrame = ProcessInfo.processInfo.systemUptime
@@ -362,7 +409,7 @@ final class Daemon {
             // Nobody there, or nobody close enough or alone: hand back to macOS early.
             if warmup.finished
                 && ProcessInfo.processInfo.systemUptime - max(start, lastUsable)
-                    > (privileged ? 2.5 : Config.verifyNoFaceAbortS)
+                    > Config.verifyNoFaceAbortS
             {
                 gaveUp = true
                 break
@@ -394,6 +441,7 @@ final class Daemon {
             best = max(best, row.score)
             sawFace = sawFace || row.anyFace
             guard row.singleFace && row.largeEnough else {
+                blink = BlinkCheck()
                 baseline = nil
                 matches = 0
                 streak = 0
@@ -401,6 +449,13 @@ final class Daemon {
                 continue
             }
             faces += 1
+            if policy.limits.blink && (row.score < bar || !blink.sameFace(row.vector, threshold: bar)) {
+                blink = BlinkCheck()
+                baseline = nil
+                matches = 0
+                streak = 0
+                direction = 0
+            }
             lastUsable = ProcessInfo.processInfo.systemUptime
             if row.score >= bar { ownerFrames += 1 } else { strangerFrames += 1 }
             // A screen, print or held device in front of the camera refuses the whole scan.
@@ -417,7 +472,7 @@ final class Daemon {
                     matches = 0
                     streak = 0
                     direction = 0
-                    hud?.prompt("TURN")
+                    hud?.prompt("LOOK")
                 }
             }
             // Judged on the current frame: one noisy landmark frame must not raise the bar for the
@@ -462,13 +517,25 @@ final class Daemon {
             }
             below = 0
             // Not during the turn itself. A blink or a glance away only skips its frames.
-            if policy.limits.attention && baseline == nil && !row.facing {
-                finalPrompt = "ATTENTION"
-                averted += 1
-                if averted == 6 { hud?.prompt("LOOK"); looked = true }
-                continue
+            if (policy.limits.attention || strictEyes) && baseline == nil {
+                let eyes = row.eyes()
+                if policy.limits.blink {
+                    blink.update(eyes, vector: row.vector, now: lastFrame)
+                    if !blink.done {
+                        finalPrompt = "ATTENTION"
+                        hud?.prompt(blink.started ? "BLINK" : "LOOK")
+                        looked = true
+                        continue
+                    }
+                }
+                if eyes != .open {
+                    finalPrompt = "ATTENTION"
+                    averted += 1
+                    if averted == 6 || strictEyes { hud?.prompt("LOOK"); looked = true }
+                    continue
+                }
             }
-            if looked { hud?.prompt(turning ? "TURN" : "SCAN") }
+            if looked && !turning { hud?.prompt("SCAN") }
             (averted, looked) = (0, false)
             finalPrompt = "FAIL"
             matches += 1
@@ -501,6 +568,7 @@ final class Daemon {
                         return "CANCEL"
                     }
                 }
+                guard !budget.cancelled else { reason = "cancelled"; return "FAIL" }
                 if !occluded { learning = row.learn }
                 reason =
                     String(

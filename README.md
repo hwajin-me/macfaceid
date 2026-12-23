@@ -1,103 +1,81 @@
 <div align="center">
-
-<img src="assets/logo.png" width="88" alt="Mugshot logo" />
-
-# Mugshot
-
-**Webcam-based face recognition for local macOS authentication.**
-
-sudo · administrator dialogs · keychain · lock screen
-
-macOS 14 or later · Apple silicon · [MIT](LICENSE)
-
-<img src="assets/readme/overview.jpg" width="860" alt="Mugshot Overview with recognition testing and shortcuts to Face, macOS Session, and Terminal &amp; Prompts" />
-
-<sub>Mugshot 1.5.0 on macOS. [More screenshots](docs/VISUALS.md)</sub>
-
+  <img src=".github/assets/logo.png" width="104" alt="Mugshot app icon">
+  <h1>Mugshot</h1>
+  <p>Use your Mac’s camera to authenticate local macOS prompts and unlock an open session.</p>
+  <p>macOS 14 or later · Apple silicon · <a href="../../releases">Download</a></p>
+  <img src=".github/assets/screenshots/overview.jpg" width="860" alt="Mugshot Overview with recognition test and setup shortcuts">
 </div>
 
-Mugshot can start scanning automatically during supported prompts. If a scan fails or is
-cancelled, macOS continues with its usual password or Touch ID options.
+## Install and set up
 
-> [!IMPORTANT]
-> Mugshot uses an ordinary 2D webcam, which a photo or a video can fool. It is a convenience, not
-> Apple's Face ID. Read the [threat model](SECURITY.md) before you enable it.
+Download and open `Mugshot.pkg` from [GitHub Releases](../../releases), or install with Homebrew.
 
-## What it covers
-
-| Where | How |
-| --- | --- |
-| `sudo` in any local terminal | PAM module, next to the password prompt |
-| Administrator dialogs | Authorization plug-in, or the dialog is filled for you |
-| Keychain and other Apple password dialogs | The stored login password is typed on a match |
-| Lock screen of an open session | The stored login password is typed on a match |
-| Apple's own sudo and admin prompts (optional) | Smart card (CryptoTokenKit), off by default |
-
-Not covered: FileVault, the first login after a restart, SSH, browsers and third-party password fields.
-A Touch ID sheet that macOS shows by itself cannot be answered by another app.
-
-## Install
-
-```bash
+```sh
 brew tap hwajin-me/tap
-brew trust --cask hwajin-me/tap/mugshot   # asked by Homebrew 7 for taps outside homebrew/*
 brew install --cask hwajin-me/tap/mugshot
 ```
 
-Mugshot checks for new versions by itself (switch in **Overview**). `brew upgrade` works too: both
-follow this repository's releases.
+If Homebrew asks you to trust the tap, run `brew trust --cask hwajin-me/tap/mugshot`.
+Mugshot can check for updates from **Overview**.
 
-Or download and open `Mugshot.pkg` from [GitHub Releases](../../releases).
+1. Open Mugshot, allow camera access, and enroll your face in **Face**.
+2. Select **Test Recognition** in **Overview**.
+3. Open **Terminal & Prompts** to configure local sudo and administrator prompts. Run `sudo -k && sudo true` to test sudo.
+4. Open **macOS Session** to set up lock-screen unlock or password autofill. Follow the permission checklist and enter your Mac login password in Mugshot.
 
-## Set up
+On macOS 27.3, the setup sheet directs you to **System Settings › Privacy & Security › System & App Protection Override**. Add Mugshot and select **Bypass System Protections**. Earlier versions use **Accessibility** under **Privacy & Security**.
 
-1. Open Mugshot and register your face.
-2. Select **Test Recognition** in **Overview**. To test the sudo integration, run
-   `sudo -k && sudo true`.
-3. To enable lock-screen unlock or password autofill, open **macOS Session** and follow
-   the setup sheet. Mugshot checks the login password and stores it in this Mac’s Keychain.
+## Authentication
 
-On macOS 27.3, the setup sheet points to **System Settings › Privacy & Security › System & App
-Protection Override**. Click **+**, select Mugshot, then choose **Bypass System Protections**.
-On earlier versions, use **Accessibility** under **Privacy & Security**.
+| Where | What Mugshot does |
+| --- | --- |
+| Local terminal sudo | Runs face recognition through PAM. **Terminal & Prompts** controls the order relative to Touch ID and password entry. |
+| Administrator dialogs | Uses the Authorization plug-in or fills supported dialogs with the saved login password, depending on prompt order and permissions. |
+| Supported Apple password dialogs | Fills a focused, empty password field after a match. Keychain dialogs require the matching keychain password. |
+| Lock screen | Unlocks an existing session using the login password saved in this Mac’s Keychain. **macOS Session** controls the lock-screen button, display, and recognition triggers. |
+| Optional smart card | Adds a CryptoTokenKit integration for supported macOS authentication prompts. Enable it explicitly in Mugshot. |
 
-See the [usage guide](docs/usage.md) for prompt order, lock-screen triggers, and optional
-iCloud and Mac-to-Mac features.
+FileVault, first login after restart, SSH sudo, browsers, and third-party password fields are outside the supported scope. macOS password entry and available Touch ID remain fallback options.
 
-## If something breaks
+## Settings
 
-Touch ID and the password never depend on Mugshot. If the engine, the app or the plug-in stops,
-macOS shows its own prompt.
+- **Security** controls the head-turn challenge, attention checks, and pauses after failed recognition.
+- **Access Conditions** lets you limit recognition to configured environments. Missing required readings pause recognition.
+- **Notch & Motion** offers Fusion and Glow styles, size and animation settings, and a preview.
+- **iCloud & Macs** contains optional iCloud and Mac-to-Mac settings. Where peer approval is available, the other Mac requires local approval and the requesting Mac uses its own locally stored password.
 
-- **Mugshot is not in the Accessibility list**: click **+** and add it from Applications. Remove an
-  old Mugshot entry with **−** first; an entry of an older build does not apply to a new one.
-- **sudo still asks for a password**: check **Settings › Terminal & Prompts**, or run
-  `/Applications/Mugshot.app/Contents/MacOS/mugshotctl status`.
+## Screenshots
 
-## Uninstall
+These captures show Mugshot 1.5.0. System permission labels vary with macOS.
 
-Click **Uninstall Mugshot…** in the app. From Terminal:
+| Terminal & Prompts | macOS Session |
+| --- | --- |
+| ![Local sudo and administrator prompt controls](.github/assets/screenshots/terminal-prompts.jpg) | ![Lock-screen controls and recognition triggers](.github/assets/screenshots/macos-session.jpg) |
+| **Security** | **Notch & Motion** |
+| ![Head-turn and recognition security settings](.github/assets/screenshots/face-security.jpg) | ![Fusion and Glow settings and preview](.github/assets/screenshots/notch-motion.jpg) |
 
-```bash
-M=/Applications/Mugshot.app/Contents/MacOS/mugshotctl
-sudo $M uninstall                      # system parts only
-sudo $M uninstall --all                # and the app, helper and stored password
-sudo $M uninstall --all --delete-data  # and your faces and preferences
+See the [lock-screen setup checklist](.github/assets/screenshots/lock-screen-setup.jpg).
+
+## Security and privacy
+
+Mugshot uses a standard 2D camera. Photos or videos can fool webcam recognition even with spoof checks enabled. Choose the head-turn policy in **Security** based on where you enable recognition.
+
+Recognition runs on the Mac. Mugshot uses macOS Keychain to keep the optional login password locally for session unlock and supported password prompts. macOS requires you to grant camera and system permissions yourself. [Report vulnerabilities privately on GitHub](../../security/advisories/new).
+
+## Troubleshooting and removal
+
+If sudo still prompts for a password, check the component status and prompt order in **Terminal & Prompts**. For a command-line status report, run `/Applications/Mugshot.app/Contents/MacOS/mugshotctl status`.
+
+Use **Uninstall Mugshot…** in the app to restore macOS authentication rules and remove the integration. From Terminal, choose one of these commands.
+
+```sh
+sudo /Applications/Mugshot.app/Contents/MacOS/mugshotctl uninstall
+sudo /Applications/Mugshot.app/Contents/MacOS/mugshotctl uninstall --all
+sudo /Applications/Mugshot.app/Contents/MacOS/mugshotctl uninstall --all --delete-data
 ```
 
-The original macOS rules come back first. Moving the app to the Trash alone leaves the system parts
-behind.
-
-## Documentation
-
-- [Usage and settings](docs/usage.md)
-- [Approval from another Mac](docs/peer-approval.md)
-- [Security and privacy](SECURITY.md)
-- [Native engine](docs/native-engine.md) and [recognition performance](docs/recognition-performance.md)
-- [Contributing](CONTRIBUTING.md), [release process](docs/RELEASE.md), and [changelog](CHANGELOG.md)
+The first removes system components. `--all` also removes the app, helper, and saved password. Add `--delete-data` to remove enrolled faces and preferences.
 
 ## Credits
 
-A fork of [macos-faceid](https://github.com/Lorenzo-Coslado/macos-faceid) by Lorenzo Coslado. Uses the
-[YuNet and SFace models](https://github.com/opencv/opencv_zoo) from OpenCV. Independent of Apple.
-Code is under the [MIT license](LICENSE); third-party artwork keeps its own rights.
+Mugshot is based on Lorenzo Coslado’s [macos-faceid](https://github.com/Lorenzo-Coslado/macos-faceid) and uses [OpenCV’s YuNet and SFace models](https://github.com/opencv/opencv_zoo). [MIT license](LICENSE) · [Release history](.github/assets/CHANGELOG.md)

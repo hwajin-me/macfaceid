@@ -391,8 +391,11 @@ static bool mugshot_console_session(void) {
  * environment): sshd stores the remote host there, Terminal stores none. No terminal at all
  * (sudo -S from a pipe, ssh host sudo ...) cannot be told apart from a remote one: refused. */
 static bool mugshot_local_tty(void) {
+    char tty_buf[128];
     const char *tty = NULL;
-    for (int fd = 0; fd <= 2 && !tty; fd++) tty = isatty(fd) ? ttyname(fd) : NULL;
+    for (int fd = 0; fd <= 2 && !tty; fd++) {
+        if (isatty(fd) && ttyname_r(fd, tty_buf, sizeof(tty_buf)) == 0) tty = tty_buf;
+    }
     if (!tty) return false;
     if (strncmp(tty, "/dev/", 5) == 0) tty += 5;
     bool local = true;
@@ -459,8 +462,10 @@ PAM_EXTERN int pam_sm_authenticate(pam_handle_t *pamh, int flags,
 
     /* The socket lives in the *calling* user's home. If PAM hands us the target account
      * (root) instead, there is nothing to talk to, which is worth seeing in the log. */
-    struct passwd *pw = getpwnam(user);
-    if (pw == NULL || pw->pw_dir == NULL) {
+    struct passwd pw_entry;
+    struct passwd *pw = NULL;
+    char pw_buf[4096];
+    if (getpwnam_r(user, &pw_entry, pw_buf, sizeof(pw_buf), &pw) != 0 || pw == NULL || pw->pw_dir == NULL) {
         FACEID_FAIL("no home directory for user '%s'; falling back to password", user);
         return PAM_AUTHINFO_UNAVAIL;
     }

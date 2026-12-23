@@ -36,7 +36,7 @@ case "appcast":
  p.arguments = ["dist/Mugshot.dmg", info["SUPublicEDKey"] as! String, e.attributes!.first { $0.localName == "edSignature" }!.stringValue!]
  try p.run(); p.waitUntilExit(); require(p.terminationStatus == 0, "Update signature failed")
 case "notes":
- let text = try String(contentsOfFile: "CHANGELOG.md", encoding: .utf8)
+ let text = try String(contentsOfFile: ".github/assets/CHANGELOG.md", encoding: .utf8)
  let pattern = "(?ms)^## \\[" + NSRegularExpression.escapedPattern(for: a[2]) + "\\].*?\\n(.*?)(?=^## \\[|\\z)"
  let re = try NSRegularExpression(pattern: pattern)
  guard let match = re.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)), let range = Range(match.range(at: 1), in: text) else { fatalError("Missing release changelog") }

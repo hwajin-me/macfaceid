@@ -10,5 +10,4 @@
 
 # Keep GitHub's language stats meaningful
 i18n/** linguist-generated=true
-assets/demo.gif linguist-generated=true
 packaging/** linguist-vendored=true

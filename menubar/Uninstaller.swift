@@ -133,6 +133,8 @@ enum Uninstaller {
         HelperManager.shared.unregister()
         let keychainCleared = LoginPasswordStore.delete()
         PeerSigningKey.delete()
+        let syncCleared = ProfileSyncCredential.remove()
+        UserDefaults.standard.removeObject(forKey: "faceid.profileAutoSync.v1")
         if #available(macOS 13.0, *) { try? SMAppService.mainApp.unregister() }
         if deleteData {
             let fm = FileManager.default
@@ -147,7 +149,7 @@ enum Uninstaller {
                 UserDefaults.standard.synchronize()
             }
         }
-        return keychainCleared
+        return keychainCleared && syncCleared
     }
 
     /// Met le bundle à la corbeille puis quitte. Appelé après `run`.

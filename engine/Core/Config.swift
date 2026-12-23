@@ -31,7 +31,9 @@ enum Config {
     static let verifyRequiredMatches = max(2, Int(number("FACEID_REQUIRED_MATCHES", 2)))
     static let verifyMaxFrames = Int(number("FACEID_MAX_FRAMES", 300))
     static let verifyTimeoutS = number("FACEID_TIMEOUT", 8)
-    static let verifyNoFaceAbortS = number("FACEID_NO_FACE_ABORT", 3)
+    static let verifyNoFaceAbortS = min(8, max(2.5, number("FACEID_NO_FACE_ABORT", 5)))
+    // Leave time for the 7-second lock client to receive the reply.
+    static let lockTimeoutS = min(6, max(4.5, number("FACEID_LOCK_TIMEOUT", 6)))
     static let minFaceSize = Float(number("FACEID_MIN_FACE", 80))
     static let adaptiveEnabled = (ProcessInfo.processInfo.environment["FACEID_ADAPTIVE"] ?? "1") == "1"
     static let adaptiveMargin = max(0, number("FACEID_ADAPTIVE_MARGIN", 0.12))

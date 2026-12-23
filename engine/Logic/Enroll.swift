@@ -152,7 +152,20 @@ enum EnrollCommand {
                             }
                             if coverage.capture(p) {
                                 samples.append(feature)
-                                if keep { images.append(image) }
+                                if keep {
+                                    image["sector"] = coverage.direction(p).sector ?? 8
+                                    // Sample the scene without retaining an uncropped frame.
+                                    var totalLight = 0, count = 0
+                                    for y in stride(from: 0, to: frame.height, by: 16) {
+                                        for x in stride(from: 0, to: frame.width, by: 16) {
+                                            let i = (y * frame.width + x) * 3
+                                            totalLight += (Int(frame.pixels[i]) + 2 * Int(frame.pixels[i+1]) + Int(frame.pixels[i+2])) / 4
+                                            count += 1
+                                        }
+                                    }
+                                    image["sceneLight"] = totalLight / max(1, count)
+                                    images.append(image)
+                                }
                                 lastCapture = now
                                 emit([
                                     "event": "progress", "i": samples.count, "n": total, "passIndex": pass,

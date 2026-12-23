@@ -92,10 +92,13 @@ static bool console_user(uid_t *uid, char *name, size_t size) {
 }
 
 static bool is_admin(uid_t uid) {
-    struct group *admin = getgrnam("admin");
+    struct group grp_buf;
+    struct group *admin = NULL;
+    char buf[8192];
     uuid_t user, group;
     int member = 0;
-    if (!admin || mbr_uid_to_uuid(uid, user) != 0 || mbr_gid_to_uuid(admin->gr_gid, group) != 0) return false;
+    if (getgrnam_r("admin", &grp_buf, buf, sizeof(buf), &admin) != 0 || !admin
+        || mbr_uid_to_uuid(uid, user) != 0 || mbr_gid_to_uuid(admin->gr_gid, group) != 0) return false;
     return mbr_check_membership(user, group, &member) == 0 && member == 1;
 }
 
@@ -173,12 +176,13 @@ static void request_run(Request *r) {
 
 /* The engine sees the disconnect and stops its scan; the result is dropped. */
 static void request_cancel(Mechanism *m) {
+    if (!m) return;
     Request *r = m->request;
     if (!r) return;
     m->request = NULL;
     r->mechanism = NULL;
     atomic_store(&r->cancelled, true);
-    shutdown(r->fd, SHUT_RDWR);   /* still open: only the completion closes it, on this queue */
+    if (r->fd >= 0) shutdown(r->fd, SHUT_RDWR);   /* still open: only the completion closes it, on this queue */
 }
 
 static OSStatus conclude_admin(Mechanism *m, uid_t uid, bool ok);

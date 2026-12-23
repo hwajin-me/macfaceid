@@ -227,7 +227,33 @@ extension AppController: SPUUpdaterDelegate {
     var onboardingWC: NSWindowController?
     var settingsWC: NSWindowController?
 
+    private var loginLaunch = false
+
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        // keyAEPropData ('prdt') carries keyAELaunchedAsLogInItem ('lgit').
+        loginLaunch = NSAppleEventManager.shared().currentAppleEvent?
+            .paramDescriptor(forKeyword: 0x70726474)?.enumCodeValue == 0x6c676974
+    }
+
+    func applyVisibility() {
+        let defaults = UserDefaults.standard
+        let dock = defaults.bool(forKey: "faceid.showDock")
+        statusItem.isVisible = !dock || defaults.bool(forKey: "faceid.showMenuBar")
+        NSApp.setActivationPolicy(dock ? .regular : .accessory)
+    }
+
     func applicationDidFinishLaunching(_ n: Notification) {
+        UserDefaults.standard.register(defaults: ["faceid.showMenuBar": true])
+        applyVisibility()
+        let menu = NSMenu()
+        let appMenu = NSMenu()
+        let root = NSMenuItem()
+        menu.addItem(root)
+        root.submenu = appMenu
+        appMenu.addItem(withTitle: L("menu.open"), action: #selector(openSettings), keyEquivalent: ",").target = self
+        appMenu.addItem(withTitle: L("onb.close"), action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        appMenu.addItem(withTitle: L("menu.quit"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        NSApp.mainMenu = menu
         HelperManager.shared.refreshSealState()
         // Let Launch Services finish launching us before the old instance quits.
         // Start only one recognition daemon and lock-screen observer at a time.
@@ -306,6 +332,7 @@ extension AppController: SPUUpdaterDelegate {
         // restart only when its environment changed, once the burst settles.
         PreferenceSync.shared.applied = { [weak self] in self?.restartDaemonIfChanged() }
         PreferenceSync.shared.start()
+        ProfileAutoSync.shared.start()
         refresh()
 
         // Auto-inscription au démarrage (une seule fois) : l'app + le daemon se
@@ -323,7 +350,7 @@ extension AppController: SPUUpdaterDelegate {
         // c'est macOS qui l'ouvre à l'ouverture de session, où surgir devant
         // l'utilisateur serait au contraire déplacé. `launchIsDefaultUserInfoKey`
         // distingue précisément les deux cas.
-        let userLaunched = n.userInfo?[NSApplication.launchIsDefaultUserInfoKey] as? Bool ?? true
+        let userLaunched = !loginLaunch && (n.userInfo?[NSApplication.launchIsDefaultUserInfoKey] as? Bool ?? false)
         if CommandLine.arguments.contains("--setup") || (userLaunched && !Status.enrolled) {
             UserDefaults.standard.set(true, forKey: LockScreenSetupFlow.pendingKey)
         }

@@ -79,7 +79,7 @@ final class DaemonServer {
                 return
             }
             UnixSocket.send(
-                fd, self.daemon.handle(command, euid: uid, disconnected: { UnixSocket.disconnected(fd) }))
+                fd, self.daemon.handle(command, euid: uid, clientFD: fd, disconnected: { UnixSocket.disconnected(fd) }))
         }
     }
     func serve(directory: URL) -> Int32 {

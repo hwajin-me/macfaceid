@@ -49,7 +49,7 @@ enum FaceDataCommand {
     static func clearImages() throws {
         try LogicStorage.locked("library.lock") {
             let kept = try Library.read().map { row in
-                row.filter { !["face", "eyes", "aligned", "lighting", "motion", "light"].contains($0.key) }
+                row.filter { !["face", "eyes", "aligned", "lighting", "motion", "light", "sector", "sceneLight"].contains($0.key) }
             }
             // Same vectors: the seal and what was learned stay valid, only the images go.
             let meta = kept.map { row in

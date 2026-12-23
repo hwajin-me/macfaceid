@@ -71,6 +71,12 @@ struct FaceSecurityOptions: View {
             Toggle(isOn: settings.sealed(\.attention)) {
                 SettingLabel(title: L("face.attention.title"), detail: L("face.attention.desc"))
             }
+            Toggle(isOn: settings.sealed(\.blink)) {
+                SettingLabel(title: L("face.blink.title"), detail: L("face.blink.desc"))
+            }
+            Toggle(isOn: settings.sealed(\.gaze)) {
+                SettingLabel(title: L("face.gaze.title"), detail: L("face.gaze.desc"))
+            }
         } header: {
             Text(L("security.scans"))
         }

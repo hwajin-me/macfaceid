@@ -16,8 +16,17 @@ struct SettingsView: View {
     var onEnroll: (_ appending: Bool) -> Void
     var onApply: () -> Void          // redémarre le daemon avec le nouvel env
 
+    @AppStorage("faceid.showDock") private var showDock = false
+    @AppStorage("faceid.showMenuBar") private var showMenuBar = true
     @AppStorage("faceid.notchSize") private var notchSize = "standard"
     @AppStorage("faceid.notchMotion") private var notchMotion = "smooth"
+    @State private var previewState = "scan"
+    @AppStorage("faceid.warningStyle") private var warningStyle = "outline"
+    @AppStorage("faceid.errorStyle") private var errorStyle = "glow"
+    @AppStorage("faceid.successStyle") private var successStyle = "standard"
+    @AppStorage("faceid.warningMotion") private var warningMotion = "pulse"
+    @AppStorage("faceid.errorMotion") private var errorMotion = "shake"
+    @AppStorage("faceid.successMotion") private var successMotion = "bounce"
     @AppStorage("faceid.notchStyle") private var notchStyle = "fusion"
     @State private var preview: Process?
     @State private var previewError = ""
@@ -40,6 +49,8 @@ struct SettingsView: View {
     // `mugshotctl status`: the PAM module or authorization plugin installed in /usr/local and
     // /Library no longer match this app's copies (typically after a Sparkle update).
     @State private var componentsStale = false
+    @State private var checkingComponents = false
+    @State private var componentGeneration = UUID()
     @State private var tokenActive = false
     @State private var page: Page? = .overview
     @ObservedObject private var sync = PreferenceSync.shared
@@ -274,6 +285,18 @@ struct SettingsView: View {
             statusHero.padding(.top, 4).padding(.bottom, 14)
         } footer: {
             automaticFooter
+        }
+        Section {
+            Toggle(L("ui.show-dock"), isOn: $showDock)
+                .onChange(of: showDock) { _, on in
+                    if !on { showMenuBar = true }
+                    (NSApp.delegate as? AppController)?.applyVisibility()
+                }
+            Toggle(L("ui.show-menu"), isOn: $showMenuBar)
+                .onChange(of: showMenuBar) { _, on in
+                    if !on { showDock = true }
+                    (NSApp.delegate as? AppController)?.applyVisibility()
+                }
         }
         supportSection
     }
@@ -679,12 +702,96 @@ struct SettingsView: View {
         stopPreview()
         let process = Process()
         process.executableURL = URL(fileURLWithPath: Paths.helpersDir).appendingPathComponent("faceid-hud")
-        process.arguments = ["--preview", "--size", notchSize, "--motion", notchMotion, "--style", notchStyle]
+        process.arguments = ["--preview", "--size", notchSize, "--motion", notchMotion, "--style", notchStyle,
+                             "--state", previewState, "--event-style", eventStyle.wrappedValue,
+                             "--event-motion", eventMotion.wrappedValue]
         do {
             try process.run()
             preview = process
             previewError = ""
         } catch { previewError = error.localizedDescription }
+    }
+
+    private var eventStyle: Binding<String> {
+        switch previewState {
+        case "warning": return $warningStyle
+        case "error": return $errorStyle
+        default: return $successStyle
+        }
+    }
+
+    private var eventMotion: Binding<String> {
+        switch previewState {
+        case "warning": return $warningMotion
+        case "error": return $errorMotion
+        default: return $successMotion
+        }
+    }
+
+    private var eventTint: Color {
+        switch previewState {
+        case "warning": return .orange
+        case "error": return .red
+        case "success": return .green
+        default: return notchStyle == "ice" ? .cyan : .green
+        }
+    }
+
+    @ViewBuilder private func previewIcon(_ symbol: String, scan: Bool) -> some View {
+        let image = Image(systemName: symbol).font(.system(size: 34)).foregroundStyle(eventTint)
+        let effect = scan ? "pulse" : eventMotion.wrappedValue
+        let fast = notchMotion == "quick"
+        if reduceMotion || notchMotion == "reduced" || effect == "still" {
+            image
+        } else if effect == "pulse" {
+            image.symbolEffect(.pulse, options: .speed(fast ? 2 : 1), value: previewState + effect)
+        } else {
+            image.phaseAnimator([0, 1, 2, 3, 4, 5], trigger: previewState + effect) { content, phase in
+                content
+                    .offset(x: effect == "shake" ? [CGFloat(0), -3, 3, -2, 2, 0][phase] : 0)
+                    .scaleEffect(effect == "bounce" ? [CGFloat(1), 0.84, 1.09, 0.98, 1, 1][phase] : 1)
+            } animation: { phase in
+                .easeInOut(duration: phase == 0 ? 1.25 : fast ? 0.05 : 0.085)
+            }
+        }
+    }
+
+    private var statePreview: some View {
+        let scan = previewState == "scan"
+        let style = scan ? (["glow", "ice"].contains(notchStyle) ? "glow" : "standard") : eventStyle.wrappedValue
+        let symbol = scan ? "faceid" : previewState == "success" ? "checkmark.circle" :
+            previewState == "warning" ? "exclamationmark.triangle" : "lock"
+        return VStack(spacing: 14) {
+            Picker(L("ui.preview"), selection: $previewState) {
+                Text(L("ui.mugshot-scan")).tag("scan")
+                Text(L("ui.mugshot-success")).tag("success")
+                Text(L("ui.mugshot-warning")).tag("warning")
+                Text(L("ui.mugshot-error")).tag("error")
+            }.labelsHidden().pickerStyle(.segmented)
+            HStack(spacing: 12) {
+                previewIcon(symbol, scan: scan)
+                Text(scan ? "Face ID" : L("ui.mugshot-" + previewState)).font(.headline).foregroundStyle(.white)
+            }
+            .padding(.horizontal, 24).padding(.vertical, 14)
+            .background(.black, in: Capsule())
+            .overlay(Capsule().stroke(eventTint, lineWidth: style == "standard" ? 0 : 1.5))
+            .shadow(color: style == "glow" ? eventTint : .clear, radius: 9)
+            .scaleEffect(notchSize == "compact" ? 0.84 : notchSize == "large" ? 1.18 : 1)
+            .frame(height: 96)
+            if !scan {
+                Picker(L("ui.mugshot-appearance"), selection: eventStyle) {
+                    Text(L("ui.standard")).tag("standard")
+                    Text(L("ui.mugshot-outline")).tag("outline")
+                    Text(L("set.notch.glow")).tag("glow")
+                }
+                Picker(L("ui.animation"), selection: eventMotion) {
+                    Text(L("ui.mugshot-still")).tag("still")
+                    Text(L("ui.mugshot-pulse")).tag("pulse")
+                    Text(L("ui.mugshot-bounce")).tag("bounce")
+                    Text(L("ui.mugshot-shake")).tag("shake")
+                }.disabled(reduceMotion || notchMotion == "reduced")
+            }
+        }.pickerStyle(.segmented)
     }
 
     @ViewBuilder private var notchPage: some View {
@@ -696,10 +803,15 @@ struct SettingsView: View {
         // Always shown: sudo, the lock screen and administrator prompts use the HUD whatever
         // the switch above says.
         Section {
+            statePreview
+        }
+        Section(L("ui.mugshot-scan")) {
             stacked(L("set.notch.style")) {
                 Picker(L("set.notch.style"), selection: $notchStyle) {
                     Text(L("set.notch.fusion")).tag("fusion")
                     Text(L("set.notch.glow")).tag("glow")
+                    Text("Face ID").tag("faceid")
+                    Text("Ice").tag("ice")
                 }
             }
             stacked(L("ui.notch-size")) {
@@ -772,7 +884,24 @@ struct SettingsView: View {
 
         FaceModelSection()
 
-        // sudo, the lock screen and administrator prompts have their own short, fixed budgets.
+        Section {
+            LabeledContent(L("ui.mugshot-wait")) {
+                Stepper(String(format: "%.1f s", settings.faceWait),
+                        value: $settings.faceWait.onChange(applyDaemon), in: 2.5...8, step: 0.5)
+                    .monospacedDigit()
+            }
+            LabeledContent(L("ui.mugshot-lock-limit")) {
+                Stepper(String(format: "%.1f s", settings.lockWait),
+                        value: $settings.lockWait.onChange(applyDaemon), in: 4.5...6, step: 0.5)
+                    .monospacedDigit()
+            }
+        } header: {
+            Text(L("ui.mugshot-timing"))
+        } footer: {
+            Text(L("ui.mugshot-timing-help"))
+        }
+
+        // The test-only slider is independent of privileged scan limits.
         Section {
             LabeledContent(L("set.recognition.timeout")) {
                 HStack(spacing: 10) {
@@ -790,7 +919,7 @@ struct SettingsView: View {
         } header: {
             Text(L("set.testonly.header"))
         } footer: {
-            Text(L("face.timeout.desc"))
+            Text(L("ui.mugshot-test-help"))
         }
 
         Section {
@@ -913,13 +1042,18 @@ struct SettingsView: View {
         hasPassword = settings.screenUnlockEnabled && LoginPasswordStore.isConfigured
         // After the flags above: whether the seal is needed depends on them.
         HelperManager.shared.refreshSealState()
+        guard !checkingComponents else { return }
+        checkingComponents = true
+        let generation = UUID()
+        componentGeneration = generation
         DispatchQueue.global(qos: .utility).async {
             let stale = SystemComponents.stale()
             DispatchQueue.main.async {
+                checkingComponents = false
                 componentsStale = stale
                 // The installer opens the app before it has placed the components: look again.
                 if stale {
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 5) { if componentsStale { refreshStatus() } }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 5) { if componentsStale && componentGeneration == generation && NSApp.isActive { refreshStatus() } }
                 }
             }
         }

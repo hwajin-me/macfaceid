@@ -154,8 +154,8 @@ enum SystemInstaller {
                 let temp = String(cString: template)
                 defer { close(output); unlink(temp) }
                 guard fchmod(output, 0o644) == 0, fchown(output, 0, 0) == 0 else { return report.fail("cannot secure seal") }
-                let written = data.withUnsafeBytes { Darwin.write(output, $0.baseAddress, $0.count) }
-                guard written == data.count, fsync(output) == 0, rename(temp, paths.sealPath.path) == 0, fsync(directoryFD) == 0 else {
+                let written = data.withUnsafeBytes { writeAll(output, bytes: $0.baseAddress, count: $0.count) }
+                guard written, fsync(output) == 0, rename(temp, paths.sealPath.path) == 0, fsync(directoryFD) == 0 else {
                     return report.fail("cannot publish seal")
                 }
                 report.note("enrollment sealed")
@@ -164,6 +164,23 @@ enum SystemInstaller {
     }
 
     // MARK: file helpers
+
+    static func writeAll(_ fd: Int32, bytes: UnsafeRawPointer?, count: Int) -> Bool {
+        guard count >= 0 else { return false }
+        guard count > 0 else { return true }
+        guard let bytes else { return false }
+        var offset = 0
+        while offset < count {
+            let n = Darwin.write(fd, bytes.advanced(by: offset), count - offset)
+            if n < 0 {
+                if errno == EINTR { continue }
+                return false
+            }
+            if n == 0 { return false }
+            offset += n
+        }
+        return true
+    }
 
     private static func read(_ path: String) -> String? {
         guard let data = FileManager.default.contents(atPath: path) else { return nil }

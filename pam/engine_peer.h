@@ -17,6 +17,7 @@
 #include <Security/Security.h>
 #include <bsm/libbsm.h>
 #include <dlfcn.h>
+#include <errno.h>
 #include <fcntl.h>
 #include <stdlib.h>
 #include <sys/stat.h>
@@ -130,9 +131,9 @@ static MugshotPeerResult mugshot_check_engine_peer(int fd, uid_t user, const voi
     CFDataRef tokenData = CFDataCreate(NULL, (const UInt8 *)&token, sizeof(token));
     const void *keys[] = { kSecGuestAttributeAudit };
     const void *values[] = { tokenData };
-    CFDictionaryRef attributes = CFDictionaryCreate(NULL, keys, values, 1,
-                                                    &kCFTypeDictionaryKeyCallBacks,
-                                                    &kCFTypeDictionaryValueCallBacks);
+    CFDictionaryRef attributes = tokenData ? CFDictionaryCreate(NULL, keys, values, 1,
+                                                                &kCFTypeDictionaryKeyCallBacks,
+                                                                &kCFTypeDictionaryValueCallBacks) : NULL;
     SecCodeRef code = NULL;
     OSStatus status = attributes ? SecCodeCopyGuestWithAttributes(NULL, attributes, kSecCSDefaultFlags, &code)
                                  : errSecAllocate;
@@ -159,8 +160,17 @@ static int mugshot_seal_requires_peer(uid_t uid) {
     int result = 0;
     if (fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && st.st_uid == 0 && (st.st_mode & 022) == 0
             && st.st_size > 0 && st.st_size <= 1024 * 1024) {
-        UInt8 *bytes = malloc((size_t)st.st_size);
-        if (bytes && read(fd, bytes, (size_t)st.st_size) == st.st_size) {
+        size_t expected = (size_t)st.st_size, got = 0;
+        UInt8 *bytes = malloc(expected);
+        if (bytes) {
+            while (got < expected) {
+                ssize_t n = read(fd, bytes + got, expected - got);
+                if (n < 0) { if (errno == EINTR) continue; break; }
+                if (n == 0) break;
+                got += (size_t)n;
+            }
+        }
+        if (bytes && got == expected) {
             CFDataRef data = CFDataCreate(NULL, bytes, (CFIndex)st.st_size);
             CFPropertyListRef plist = data ? CFPropertyListCreateWithData(NULL, data, kCFPropertyListImmutable, NULL, NULL) : NULL;
             if (plist && CFGetTypeID(plist) == CFDictionaryGetTypeID()) {

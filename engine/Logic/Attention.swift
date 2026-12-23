@@ -119,7 +119,24 @@ enum Facing {
         return max(ratios.0, ratios.1) >= shut
     }
 
+    enum Eyes { case open, closed, unknown }
+
+    static func eyes(_ img: BGRImage, _ face: FaceRow, gaze: Bool, strict: Bool) -> Eyes {
+        guard frontal(face) else { return .unknown }
+        guard let result = measurement(img, face, gaze: gaze) else { return strict ? .unknown : .open }
+        if max(result.left, result.right) < shut { return .closed }
+        guard strict else { return .open }
+        guard min(result.left, result.right) >= 0.15, result.centered else { return .unknown }
+        return .open
+    }
+
     static func eyeRatios(_ img: BGRImage, _ face: FaceRow) -> (Double, Double)? {
+        guard let m = measurement(img, face, gaze: false) else { return nil }
+        return (m.left, m.right)
+    }
+
+    private static func measurement(_ img: BGRImage, _ face: FaceRow, gaze: Bool)
+        -> (left: Double, right: Double, centered: Bool)? {
         let box = face.rect
         let area = box.insetBy(dx: -box.width * 0.25, dy: -box.height * 0.25)
         guard let (image, crop) = Spoof.greyCrop(img, area, longest: 256) else { return nil }
@@ -135,7 +152,22 @@ enum Facing {
         let size = CGSize(width: crop.width, height: crop.height)
         guard let l = ratio(left.pointsInImage(imageSize: size)), let r = ratio(right.pointsInImage(imageSize: size))
         else { return nil }
-        return (l, r)
+        // Pupil estimates are unreliable on closed eyes. Only use them for open frames.
+        let centered = !gaze || max(l, r) < shut ||
+            (central(left.pointsInImage(imageSize: size), marks.leftPupil?.pointsInImage(imageSize: size).first)
+             && central(right.pointsInImage(imageSize: size), marks.rightPupil?.pointsInImage(imageSize: size).first))
+        return (l, r, centered)
+    }
+
+    /// Coarse horizontal gaze cue in eye-local coordinates, not a calibrated gaze vector.
+    static func central(_ points: [CGPoint], _ pupil: CGPoint?) -> Bool {
+        guard let pupil, let a = points.min(by: { $0.x < $1.x }),
+              let b = points.max(by: { $0.x < $1.x }), b.x - a.x >= 5 else { return false }
+        let dx = b.x - a.x, dy = b.y - a.y
+        let u = pupil.x - a.x, v = pupil.y - a.y
+        let span = dx * dx + dy * dy
+        return (0.30...0.70).contains((u * dx + v * dy) / span)
+            && abs(v * dx - u * dy) <= 0.23 * span
     }
 
     /// Height over width of an eye outline, measured along the line between its two far corners.

@@ -34,6 +34,28 @@ struct PolicyTests {
         precondition(!permits("Office", 100, -66) && permits("Office", 100, -65))
         precondition(!permits("Other", 100, -40) && !permits("Office", 201, -40))
 
+        let home = RecognitionLocation(name: "Home", latitude: 1, longitude: 2)
+        let work = RecognitionLocation(name: "Office", latitude: 3, longitude: 4, radius: 75)
+        rules.places = [home, work]
+        rules.networks = ["Home", "Office"]
+        rules.phones = ["phone-a", "phone-b"]
+        let profiles = RecognitionProfiles(migrating: rules)
+        let data = try JSONEncoder().encode(profiles)
+        let restored = try JSONDecoder().decode(RecognitionProfiles.self, from: data)
+        precondition(restored.isValid && restored == profiles)
+        for network in ["Home", "Office"] {
+            for phone in rules.phones {
+                for place in rules.places {
+                    let distances = [place.id: place.radius]
+                    let signals = [phone: -65]
+                    precondition(rules.denial(network: network, distances: distances, signals: signals) == nil)
+                    precondition(rules.denial(network: nil, distances: distances, signals: signals) != nil)
+                    precondition(rules.denial(network: network, distances: [:], signals: signals) != nil)
+                    precondition(rules.denial(network: network, distances: distances, signals: [:]) != nil)
+                }
+            }
+        }
+
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
         defer { try? FileManager.default.removeItem(at: dir) }

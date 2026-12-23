@@ -54,12 +54,12 @@ final class NativeDaemonCapture: DaemonCapture {
         let score =
             vector.count == 128
             ? Robustness.match(vector, enrolled: policy.enrolled, bucket: bucket, adaptive: !privileged) : -1
-        // The eyes (Vision, a few milliseconds) only matter on a frame that could match.
-        let facing = !policy.limits.attention || score < policy.threshold ? true
-            : Facing.frontal(face) && Facing.eyesOpen(image, face)
+        // Defer Vision until the daemon needs attention on this exact frame.
         return DaemonObservation(
             score: score, brightness: brightness,
-            facing: facing,
+            eyes: { [limits = policy.limits] in
+                Facing.eyes(image, face, gaze: limits.gaze, strict: limits.gaze || limits.blink)
+            }, vector: vector,
             occluded: Robustness.occlusionReason(face) != nil,
             parallax: Parallax.sample(image, face),
             spoof: spoofReading(image, face),
@@ -95,20 +95,7 @@ final class NativeDaemonCapture: DaemonCapture {
 
 extension Daemon {
     private static func protectedAssets() -> Bool {
-        guard Config.paths.isProtectedInstall() else { return false }
-        let roots = [Config.paths.helpersDirectory, Config.paths.modelsDirectory, Config.paths.i18nDirectory]
-        for root in roots {
-            guard let items = FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil) else {
-                return false
-            }
-            for case let path as URL in items {
-                var info = stat()
-                guard lstat(path.path, &info) == 0, info.st_uid == 0, info.st_mode & 0o022 == 0,
-                    info.st_mode & S_IFMT != S_IFLNK
-                else { return false }
-            }
-        }
-        return true
+        Config.paths.isProtectedInstall()
     }
     static func native() -> Daemon {
         let gate = PeerGate()
@@ -196,7 +183,7 @@ enum Presence {
 }
 
 /// One warmed FaceEngine for the daemon's lifetime: loading the four Core ML models and their
-/// first predictions per request cost most of the 4.5 s lock-screen budget. A privileged request
+/// first predictions per request cost most of the lock-screen budget. A privileged request
 /// only uses an engine whose models were loaded while the install was protected (root-owned).
 enum SharedFaceEngine {
     private static let condition = NSCondition()
@@ -215,9 +202,9 @@ enum SharedFaceEngine {
             condition.unlock()
             do {
                 let protected = Config.paths.isProtectedInstall()
+                if privileged && !protected { throw CocoaError(.fileReadNoPermission) }
                 let fresh = try FaceEngine(modelsDirectory: Config.paths.modelsDirectory)
                 try? fresh.warmUp()
-                if privileged && !protected { throw CocoaError(.fileReadNoPermission) }
                 condition.lock()
                 loading = false
                 if !privileged || protected {

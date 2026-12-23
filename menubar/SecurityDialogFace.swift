@@ -227,7 +227,7 @@ final class SecurityDialogFace {
         if let e = eligibility, now - e.at < 2 { return (e.admin, e.keychain, e.system, e.ready) }
         let usable = LockScreenAccessibility.controlsAllApps && passwordStored(now)
         let defaults = UserDefaults.standard
-        let admin = usable && Settings.dialogModeStored == "together" && Self.userIsAdmin
+        let admin = usable && Settings.dialogModeStored == "together" && Self.userIsAdminCached
         let sealed = HelperManager.sealedLimits   // off there stays off, whatever the preference says
         let keychain = usable && !sealed.skipKeychain && (defaults.object(forKey: "faceid.dialogKeychain") as? Bool ?? true)
         let system = usable && !sealed.skipSystem && (defaults.object(forKey: "faceid.autofillSystem") as? Bool ?? true)
@@ -657,7 +657,10 @@ final class SecurityDialogFace {
         var settable: DarwinBoolean = false
         var placed = false
         if AXUIElementIsAttributeSettable(field, kAXValueAttribute as CFString, &settable) == .success, settable.boolValue,
-           let text = CFStringCreateWithBytes(nil, [UInt8](password), password.count, CFStringBuiltInEncodings.UTF8.rawValue, false) {
+           let text: CFString = password.withUnsafeBytes({ raw in
+               guard let base = raw.bindMemory(to: UInt8.self).baseAddress else { return nil }
+               return CFStringCreateWithBytes(nil, base, raw.count, CFStringBuiltInEncodings.UTF8.rawValue, false)
+           }) {
             let set = AXUIElementSetAttributeValue(field, kAXValueAttribute as CFString, text)
             // Whatever the call answered, only a field that still reads empty may be typed into:
             // keystrokes on top of a value already there would double it.
@@ -793,6 +796,11 @@ final class SecurityDialogFace {
         return info.pbi_start_tvsec &* 1_000_000 &+ info.pbi_start_tvusec
     }
 
+    private static let appleAnchorRequirement: SecRequirement? = {
+        var r: SecRequirement?
+        return SecRequirementCreateWithString("anchor apple" as CFString, [], &r) == errSecSuccess ? r : nil
+    }()
+
     /// The signing identifier of an Apple platform process (anchor apple), or nil.
     static func appleIdentifier(_ pid: pid_t) -> String? {
         // Keyed by start time and executable (a reused pid or an exec is checked again); a
@@ -803,14 +811,13 @@ final class SecurityDialogFace {
             return cached.identifier
         }
         var code: SecCode?
-        var requirement: SecRequirement?
         var staticCode: SecStaticCode?
         var info: CFDictionary?
         let attributes = [kSecGuestAttributePid: NSNumber(value: pid)] as CFDictionary
         var identifier: String?
-        if SecCodeCopyGuestWithAttributes(nil, attributes, [], &code) == errSecSuccess, let code,
-           SecRequirementCreateWithString("anchor apple" as CFString, [], &requirement) == errSecSuccess,
-           let requirement, SecCodeCheckValidity(code, [], requirement) == errSecSuccess,
+        if let requirement = Self.appleAnchorRequirement,
+           SecCodeCopyGuestWithAttributes(nil, attributes, [], &code) == errSecSuccess, let code,
+           SecCodeCheckValidity(code, [], requirement) == errSecSuccess,
            SecCodeCopyStaticCode(code, [], &staticCode) == errSecSuccess, let staticCode,
            SecCodeCopySigningInformation(staticCode, SecCSFlags(rawValue: kSecCSSigningInformation), &info) == errSecSuccess {
             identifier = (info as? [String: Any])?[kSecCodeInfoIdentifier as String] as? String
