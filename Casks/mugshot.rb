@@ -2,13 +2,13 @@
 # frozen_string_literal: true
 
 cask "mugshot" do
-  version "2.0.1"
-  sha256 "ea70fcb9a7b4e9ad90c386d4e1353f5011c5c5816de27671787fd6b3415b6ad7"
+  version "2.0.2"
+  sha256 "2a2f26bf9f7848010a2a23f5363dd04f59bd26f5bd63c196b35ea7669fd56211"
 
-  url "https://github.com/hwajin-me/macfaceid/releases/download/v#{version}/Mugshot.pkg"
+  url "https://github.com/hwajin-me/mugshot/releases/download/v#{version}/Mugshot.pkg"
   name "Mugshot"
   desc "Face recognition for sudo, administrator dialogs and the lock screen"
-  homepage "https://github.com/hwajin-me/macfaceid"
+  homepage "https://github.com/hwajin-me/mugshot"
 
   livecheck do
     url :url
@@ -16,7 +16,7 @@ cask "mugshot" do
   end
 
   depends_on arch: :arm64
-  depends_on macos: ">= :sonoma"
+  depends_on macos: :sonoma
 
   pkg "Mugshot.pkg"
 
