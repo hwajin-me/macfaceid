@@ -2,8 +2,8 @@
 # frozen_string_literal: true
 
 cask "mugshot" do
-  version "2.0.3"
-  sha256 "bb8475472b19920b4cc6b57529b6190bef8a0698aa5a63acfadcf9c07aae2625"
+  version "2.0.4"
+  sha256 "7a5203e361390d23be632ff439c0ab33080a8b3da3987e5d2a41d059a2843b01"
 
   url "https://github.com/hwajin-me/mugshot/releases/download/v#{version}/Mugshot.pkg"
   name "Mugshot"
