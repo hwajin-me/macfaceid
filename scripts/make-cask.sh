@@ -12,7 +12,7 @@ set -euo pipefail
 VERSION="${1:?usage: make-cask.sh VERSION PKG [OUTPUT]}"
 PKG="${2:?usage: make-cask.sh VERSION PKG [OUTPUT]}"
 OUT="${3:-dist/mugshot.rb}"
-REPO="${RELEASE_REPO:-hwajin-me/macfaceid}"
+REPO="${RELEASE_REPO:-hwajin-me/mugshot}"
 
 [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Expected a numeric semantic version" >&2; exit 1; }
 [ -f "$PKG" ] || { echo "No package at $PKG" >&2; exit 1; }
@@ -50,7 +50,7 @@ cask "mugshot" do
   end
 
   depends_on arch: :arm64
-  depends_on macos: ">= :sonoma"
+  depends_on macos: :sonoma
 
   pkg "Mugshot.pkg"
 

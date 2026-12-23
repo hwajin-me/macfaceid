@@ -55,6 +55,20 @@ private final class PromptHUD: DaemonHUDSession {
             check(daemon.handle(verb, euid: 0) == "OK", verb)
         }
         check(capture.closed, "camera closed")
+        // A shared device can open successfully and then stop delivering mid-scan.
+        var shared = deps
+        let interrupted = SequenceCapture([DaemonObservation(score: 0.9, brightness: 100)])
+        var attempts = 0
+        shared.capture = { _, _ in
+            attempts += 1
+            if attempts == 1 { throw CoreError.invalid("camera in use") }
+            if attempts == 2 { return interrupted }
+            return FakeCapture()
+        }
+        let recovering = Daemon(dependencies: shared)
+        check(recovering.handle("VERIFY_LOCK", euid: 0) == "ERR camera-unavailable", "camera open refused")
+        check(recovering.handle("VERIFY_LOCK", euid: 0) == "ERR camera-unavailable", "shared camera stalled")
+        check(recovering.handle("VERIFY_LOCK", euid: 0) == "OK", "slot released after camera interruption")
         // The answer leaves before the camera and the HUD are put away; until the camera is, the
         // next scan has to wait for it.
         let slow = FakeCapture()

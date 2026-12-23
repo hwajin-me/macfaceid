@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [2.0.2] - 2026-12-23
+
+- Release the idle camera when another app starts using it or frames stop arriving on AC power.
+- Avoid changing the active device format while another application is capturing video.
+- Install Mugshot from the Homebrew tap in the renamed Mugshot repository.
+
 ## [2.0.1] - 2026-12-23
 
 - Skip writes to unchanged PAM profiles during installation and rollback.
@@ -482,13 +488,14 @@ checks and for adding the deployment-target audit ([#5](https://github.com/Loren
 - The PAM rule is `sufficient`: any failure falls back to the password, no lockout.
 - Face embeddings stay local and never leave the machine.
 
-[Unreleased]: https://github.com/hwajin-me/macfaceid/compare/v2.0.1...HEAD
-[2.0.1]: https://github.com/hwajin-me/macfaceid/compare/v2.0.0...v2.0.1
-[1.5.3]: https://github.com/hwajin-me/macfaceid/compare/v1.5.2...v2.0.0
-[1.5.2]: https://github.com/hwajin-me/macfaceid/compare/v1.5.1...v1.5.2
-[1.5.1]: https://github.com/hwajin-me/macfaceid/compare/v1.5.0...v1.5.1
-[1.5.0]: https://github.com/hwajin-me/macfaceid/compare/v1.4.3...v1.5.0
-[1.4.3]: https://github.com/hwajin-me/macfaceid/releases/tag/v1.4.3
+[Unreleased]: https://github.com/hwajin-me/mugshot/compare/v2.0.2...HEAD
+[2.0.2]: https://github.com/hwajin-me/mugshot/compare/v2.0.1...v2.0.2
+[2.0.1]: https://github.com/hwajin-me/mugshot/compare/v2.0.0...v2.0.1
+[1.5.3]: https://github.com/hwajin-me/mugshot/compare/v1.5.2...v2.0.0
+[1.5.2]: https://github.com/hwajin-me/mugshot/compare/v1.5.1...v1.5.2
+[1.5.1]: https://github.com/hwajin-me/mugshot/compare/v1.5.0...v1.5.1
+[1.5.0]: https://github.com/hwajin-me/mugshot/compare/v1.4.3...v1.5.0
+[1.4.3]: https://github.com/hwajin-me/mugshot/releases/tag/v1.4.3
 [1.4.1]: https://github.com/Lorenzo-Coslado/macos-faceid/compare/v1.4.0...v1.4.1
 [1.4.0]: https://github.com/Lorenzo-Coslado/macos-faceid/compare/v1.3.1...v1.4.0
 [1.3.1]: https://github.com/Lorenzo-Coslado/macos-faceid/compare/v1.3.0...v1.3.1

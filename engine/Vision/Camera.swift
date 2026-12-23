@@ -77,7 +77,8 @@ final class Camera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
     func park(keepOnPower: Bool = false) {
         let healthy = session.isRunning && recentlyDelivered
         guard healthy, let key else { stop(); return }
-        let keepRunning = keepOnPower && device.deviceType == .builtInWideAngleCamera && Self.onExternalPower
+        let keepRunning = keepOnPower && device.deviceType == .builtInWideAngleCamera
+            && Self.onExternalPower && !device.isInUseByAnotherApplication
         if !keepRunning { stop() }
         condition.withLock { (latest, acceptingFrames) = (nil, false) }
         Self.idleLock.withLock {
@@ -86,11 +87,16 @@ final class Camera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
             let timer = DispatchSource.makeTimerSource(queue: .global(qos: .utility))
             timer.schedule(deadline: .now() + .seconds(1), repeating: .seconds(1), leeway: .milliseconds(100))
             timer.setEventHandler { [weak self] in
+                guard let self else { return }
+                // Yield a parked session to other apps, even if AVFoundation still
+                // reports it running after delivery has stalled.
                 Self.idleLock.withLock {
-                    guard let self, Self.idle?.camera === self else { return }
-                    guard !Self.onExternalPower || !self.device.isConnected || self.device.isSuspended else { return }
+                    guard Self.idle?.camera === self, Self.powerMonitor != nil else { return }
+                    guard !Self.onExternalPower || !self.device.isConnected || self.device.isSuspended
+                        || self.device.isInUseByAnotherApplication || !self.recentlyDelivered else { return }
+                    // Finish stopping before a new scan can reopen this device.
                     self.stop()
-                    self.condition.withLock { self.latest = nil }
+                    Self.idle = nil
                     Self.powerMonitor?.cancel()
                     Self.powerMonitor = nil
                 }
@@ -128,7 +134,8 @@ final class Camera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
         session.addInput(input)
         if session.canSetSessionPreset(.vga640x480) {
             session.sessionPreset = .vga640x480
-        } else {
+        } else if !d.isInUseByAnotherApplication {
+            // Changing the hardware format can disrupt another application's stream.
             let format = d.formats.min {
                 let a = CMVideoFormatDescriptionGetDimensions($0.formatDescription)
                 let b = CMVideoFormatDescriptionGetDimensions($1.formatDescription)
@@ -137,7 +144,7 @@ final class Camera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
             }
             if let f = format {
                 try d.lockForConfiguration()
-                d.activeFormat = f
+                if !d.isInUseByAnotherApplication { d.activeFormat = f }
                 d.unlockForConfiguration()
             }
         }

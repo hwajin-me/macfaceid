@@ -13,7 +13,7 @@
 Download and open `Mugshot.pkg` from [GitHub Releases](../../releases), or install with Homebrew.
 
 ```sh
-brew tap hwajin-me/mugshot https://github.com/hwajin-me/macfaceid.git
+brew tap hwajin-me/mugshot https://github.com/hwajin-me/mugshot.git
 brew install --cask hwajin-me/mugshot/mugshot
 ```
 

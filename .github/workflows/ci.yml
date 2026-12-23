@@ -175,7 +175,7 @@ jobs:
           test ! -f /tmp/pkg-check/sudo.pkg/Scripts/expected-app-sha256
           grep -q 'Applications/Mugshot.app' <(lsbom -p f /tmp/pkg-check/app.pkg/Bom)
           # Root's successful signature check used to hide a root:600 seal.
-          lsbom /tmp/pkg-check/app.pkg/Bom | grep 'Mugshot.app/Contents/_CodeSignature/CodeResources' | grep -q '100644'
+          lsbom /tmp/pkg-check/app.pkg/Bom | grep 'Mugshot.app/Contents/_CodeSignature/CodeResources' | grep '100644' >/dev/null
 
       - name: Root installation remains usable by the ordinary user
         run: |
