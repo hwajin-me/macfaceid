@@ -6,6 +6,10 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [2.0.5] - 2026-12-23
+
+- Use the central signed Sparkle feed for automatic and manual updates.
+
 ## [2.0.4] - 2026-12-23
 
 - Omit computer names from peer approval requests.
@@ -502,7 +506,7 @@ checks and for adding the deployment-target audit ([#5](https://github.com/Loren
 - The PAM rule is `sufficient`: any failure falls back to the password, no lockout.
 - Face embeddings stay local and never leave the machine.
 
-[Unreleased]: https://github.com/hwajin-me/mugshot/compare/v2.0.4...HEAD
+[Unreleased]: https://github.com/hwajin-me/mugshot/compare/v2.0.5...HEAD
 [2.0.4]: https://github.com/hwajin-me/mugshot/compare/v2.0.3...v2.0.4
 [2.0.3]: https://github.com/hwajin-me/mugshot/compare/v2.0.2...v2.0.3
 [2.0.2]: https://github.com/hwajin-me/mugshot/compare/v2.0.1...v2.0.2
