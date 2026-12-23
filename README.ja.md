@@ -6,7 +6,7 @@ Mac のカメラを使ってローカルの管理者認証や sudo を行い、�
 
 ## インストールと初期設定
 
-[GitHub Releases](../../releases) の `Mugshot.pkg` を開くか、`brew tap hwajin-me/mugshot https://github.com/hwajin-me/mugshot.git` の後に `brew install --cask hwajin-me/mugshot/mugshot` を実行します。起動後にカメラの使用を許可し、顔を登録してから概要画面で認識をテストしてください。
+[GitHub Releases](https://github.com/hwajin-me/homebrew-tap/releases?q=mugshot-v) の `Mugshot.pkg` を開くか、`brew tap hwajin-me/tap` の後に `brew install --cask hwajin-me/tap/mugshot` を実行します。起動後にカメラの使用を許可し、顔を登録してから概要画面で認識をテストしてください。
 
 ## 設定ガイド
 

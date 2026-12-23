@@ -76,7 +76,7 @@ swift scripts/release-check.swift appcast "$STAGE/appcast.xml" "$MARKETING" "$BU
 bash scripts/make-cask.sh "$MARKETING" "$PKG" "$HERE/dist/mugshot.rb"
 swift scripts/release-check.swift notes "$MARKETING"
 ASSETS=("$DMG" "$PKG" "$HERE/dist/SHA256SUMS" "$HERE/dist/release-manifest.json"
-        "$STAGE/appcast.xml" "$HERE/dist/mugshot.rb")
+        "$STAGE/appcast.xml")
 if [ -n "$EXISTING" ]; then
   gh release upload "$TAG" "${ASSETS[@]}" --repo "$REPO" --clobber
   gh release edit "$TAG" --repo "$REPO" --notes-file "$HERE/dist/release-notes.md"
@@ -86,8 +86,10 @@ else
 fi
 if [ "$PUBLISH" = true ]; then
   gh release edit "$TAG" --repo "$REPO" --draft=false --latest
-  # Publishing starts the cask update workflow in this repository.
-  echo "Mugshot $MARKETING is public. Homebrew tap: brew tap ${REPO%/*}/mugshot https://github.com/$REPO.git"
+  echo "Legacy Sparkle release published. Publishing central distribution…"
+  gh release create "mugshot-v$MARKETING" "$DMG" "$PKG" "$STAGE/appcast.xml" \
+    --repo hwajin-me/homebrew-tap --title "Mugshot $MARKETING" --latest=false \
+    --notes-file "$HERE/dist/release-notes.md"
 else
   echo "Draft ready. Complete the real installation/lock/uninstall checks before --reuse --publish."
 fi

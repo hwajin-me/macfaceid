@@ -62,7 +62,7 @@ echo "══ 4/6  Info.plist ══"
 # release Mac's keychain (vendor/sparkle/bin/generate_keys).
 UPDATE_KEYS=""
 if [ "${MUGSHOT_UPDATES:-0}" = "1" ]; then
-  UPDATE_KEYS="  <key>SUFeedURL</key><string>https://github.com/${RELEASE_REPO:-hwajin-me/mugshot}/releases/latest/download/appcast.xml</string>
+  UPDATE_KEYS="  <key>SUFeedURL</key><string>https://raw.githubusercontent.com/hwajin-me/homebrew-tap/main/updates/mugshot.xml</string>
   <key>SUPublicEDKey</key><string>E8X+WnrZTks/v9yjVE4jhWoeyfL6UwAKPdVmlXkBqVI=</string>
   <key>SUEnableAutomaticChecks</key><true/>
   <key>SUVerifyUpdateBeforeExtraction</key><true/>"

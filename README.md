@@ -10,14 +10,14 @@
 
 ## Install and set up
 
-Download and open `Mugshot.pkg` from [GitHub Releases](../../releases), or install with Homebrew.
+Download and open `Mugshot.pkg` from [GitHub Releases](https://github.com/hwajin-me/homebrew-tap/releases?q=mugshot-v), or install with Homebrew.
 
 ```sh
-brew tap hwajin-me/mugshot https://github.com/hwajin-me/mugshot.git
-brew install --cask hwajin-me/mugshot/mugshot
+brew tap hwajin-me/tap
+brew install --cask hwajin-me/tap/mugshot
 ```
 
-If Homebrew asks you to trust the tap, run `brew trust --cask hwajin-me/mugshot/mugshot`.
+If Homebrew asks you to trust the tap, run `brew trust --cask hwajin-me/tap/mugshot`.
 Mugshot can check for updates from **Overview**.
 
 1. Open Mugshot, allow camera access, and enroll your face in **Face**.
@@ -102,3 +102,5 @@ The first removes system components. `--all` also removes the app, helper, and s
 ## Credits
 
 Mugshot is based on Lorenzo Coslado’s [macos-faceid](https://github.com/Lorenzo-Coslado/macos-faceid) and uses [OpenCV’s YuNet and SFace models](https://github.com/opencv/opencv_zoo). [MIT license](LICENSE) · [Release history](.github/assets/CHANGELOG.md)
+
+Published downloads, Homebrew versions and release notes are managed in the [central distribution repository](https://github.com/hwajin-me/homebrew-tap).
