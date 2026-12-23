@@ -13,11 +13,11 @@
 Download and open `Mugshot.pkg` from [GitHub Releases](../../releases), or install with Homebrew.
 
 ```sh
-brew tap hwajin-me/tap
-brew install --cask hwajin-me/tap/mugshot
+brew tap hwajin-me/macfaceid https://github.com/hwajin-me/macfaceid.git
+brew install --cask hwajin-me/macfaceid/mugshot
 ```
 
-If Homebrew asks you to trust the tap, run `brew trust --cask hwajin-me/tap/mugshot`.
+If Homebrew asks you to trust the tap, run `brew trust --cask hwajin-me/macfaceid/mugshot`.
 Mugshot can check for updates from **Overview**.
 
 1. Open Mugshot, allow camera access, and enroll your face in **Face**.

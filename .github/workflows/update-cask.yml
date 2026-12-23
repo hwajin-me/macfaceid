@@ -1,0 +1,49 @@
+name: Update cask
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+  schedule:
+    - cron: "17 * * * *"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: update-cask
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SOURCE: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+
+      - name: Copy the cask of the latest release
+        run: |
+          set -euo pipefail
+          tag="$(gh release view --repo "$SOURCE" --json tagName --jq .tagName)"
+          if [ -z "$tag" ]; then echo "No public release yet"; exit 0; fi
+          gh release download "$tag" --repo "$SOURCE" --pattern mugshot.rb --dir "$RUNNER_TEMP"
+          cask="$RUNNER_TEMP/mugshot.rb"
+          # The cask must describe this release and the package GitHub really serves.
+          digest="$(gh release view "$tag" --repo "$SOURCE" --json assets \
+            --jq '.assets[] | select(.name == "Mugshot.pkg") | .digest')"
+          [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
+          grep -qxF "  version \"${tag#v}\"" "$cask"
+          grep -qxF "  sha256 \"${digest#sha256:}\"" "$cask"
+          grep -qF "url \"https://github.com/$SOURCE/releases/download/v#{version}/Mugshot.pkg\"" "$cask"
+          mkdir -p Casks
+          cp "$cask" Casks/mugshot.rb
+          git add Casks/mugshot.rb
+          if git diff --cached --quiet; then echo "Already at $tag"; exit 0; fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "mugshot ${tag#v}"
+          git push

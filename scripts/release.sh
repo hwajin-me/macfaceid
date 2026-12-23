@@ -21,8 +21,6 @@ done
 [[ "$BUILD" =~ ^[1-9][0-9]*$ ]] || { echo 'Expected a positive build number' >&2; exit 1; }
 [ -z "$(git status --porcelain)" ] || { echo 'Commit all release sources before building or publishing' >&2; exit 1; }
 REPO="${RELEASE_REPO:-hwajin-me/macfaceid}"
-# Homebrew tap: its update-cask workflow copies mugshot.rb from the latest release.
-TAP="${RELEASE_TAP:-hwajin-me/homebrew-tap}"
 # The source checked, the release and the appcast must all be the same repository.
 case "$(git remote get-url origin)" in
   *"github.com:$REPO.git" | *"github.com/$REPO.git" | *"github.com:$REPO" | *"github.com/$REPO") ;;
@@ -79,12 +77,8 @@ else
 fi
 if [ "$PUBLISH" = true ]; then
   gh release edit "$TAG" --repo "$REPO" --draft=false --latest
-  # The app reads appcast.xml and the tap reads mugshot.rb from the latest release. The tap also
-  # looks by itself every hour; this only makes it immediate.
-  gh workflow run update-cask.yml --repo "$TAP" \
-    || echo "The tap could not be started now; it updates itself within the hour." >&2
-  TAP_USER="${TAP%%/*}"; TAP_NAME="${TAP#*/homebrew-}"
-  echo "Mugshot $MARKETING is public: brew install --cask $TAP_USER/$TAP_NAME/mugshot"
+  # Publishing starts the cask update workflow in this repository.
+  echo "Mugshot $MARKETING is public. Homebrew tap: brew tap $REPO https://github.com/$REPO.git"
 else
   echo "Draft ready. Complete the real installation/lock/uninstall checks before --reuse --publish."
 fi

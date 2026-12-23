@@ -5,8 +5,8 @@
 #
 # The cask installs the signed, notarized Mugshot.pkg from the GitHub release (the same
 # package the native Installer uses: app, PAM module, authorization plug-in, guard) and
-# removes every system component on `brew uninstall`. Publish the file in the tap repository
-# (RELEASE_TAP, default hwajin-me/homebrew-tap) as Casks/mugshot.rb.
+# removes every system component on `brew uninstall`. The release workflow copies the
+# published cask to Casks/mugshot.rb in the source repository.
 set -euo pipefail
 
 VERSION="${1:?usage: make-cask.sh VERSION PKG [OUTPUT]}"
