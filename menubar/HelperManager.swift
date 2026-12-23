@@ -359,7 +359,11 @@ final class HelperManager: ObservableObject {
         }
     }
 
-    func unregister() { try? service.unregister() }
+    func unregister() -> Bool {
+        let helper = service
+        guard helper.status == .enabled || helper.status == .requiresApproval else { return true }
+        do { try helper.unregister(); return true } catch { return false }
+    }
 
     /// Réenregistre explicitement le daemon après remplacement d'un build local
     /// ad-hoc (son cdhash change et macOS invalide alors l'ancien enregistrement).
@@ -478,20 +482,12 @@ final class HelperManager: ObservableObject {
         return (auth, withUnsafeBytes(of: &form) { Data($0) })
     }
     func enableSudo(_ done: @escaping (Bool, String) -> Void) {
-        // The seal right must exist before the system can prompt for it.
-        call({ $0.prepareSeal(withReply: $1) }) { ok, message in
+        authorizedCall({ $0.enableSudo(authorization: $1, withReply: $2) }, done)
+    }
+    func setReattachFirst(_ enabled: Bool, _ done: @escaping (Bool, String) -> Void) {
+        probe { ok, message in
             guard ok else { done(false, message); return }
-            DispatchQueue.global(qos: .userInitiated).async {
-                guard let (auth, data) = self.adminConfirmation() else {
-                    DispatchQueue.main.async { done(false, L("seal.auth.unavailable")) }; return
-                }
-                DispatchQueue.main.async {
-                    self.call({ $0.enableSudo(authorization: data, withReply: $1) }) { ok, message in
-                        AuthorizationFree(auth, [.destroyRights])
-                        done(ok, message)
-                    }
-                }
-            }
+            self.authorizedCall({ $0.setReattachFirst(enabled, authorization: $1, withReply: $2) }, done)
         }
     }
     /// Settings › System Components: install (after an administrator confirms) or remove one part.
@@ -500,6 +496,13 @@ final class HelperManager: ObservableObject {
             call({ $0.setComponent(component, enabled: false, authorization: Data(), withReply: $1) }, done)
             return
         }
+        authorizedCall({ $0.setComponent(component, enabled: true, authorization: $1, withReply: $2) }, done)
+    }
+    private func authorizedCall(
+        _ invoke: @escaping (MugshotHelperProtocol, Data, @escaping (Bool, String) -> Void) -> Void,
+        _ done: @escaping (Bool, String) -> Void
+    ) {
+        // The seal right must exist before the system can prompt for it.
         call({ $0.prepareSeal(withReply: $1) }) { ok, message in
             guard ok else { done(false, message); return }
             DispatchQueue.global(qos: .userInitiated).async {
@@ -507,7 +510,7 @@ final class HelperManager: ObservableObject {
                     DispatchQueue.main.async { done(false, L("seal.auth.unavailable")) }; return
                 }
                 DispatchQueue.main.async {
-                    self.call({ $0.setComponent(component, enabled: true, authorization: data, withReply: $1) }) { ok, message in
+                    self.call({ invoke($0, data, $1) }) { ok, message in
                         AuthorizationFree(auth, [.destroyRights])
                         done(ok, message)
                     }

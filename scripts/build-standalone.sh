@@ -42,7 +42,7 @@ echo "══ 3/6  Compilation de l'app Swift ══"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$RES"
 swiftc -O -swift-version 5 -target "$MUGSHOT_SWIFT_TARGET" -o "$APP/Contents/MacOS/Mugshot" \
-  menubar/Branding.swift menubar/MugshotArtwork.swift menubar/Onboarding.swift menubar/EnrollmentStream.swift \
+  installer/PAMConfig.swift menubar/Branding.swift menubar/MugshotArtwork.swift menubar/Onboarding.swift menubar/EnrollmentStream.swift \
   menubar/FaceArchive.swift menubar/FaceLibraryView.swift menubar/SettingsView.swift menubar/SecuritySettings.swift menubar/FaceSettings.swift engine/Core/SealLimits.swift menubar/SetupFlow.swift menubar/SetupSheet.swift menubar/Uninstaller.swift \
   menubar/HelperManager.swift menubar/LoginPasswordStore.swift menubar/LockScreenUnlockCoordinator.swift menubar/DialogSignals.swift menubar/EngineRequest.swift engine/Core/EngineLocation.swift menubar/SecurityDialogFace.swift menubar/LockScreenSetup.swift \
   menubar/LockScreenTriggerPolicy.swift menubar/LockScreenDisplaysView.swift helpers/FusionDisplay.swift \

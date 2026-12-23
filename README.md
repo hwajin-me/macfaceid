@@ -37,6 +37,10 @@ On macOS 27.3, the setup sheet directs you to **System Settings › Privacy & Se
 | Lock screen | Unlocks an existing session using the login password saved in this Mac’s Keychain. **macOS Session** controls the lock-screen button, display, and recognition triggers. |
 | Optional smart card | Adds a CryptoTokenKit integration for supported macOS authentication prompts. Pair it in Mugshot. On newly configured accounts with a paired token, administrator dialogs default to macOS authentication. |
 
+**Terminal & Prompts → Run pam_reattach before Mugshot** is off by default and applies to this Mac. For Touch ID in tmux, an administrator can move Mugshot just after an existing `auth optional pam_reattach.so` rule if it is the first non-Mugshot rule in `sudo_local`. Absolute paths and options such as `ignore_ssh` are preserved. Without a matching rule, the preference is saved for the next installation or toggle. Mugshot does not install pam_reattach.
+
+For a System keychain prompt with both administrator fields, enable simultaneous administrator prompts and keychain autofill in **Terminal & Prompts**. Optional refocusing returns to the verified dialog after a match. Check the requesting app and select **Allow** yourself.
+
 FileVault, first login after restart, SSH sudo, browsers, and third-party password fields are outside the supported scope. macOS password entry and available Touch ID remain fallback options.
 
 ## Settings
@@ -97,7 +101,7 @@ sudo /Applications/Mugshot.app/Contents/MacOS/mugshotctl uninstall --all
 sudo /Applications/Mugshot.app/Contents/MacOS/mugshotctl uninstall --all --delete-data
 ```
 
-The first removes system components. `--all` also removes the app, helper, and saved password. Add `--delete-data` to remove enrolled faces and preferences.
+The first removes system components. `--all` also removes the app, helper, and saved password. Add `--delete-data` to remove enrolled faces and preferences. User cleanup applies only to the console account. On shared Macs, use `--keep-app` with `--all` until each user has cleared their own data. If cleanup fails, keep the signed app and retry.
 
 ## Credits
 

@@ -6,6 +6,13 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [2.0.6] - 2026-12-23
+
+- Keep Mugshot first by default and add an option to run an existing pam_reattach rule first.
+- Recognize administrator prompts for the System keychain, preserve user input and leave Allow or Deny to the user.
+- Improve recovery after interrupted installation or removal and report incomplete cleanup.
+- Reduce repeated checks in Settings and speed up processing of fragmented enrollment frames.
+
 ## [2.0.5] - 2026-12-23
 
 - Use the central signed Sparkle feed for automatic and manual updates.

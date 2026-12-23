@@ -3,6 +3,13 @@
 import Foundation
 
 enum PAMConfig {
+    static func isStagingFile(_ name: String) -> Bool {
+        let prefix = ".mugshot-pam."
+        guard name.hasPrefix(prefix) else { return false }
+        let suffix = name.dropFirst(prefix.count)
+        return suffix.count == 6 && suffix.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber) }
+    }
+
     static let modulePath = "/usr/local/lib/pam/pam_faceid.so"
     static let sudoLine = "auth       sufficient     /usr/local/lib/pam/pam_faceid.so"
     static let lockLine = "auth       sufficient     /usr/local/lib/pam/pam_faceid.so lock"
@@ -68,14 +75,55 @@ enum PAMConfig {
 
     // MARK: sudo_local
 
-    /// Our rule first, followed by every existing line that is not ours.
-    static func installSudoLocal(_ existing: String?) -> String {
-        let others = trimTrailingBlankLines(lines(existing ?? "").filter { !referencesFaceIDModule($0) })
-        return join([sudoLine] + others)
+    // Keep this machine-wide opt-in with the managed rule across package upgrades.
+    private static let reattachMarker = "# Mugshot: prefer pam_reattach"
+
+    struct SudoOrder {
+        let installed: Bool
+        let preferred: Bool
+        let applied: Bool
+    }
+
+    // Never cross another PAM rule or import a module path from the client.
+    private static func leadingReattach(_ rows: [String]) -> Int? {
+        guard let index = rows.firstIndex(where: {
+            guard let first = fields($0).first else { return false }
+            return !first.hasPrefix("#")
+        }) else { return nil }
+        let f = fields(rows[index])
+        guard f.count >= 3, f[0] == "auth", f[1] == "optional",
+              f[2] == "pam_reattach.so" || (f[2].hasPrefix("/") && f[2].hasSuffix("/pam_reattach.so")),
+              !rows[index].trimmingCharacters(in: .whitespaces).hasSuffix("\\") else { return nil }
+        return index
+    }
+
+    static func sudoOrder(_ text: String) -> SudoOrder {
+        let rows = lines(text)
+        let preferred = rows.contains(reattachMarker)
+        let active = rows.filter { row in
+            guard let first = fields(row).first else { return false }
+            return !first.hasPrefix("#")
+        }
+        let applied = leadingReattach(active) == 0 && active.count > 1 && isFaceIDRule(active[1])
+        return SudoOrder(installed: active.contains(where: isFaceIDRule),
+                         preferred: preferred || applied, applied: applied)
+    }
+
+    private static func otherRules(_ text: String) -> [String] {
+        lines(text).filter { $0 != reattachMarker && !referencesFaceIDModule($0) }
+    }
+
+    static func installSudoLocal(_ existing: String?, preferReattach: Bool? = nil) -> String {
+        let text = existing ?? ""
+        var others = trimTrailingBlankLines(otherRules(text))
+        let prefer = preferReattach ?? sudoOrder(text).preferred
+        let position = prefer ? leadingReattach(others).map { $0 + 1 } ?? 0 : 0
+        others.insert(contentsOf: prefer ? [reattachMarker, sudoLine] : [sudoLine], at: position)
+        return join(others)
     }
 
     static func uninstallSudoLocal(_ existing: String) -> String {
-        join(trimTrailingBlankLines(lines(existing).filter { !referencesFaceIDModule($0) }))
+        join(trimTrailingBlankLines(otherRules(existing)))
     }
 
     // MARK: /etc/pam.d/sudo
@@ -144,5 +192,26 @@ enum PAMConfig {
         let output = all.filter { !referencesFaceIDModule($0) }
         guard hasOpenDirectoryPolicy(output) else { return nil }
         return join(output)
+    }
+}
+
+/// Settings needs a byte comparison, not a full authorization and enrollment
+/// inventory. Missing components require the CLI to inspect their installation rules.
+enum ComponentFiles {
+    static func current(resources: URL, module: String = PAMConfig.modulePath,
+                        plugin: String = "/Library/Security/SecurityAgentPlugins/MugshotAuth.bundle") -> Bool? {
+        let binary = "Contents/MacOS/MugshotAuth"
+        let installed = URL(fileURLWithPath: plugin).appendingPathComponent(binary)
+        let pairs = [(URL(fileURLWithPath: module), resources.appendingPathComponent("pam/pam_faceid.so")),
+                     (installed, resources.appendingPathComponent("authorization/MugshotAuth.bundle/" + binary))]
+        for (local, shipped) in pairs {
+            var a = stat(), b = stat()
+            guard lstat(local.path, &a) == 0, a.st_mode & S_IFMT == S_IFREG,
+                  lstat(shipped.path, &b) == 0, b.st_mode & S_IFMT == S_IFREG else { return nil }
+            if a.st_size != b.st_size { return false }
+            guard let first = try? Data(contentsOf: local), let second = try? Data(contentsOf: shipped) else { return nil }
+            if first != second { return false }
+        }
+        return true
     }
 }

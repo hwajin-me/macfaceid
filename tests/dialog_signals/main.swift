@@ -8,6 +8,10 @@ func check(_ ok: Bool, _ name: String) {
     if !ok { failures += 1 }
 }
 
+check(!DialogSignals.untouched(count: 2, originalKeys: 1, currentKeys: 1), "preserve existing input")
+check(!DialogSignals.untouched(count: 0, originalKeys: 1, currentKeys: 2), "typing and clearing cancels")
+check(!DialogSignals.untouched(count: nil, originalKeys: 1, currentKeys: 1), "unknown field never filled")
+check(DialogSignals.untouched(count: 0, originalKeys: 1, currentKeys: 1), "unchanged empty field")
 check(!DialogSignals.canTypeAfterWrite(unsupported: false, initial: 0, current: 0, sameInput: true),
       "cleared or ambiguous AX write is not retried")
 check(DialogSignals.canTypeAfterWrite(unsupported: true, initial: 0, current: 0, sameInput: true),
@@ -19,6 +23,33 @@ for (count, keys, target, allowed) in [(8 as Int?, UInt32(3), true, true), (0, 3
     check(DialogSignals.canConfirm(expected: 8, current: count, originalKeys: 3, currentKeys: keys,
                                    sameTarget: target) == allowed, "confirmation requires unchanged input and target")
 }
+
+for name in ["User Name:", "사용자 이름：", " Username ", "ユーザ名:"] {
+    check(DialogSignals.isAccountLabel(name), "account label: \(name)")
+}
+for other in ["", "Password:", "PIN", "User Name: someone", "Account balance"] {
+    check(!DialogSignals.isAccountLabel(other), "not an account label: \(other)")
+}
+for mask in 0..<32 {
+    let allowed = DialogSignals.canFillKeychainAdmin(admin: mask & 1 != 0, keychain: mask & 2 != 0,
+        focused: mask & 4 != 0, emptyPassword: mask & 8 != 0, unchangedInput: mask & 16 != 0)
+    check(allowed == (mask == 31), "keychain administrator delivery conditions \(mask)")
+}
+
+typealias Prompt = DialogSignals.PromptKind
+for kind in [Prompt.keychain, .keychainAdmin] {
+    check(kind.grace(touchID: false, delay: 0, keychainMinimum: 10) == 10, "minimum wait without Touch ID")
+    check(kind.grace(touchID: true, delay: 2, keychainMinimum: 10) == 10, "minimum wait is preserved")
+}
+check(DialogSignals.knownEmpty(nil) == nil && DialogSignals.knownEmpty(-1) == nil, "unknown count retries")
+check(DialogSignals.knownEmpty(0) == true && DialogSignals.knownEmpty(1) == false, "known entry state")
+check(Prompt.keychainAdmin.supersedes(.admin, unchanged: true, empty: true), "late keychain label")
+check(!Prompt.admin.supersedes(.keychainAdmin, unchanged: true, empty: true), "no downgrade")
+check(!Prompt.keychainAdmin.supersedes(.admin, unchanged: false, empty: true), "no rescan after typing")
+check(!Prompt.keychainAdmin.supersedes(.admin, unchanged: true, empty: false), "no rescan of filled prompt")
+check(DialogSignals.pollInterval(hot: true, settled: true, scanning: false) == 0.5, "filled prompt slows down")
+check(DialogSignals.pollInterval(hot: true, settled: false, scanning: true) == 0.12, "active scan stays responsive")
+check(DialogSignals.pollInterval(hot: false, settled: false, scanning: false) == 1, "idle poll interval")
 
 let t0 = Date(timeIntervalSince1970: 1_000_000)
 let dialog = DialogSignals.Window(id: 7, bounds: CGRect(x: 0, y: 0, width: 440, height: 300), title: nil)

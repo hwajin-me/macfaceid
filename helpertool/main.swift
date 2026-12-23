@@ -157,6 +157,12 @@ final class HelperDelegate: NSObject, NSXPCListenerDelegate, MugshotHelperProtoc
             if report.ok { SystemInstaller.installAuthorization(paths, report: report) }
         }, reply: reply)
     }
+    func setReattachFirst(_ enabled: Bool, authorization: Data, withReply reply: @escaping (Bool, String) -> Void) {
+        perform({ paths, report in
+            guard self.adminConfirmed(authorization, report: report) else { return }
+            SystemInstaller.setReattachFirst(enabled, paths: paths, report: report)
+        }, reply: reply)
+    }
     func setComponent(_ component: Int, enabled: Bool, authorization: Data, withReply reply: @escaping (Bool, String) -> Void) {
         perform({ paths, report in
             guard (1...3).contains(component) else { return report.fail("unknown component") }
@@ -176,8 +182,8 @@ final class HelperDelegate: NSObject, NSXPCListenerDelegate, MugshotHelperProtoc
     }
     func disableSudo(withReply reply: @escaping (Bool, String) -> Void) {
         perform({ paths, report in
-            SystemInstaller.uninstallAuthorization(paths, report: report)
-            SystemInstaller.uninstallSudo(paths, report: report)
+            SystemInstaller.uninstallAuthorization(paths, report: report, retainTool: true)
+            SystemInstaller.uninstallSudo(paths, report: report, retainTool: true)
         }, reply: reply)
     }
     func finishUninstall(withReply reply: @escaping (Bool, String) -> Void) {
@@ -187,18 +193,8 @@ final class HelperDelegate: NSObject, NSXPCListenerDelegate, MugshotHelperProtoc
             }
             TokenPairing.disableAll(paths, report: report)
             guard report.ok else { return }   // its record lives in the state directory too
-            Guard.remove(paths)  // its binary lives in the state directory
-            try? FileManager.default.removeItem(atPath: paths.stateDir)
-            SystemInstaller.removeSealRight()
-            for receipt in ["us.myong.mugshot.app", "us.myong.mugshot.sudo"] {
-                let forget = Process()
-                forget.executableURL = URL(fileURLWithPath: "/usr/sbin/pkgutil")
-                forget.arguments = ["--forget", receipt]
-                forget.standardOutput = FileHandle.nullDevice
-                forget.standardError = FileHandle.nullDevice
-                if (try? forget.run()) != nil { forget.waitUntilExit() }
-            }
-            report.note("package receipts forgotten")
+            Guard.remove(paths, retainTool: true)  // its binary lives in the state directory
+            FullUninstaller.finishMachineCleanup(paths, report: report)
         }, reply: reply)
     }
     func version(withReply reply: @escaping (String) -> Void) {

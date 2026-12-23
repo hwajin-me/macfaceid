@@ -128,16 +128,16 @@ enum Guard {
     }
 
     /// Removes the guard once no Mugshot hook is left.
-    static func removeIfUnused(_ paths: InstallerPaths) {
+    static func removeIfUnused(_ paths: InstallerPaths, retainTool: Bool = false) {
         guard applies(paths), !anyHook(paths) else { return }
-        remove(paths)
+        remove(paths, retainTool: retainTool)
     }
 
     /// Files first: inside its own job, a bootout would stop the guard before it finished.
-    static func remove(_ paths: InstallerPaths) {
+    static func remove(_ paths: InstallerPaths, retainTool: Bool = false) {
         guard applies(paths) else { return }
         unlink(plistPath)
-        unlink(binaryPath(paths))
+        if !retainTool { unlink(binaryPath(paths)) }
         unlink(stashedModulePath(paths))
         if runningAsGuard {
             // The job cannot wait for its own bootout (launchd stops it): ask without waiting, so

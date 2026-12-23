@@ -353,6 +353,45 @@
       "ru": "Выкл. (только macOS)",
       "zh-Hans": "关闭（仅 macOS）"
     },
+    "order.reattach.title": {
+      "de": "pam_reattach vor Mugshot ausführen",
+      "en": "Run pam_reattach before Mugshot",
+      "es": "Ejecutar pam_reattach antes que Mugshot",
+      "fr": "Exécuter pam_reattach avant Mugshot",
+      "it": "Esegui pam_reattach prima di Mugshot",
+      "ja": "Mugshot より先に pam_reattach を実行",
+      "ko": "Mugshot보다 pam_reattach 먼저 실행",
+      "nl": "pam_reattach vóór Mugshot uitvoeren",
+      "pt-BR": "Executar pam_reattach antes do Mugshot",
+      "ru": "Запускать pam_reattach до Mugshot",
+      "zh-Hans": "在 Mugshot 之前运行 pam_reattach"
+    },
+    "order.reattach.detail": {
+      "de": "Standardmäßig startet Mugshot zuerst. Für Touch ID in tmux die vorhandene optionale pam_reattach-Regel dieses Mac vorziehen.",
+      "en": "Mugshot runs first by default. For Touch ID in tmux, use an existing optional pam_reattach rule on this Mac.",
+      "es": "Mugshot se ejecuta primero por omisión. Para Touch ID en tmux, prioriza la regla opcional de pam_reattach de este Mac.",
+      "fr": "Mugshot passe en premier par défaut. Pour Touch ID dans tmux, donner la priorité à la règle facultative pam_reattach de ce Mac.",
+      "it": "Di norma Mugshot viene eseguito per primo. Per Touch ID in tmux, dai priorità alla regola opzionale pam_reattach di questo Mac.",
+      "ja": "標準では Mugshot が先です。tmux で Touch ID を使う場合は、この Mac の既存の pam_reattach ルールを優先します。",
+      "ko": "기본값은 Mugshot 우선입니다. tmux에서 Touch ID를 사용하려면 이 Mac에 설정된 pam_reattach 규칙을 먼저 실행하세요.",
+      "nl": "Mugshot komt standaard eerst. Geef voor Touch ID in tmux de bestaande optionele pam_reattach-regel op deze Mac voorrang.",
+      "pt-BR": "Por padrão, o Mugshot vem primeiro. Para usar o Touch ID no tmux, priorize a regra opcional pam_reattach deste Mac.",
+      "ru": "По умолчанию Mugshot запускается первым. Для Touch ID в tmux отдайте приоритет существующему правилу pam_reattach на этом Mac.",
+      "zh-Hans": "默认优先运行 Mugshot。要在 tmux 中使用触控 ID，可优先运行此 Mac 上已有的 pam_reattach 可选规则。"
+    },
+    "order.reattach.pending": {
+      "de": "Gespeichert. auth optional pam_reattach.so als erste Regel in sudo_local setzen und die Option erneut anwenden.",
+      "en": "Saved. Place auth optional pam_reattach.so first in sudo_local, then reapply this setting.",
+      "es": "Guardado. Pon auth optional pam_reattach.so como primera regla de sudo_local y vuelve a aplicar el ajuste.",
+      "fr": "Réglage enregistré. Placez auth optional pam_reattach.so en tête de sudo_local puis réappliquez ce réglage.",
+      "it": "Salvato. Imposta auth optional pam_reattach.so come prima regola in sudo_local e riapplica questa opzione.",
+      "ja": "保存しました。sudo_local の先頭のルールを auth optional pam_reattach.so にしてから、再度設定してください。",
+      "ko": "설정만 저장됐습니다. sudo_local에서 Mugshot을 제외한 첫 규칙이 auth optional pam_reattach.so인지 확인한 뒤 다시 시도하세요.",
+      "nl": "Opgeslagen. Zet auth optional pam_reattach.so bovenaan in sudo_local en pas deze instelling opnieuw toe.",
+      "pt-BR": "Salvo. Coloque auth optional pam_reattach.so como primeira regra de sudo_local e reaplique a opção.",
+      "ru": "Сохранено. Поместите auth optional pam_reattach.so первым правилом в sudo_local и примените настройку снова.",
+      "zh-Hans": "已保存。请将 auth optional pam_reattach.so 设为 sudo_local 的第一条规则，然后重新应用此设置。"
+    },
     "order.sudo.title": {
       "de": "sudo im Terminal",
       "en": "sudo in Terminal",
@@ -537,12 +576,12 @@
     },
     "dialog.keychain.title": {
       "de": "Dialoge des Anmeldeschlüsselbunds",
-      "en": "Login keychain dialogs",
+      "en": "Login and System keychain dialogs",
       "es": "Diálogos del llavero de inicio de sesión",
       "fr": "Fenêtres du trousseau de session",
       "it": "Finestre del portachiavi di login",
-      "ja": "ログインキーチェーンのダイアログ",
-      "ko": "로그인 키체인 대화상자",
+      "ja": "ログインとシステムのキーチェーン",
+      "ko": "로그인 및 시스템 키체인 대화상자",
       "nl": "Vensters van de inlogsleutelhanger",
       "pt-BR": "Caixas das chaves de login",
       "ru": "Окна связки ключей «вход»",
@@ -550,12 +589,12 @@
     },
     "dialog.keychain.desc": {
       "de": "Gibt das Anmeldepasswort ein, wenn eine App nach dem Schlüsselbund „Anmeldung“ fragt. Wer vor der Kamera sitzt, erlaubt damit den Zugriff: nur aktivieren, wenn das gewollt ist.",
-      "en": "Enters the login password when an app asks for the “login” keychain. Looking at the camera then allows the access, so turn this on only if you want that.",
+      "en": "A face match may approve login keychain requests. System keychain prompts also require simultaneous administrator mode and manual approval.",
       "es": "Introduce la contraseña de inicio cuando una app pide el llavero «login». Mirar a la cámara permite entonces el acceso: actívalo solo si lo quieres.",
       "fr": "Saisit le mot de passe de session quand une app demande le trousseau « login ». Regarder la caméra autorise alors l'accès : n'activez que si vous le souhaitez.",
       "it": "Inserisce la password di login quando un'app chiede il portachiavi «login». Guardare la fotocamera consente quindi l'accesso: attivalo solo se lo desideri.",
-      "ja": "アプリが「login」キーチェーンを要求したときにログインパスワードを入力します。カメラを見るだけでアクセスが許可されるため、必要な場合のみオンにしてください。",
-      "ko": "앱이 “login” 키체인을 요청하면 로그인 암호를 입력합니다. 카메라를 보는 것만으로 접근이 허용되므로 원할 때만 켜세요.",
+      "ja": "ログインキーチェーンの要求は顔認証のみで許可される場合があります。システムキーチェーンでは管理者ダイアログの同時モードと手動の許可が必要です。",
+      "ko": "로그인 키체인 요청은 얼굴 인식만으로 허용될 수 있습니다. 시스템 키체인은 관리자 대화상자를 동시 모드로 설정해야 하며, 허용은 직접 선택합니다.",
       "nl": "Vult het inlogwachtwoord in wanneer een app om de sleutelhanger 'login' vraagt. Naar de camera kijken staat de toegang dan toe: zet dit alleen aan als je dat wilt.",
       "pt-BR": "Digita a senha de login quando um app pede as chaves “login”. Olhar para a câmera então permite o acesso: ative só se quiser isso.",
       "ru": "Вводит пароль входа, когда приложение запрашивает связку ключей «login». Взгляд в камеру тогда разрешает доступ — включайте, только если это нужно.",
@@ -1993,9 +2032,9 @@
       "ja": "別の場所をクリックした後に管理者ダイアログに戻る"
     },
     "dialog.restoreFocus.desc": {
-      "en": "After a face match, return focus to the verified administrator prompt. New keystrokes during delivery stop autofill.",
-      "ko": "얼굴이 일치하면 확인된 관리자 창으로 포커스를 돌립니다. 자동입력 도중 새 키 입력이 감지되면 중단합니다.",
-      "ja": "顔認証後、確認済みの管理者ダイアログにフォーカスを戻します。入力中に新しいキー操作があると自動入力を停止します。"
+      "en": "After a face match, refocus the verified prompt. For System keychain requests, also enable keychain autofill. Choose Allow yourself.",
+      "ko": "얼굴이 일치하면 원래 관리자 창으로 돌아갑니다. 시스템 키체인 요청은 키체인 자동입력도 켜야 합니다. 허용은 직접 선택하세요.",
+      "ja": "顔認証後、元の管理者ダイアログに戻ります。システムキーチェーンにはキーチェーンの自動入力も有効にしてください。許可は手動で選びます。"
     },
     "set.update.auto": {
       "de": "Automatisch nach Updates suchen",
@@ -5834,6 +5873,19 @@
       "pt-BR": "O auxiliar do Mugshot precisa ser autorizado antes de remover a regra do sudo. O macOS abriu os Itens de início: ative o Mugshot e tente de novo.",
       "ru": "Помощник Mugshot должен быть разрешён, прежде чем можно удалить правило sudo. macOS открыл Объекты входа — включите там Mugshot и повторите.",
       "zh-Hans": "移除 sudo 规则前需要先允许 Mugshot 的辅助程序。macOS 已打开登录项——在那里开启 Mugshot，然后重试。"
+    },
+    "uninstall.incomplete": {
+      "de": "Entfernung unvollständig. Mugshot behalten und erneut versuchen.",
+      "en": "Removal incomplete. Keep Mugshot and retry.",
+      "es": "Desinstalación incompleta. Conserva Mugshot e inténtalo de nuevo.",
+      "fr": "Désinstallation incomplète. Conservez Mugshot et réessayez.",
+      "it": "Rimozione incompleta. Conserva Mugshot e riprova.",
+      "ja": "削除が完了していません。Mugshot を残して再試行してください。",
+      "ko": "일부 항목을 제거하지 못했습니다. Mugshot을 삭제하지 말고 다시 시도하세요.",
+      "nl": "Verwijderen niet voltooid. Behoud Mugshot en probeer het opnieuw.",
+      "pt-BR": "Remoção incompleta. Mantenha o Mugshot e tente novamente.",
+      "ru": "Удаление не завершено. Оставьте Mugshot и повторите попытку.",
+      "zh-Hans": "移除未完成。请保留 Mugshot 并重试。"
     },
     "uninstall.running": {
       "de": "Wird deinstalliert…",

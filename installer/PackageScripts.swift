@@ -169,7 +169,10 @@ enum PackageScripts {
         for pattern in ["^/Applications/Mugshot\\.app/Contents/MacOS/Mugshot([[:space:]]|$)",
                         "^/Applications/Mugshot\\.app/Contents/Resources/faceid/faceid daemon([[:space:]]|$)"] {
             // pkill: 0 = stopped, 1 = nothing matched; anything else is an error.
-            if run("/usr/bin/pkill", ["-TERM", "-f", pattern]) > 1 { return 1 }
+            guard [0, 1].contains(run("/usr/bin/pkill", ["-TERM", "-f", pattern])) else {
+                Guard.endInstall(InstallerPaths(resources: context.scriptsDir))
+                return 1
+            }
         }
         return 0
     }

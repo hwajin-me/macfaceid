@@ -35,6 +35,10 @@ struct InstallerPaths {
 final class InstallReport {
     private(set) var lines: [String] = []
     private(set) var ok = true
+    func append(_ step: InstallReport) {
+        lines += step.lines
+        ok = ok && step.ok
+    }
     func note(_ s: String) { lines.append(s) }
     func warn(_ s: String) { lines.append("warning: " + s) }
     func fail(_ s: String) { lines.append("error: " + s); ok = false }
@@ -373,7 +377,7 @@ enum SystemInstaller {
                 return
             }
             if fm.contents(atPath: path) != bytes {
-                if path.contains("/pam_faceid.so") || path.hasSuffix(".plist") {
+                if path.contains("/pam_faceid.so") || path.hasSuffix(".plist") || String(data: bytes, encoding: .utf8) == nil {
                     try bytes.write(to: URL(fileURLWithPath: path), options: .atomic)
                 } else {
                     guard let text = String(data: bytes, encoding: .utf8) else { throw CocoaError(.fileReadCorruptFile) }
@@ -393,7 +397,63 @@ enum SystemInstaller {
 
     // MARK: sudo + screensaver PAM
 
+    // Serialize the helper, CLI and package without leaving a lock file behind.
+    private static func lockPAM(_ paths: InstallerPaths, report: InstallReport) -> Int32? {
+        let fd = open(paths.pamDir, O_RDONLY | O_DIRECTORY | O_CLOEXEC)
+        guard fd >= 0, flock(fd, LOCK_EX | LOCK_NB) == 0 else {
+            if fd >= 0 { close(fd) }
+            report.fail("PAM directory unavailable or another update is running; retry")
+            return nil
+        }
+        return fd
+    }
+
+    // Only files bearing our staging names and owned by the installer are disposable.
+    private static func cleanPAMStaging(_ paths: InstallerPaths, report: InstallReport) {
+        do {
+            var candidates = [(paths.moduleDir as NSString).appendingPathComponent("pam_faceid.so.new")]
+            for name in try FileManager.default.contentsOfDirectory(atPath: paths.pamDir) where PAMConfig.isStagingFile(name) {
+                candidates.append((paths.pamDir as NSString).appendingPathComponent(name))
+            }
+            for path in candidates {
+                var info = stat()
+                if lstat(path, &info) != 0 && errno == ENOENT { continue }
+                guard info.st_mode & S_IFMT == S_IFREG, info.st_uid == geteuid(), info.st_nlink == 1,
+                      unlink(path) == 0 else { report.fail("could not safely remove staged file: \(path)"); continue }
+            }
+        } catch { report.fail("could not inspect PAM staging files: \(error.localizedDescription)") }
+    }
+
+    static func setReattachFirst(_ enabled: Bool, paths: InstallerPaths, report: InstallReport) {
+        guard let lock = lockPAM(paths, report: report) else { return }
+        defer { close(lock) }
+        let path = (paths.pamDir as NSString).appendingPathComponent("sudo_local")
+        do {
+            let snapshot = try FileSnapshot(path)
+            guard let bytes = snapshot.bytes, let text = String(data: bytes, encoding: .utf8),
+                  PAMConfig.lines(text).filter(PAMConfig.referencesFaceIDModule) == [PAMConfig.sudoLine] else {
+                return report.fail("Expected one managed Mugshot rule in sudo_local")
+            }
+            let updated = PAMConfig.installSudoLocal(text, preferReattach: enabled)
+            guard updated != text else { return }
+            do { try writeInPlace(updated, to: path, mode: 0o644) }
+            catch {
+                let writeError = error
+                do { try snapshot.restore() }
+                catch { report.fail("Could not restore sudo_local: \(error.localizedDescription)") }
+                throw writeError
+            }
+        } catch { report.fail("Could not update sudo_local: \(error.localizedDescription)") }
+    }
+
     static func installSudo(_ paths: InstallerPaths, report: InstallReport) {
+        guard let lock = lockPAM(paths, report: report) else { return }
+        defer { close(lock) }
+        let sudo = (paths.pamDir as NSString).appendingPathComponent("sudo")
+        guard let original = read(sudo) else { return report.fail("missing or unreadable sudo profile") }
+        guard PAMConfig.hasSudoLocalInclude(original) || PAMConfig.addSudoLocalInclude(original) != nil else {
+            return report.fail("sudo has an unexpected layout; no changes made")
+        }
         let source = paths.resources.appendingPathComponent("pam/pam_faceid.so").path
         guard isRegularFile(source) else { return report.fail("missing PAM module: \(source)") }
         let fm = FileManager.default
@@ -404,12 +464,22 @@ enum SystemInstaller {
                 (paths.pamDir as NSString).appendingPathComponent($0)
             }).map { try FileSnapshot($0) }
         } catch { return report.fail("cannot snapshot PAM installation: \(error)") }
+        let sudoLocal = (paths.pamDir as NSString).appendingPathComponent("sudo_local")
+        let localBytes = snapshots.first { $0.path == sudoLocal }?.bytes
+        let previousSudoLocal = localBytes.flatMap { String(data: $0, encoding: .utf8) }
+        guard localBytes == nil || previousSudoLocal != nil else {
+            return report.fail("sudo_local is not UTF-8; no changes made")
+        }
         var committed = false
         var changed = false
+        var wroteLocal = false
+        var wroteSudo = false
         defer {
             if changed && !committed {
                 var profilesRestored = true
                 for snapshot in snapshots.reversed() {
+                    if snapshot.path == sudoLocal && !wroteLocal { continue }
+                    if snapshot.path == sudo && !wroteSudo { continue }
                     if snapshot.path == module && !profilesRestored {
                         report.fail("PAM module kept because profile rollback failed")
                         continue
@@ -440,35 +510,31 @@ enum SystemInstaller {
             return report.fail("could not install \(module): \(error.localizedDescription)")
         }
 
-        let sudoLocal = (paths.pamDir as NSString).appendingPathComponent("sudo_local")
-        let previousSudoLocal = read(sudoLocal)
+        guard fm.contents(atPath: sudoLocal) == localBytes else {
+            return report.fail("sudo_local changed during installation; retry")
+        }
         let updatedSudoLocal = PAMConfig.installSudoLocal(previousSudoLocal)
         if updatedSudoLocal != previousSudoLocal {
+            wroteLocal = true
             do { try writeInPlace(updatedSudoLocal, to: sudoLocal, mode: 0o644) }
             catch { return report.fail("could not write \(sudoLocal): \(error.localizedDescription)") }
         }
 
         // sudo reads sudo_local only through this include (missing on some 15.x systems).
-        let sudo = (paths.pamDir as NSString).appendingPathComponent("sudo")
-        if let original = read(sudo) {
-            if let updated = PAMConfig.addSudoLocalInclude(original) {
-                _ = backupOnce(sudo, to: sudo + ".bak-faceid")
-                do {
-                    try writeInPlace(updated, to: sudo, mode: 0o444, makeWritable: true)
-                    if read(sudo)?.contains("pam_opendirectory.so") != true { throw CocoaError(.fileWriteUnknown) }
-                    report.note("added the missing 'auth include sudo_local' to \(sudo)")
-                } catch {
-                    try? writeInPlace(original, to: sudo, mode: 0o444, makeWritable: true)
-                    return report.warn("could not add the include to \(sudo); restored the original")
-                }
-            } else if !PAMConfig.hasSudoLocalInclude(original) {
-                return report.warn("\(sudo) has an unexpected layout; left untouched")
-            }
-            // Older versions disabled Touch ID in the main profile with an exact marker.
-            if let current = read(sudo), let restored = PAMConfig.restoreTouchID(current, onlyTouchID: true) {
-                do { try writeInPlace(restored, to: sudo, mode: 0o444, makeWritable: true) }
-                catch { report.warn("could not restore Touch ID in \(sudo)") }
-            }
+        guard read(sudo) == original else { return report.fail("sudo profile changed during installation") }
+        if let updated = PAMConfig.addSudoLocalInclude(original) {
+            guard backupOnce(sudo, to: sudo + ".bak-faceid") else { return report.fail("cannot back up sudo") }
+            wroteSudo = true
+            do { try writeInPlace(updated, to: sudo, mode: 0o444, makeWritable: true) }
+            catch { return report.fail("could not add sudo_local include to sudo") }
+        }
+        guard let current = read(sudo), PAMConfig.hasSudoLocalInclude(current) else {
+            return report.fail("sudo_local include not installed")
+        }
+        if let restored = PAMConfig.restoreTouchID(current, onlyTouchID: true) {
+            wroteSudo = true
+            do { try writeInPlace(restored, to: sudo, mode: 0o444, makeWritable: true) }
+            catch { return report.fail("could not restore Touch ID in sudo") }
         }
 
         installScreensaverRule(paths, report: report)
@@ -494,7 +560,11 @@ enum SystemInstaller {
         catch { report.fail("could not write \(pam): \(error.localizedDescription)") }
     }
 
-    static func uninstallSudo(_ paths: InstallerPaths, report: InstallReport) {
+    static func uninstallSudo(_ paths: InstallerPaths, report parent: InstallReport, retainTool: Bool = false) {
+        let report = InstallReport()
+        defer { parent.append(report) }
+        guard let lock = lockPAM(paths, report: report) else { return }
+        defer { close(lock) }
         // OpenPAM fails a whole stack when a listed module is missing, so the module
         // is deleted only after every profile that may name it is verified clean.
         var profilesClean = true
@@ -535,9 +605,15 @@ enum SystemInstaller {
             }
         }
         let sudo = (paths.pamDir as NSString).appendingPathComponent("sudo")
-        if let text = read(sudo), let restored = PAMConfig.restoreTouchID(text, onlyTouchID: false) {
+        if let text = read(sudo), PAMConfig.lines(text).contains(where: { $0.hasPrefix(PAMConfig.disabledTouchIDMarker) }) {
+            guard let restored = PAMConfig.restoreTouchID(text, onlyTouchID: false) else {
+                return report.fail("could not safely restore the legacy sudo rules")
+            }
             do { try writeInPlace(restored, to: sudo, mode: 0o444, makeWritable: true) }
-            catch { report.warn("could not restore pam_tid.so in \(sudo)") }
+            catch {
+                if read(sudo) != text { try? writeInPlace(text, to: sudo, mode: 0o444, makeWritable: true) }
+                return report.fail("could not restore pam_tid.so in sudo; module kept for retry")
+            }
         }
         // The include Mugshot added on an older macOS: only once sudo_local is gone, so no rule a
         // user put there afterwards is cut off.
@@ -555,13 +631,15 @@ enum SystemInstaller {
             return report.fail("PAM removal incomplete; pam_faceid.so kept because a profile may still reference it")
         }
         let module = (paths.moduleDir as NSString).appendingPathComponent("pam_faceid.so")
+        cleanPAMStaging(paths, report: report)
+        guard report.ok else { return }
         if unlink(module) != 0 && errno != ENOENT {
             return report.fail("could not remove \(module): \(String(cString: strerror(errno)))")
         }
         // The seal stays: lock-screen unlock still verifies against it. Only a full
         // uninstall (finishUninstall, FullUninstaller) removes the state directory.
         report.note("sudo: Face ID removed")
-        Guard.removeIfUnused(paths)
+        Guard.removeIfUnused(paths, retainTool: retainTool)
     }
 
     // MARK: code identity
@@ -877,7 +955,27 @@ enum SystemInstaller {
         if committed { try? FileManager.default.removeItem(atPath: previous) }
     }
 
-    static func uninstallAuthorization(_ paths: InstallerPaths, report: InstallReport) {
+    static func removePluginFiles(_ paths: InstallerPaths, report: InstallReport) {
+        for suffix in ["", ".previous", ".new"] {
+            let path = paths.pluginBundle.path + suffix
+            do { try FileManager.default.removeItem(atPath: path) }
+            catch CocoaError.fileNoSuchFile { }
+            catch { report.fail("could not remove \(path): \(error.localizedDescription)"); continue }
+            var info = stat()
+            if lstat(path, &info) == 0 || errno != ENOENT { report.fail("could not verify removal of \(path)") }
+        }
+    }
+
+    private static func removeExistingRight(_ name: String, report: InstallReport) {
+        guard rightDefinition(name) != nil else { return }
+        guard removeRight(name) == errAuthorizationSuccess, rightDefinition(name) == nil else {
+            return report.fail("could not remove authorization right \(name)")
+        }
+    }
+
+    static func uninstallAuthorization(_ paths: InstallerPaths, report parent: InstallReport, retainTool: Bool = false) {
+        let report = InstallReport()
+        defer { parent.append(report) }
         guard isRoot else { return report.fail("run as root: sudo mugshotctl uninstall --authorization") }
         var backup = loadBackup(paths)
         var candidates = Set(backup.keys).union(AuthorizationRules.defaultRights)
@@ -898,7 +996,7 @@ enum SystemInstaller {
                 }
             }
             if !AuthorizationRules.referencesFaceRight(rightDefinition(right)) {
-                removeRight(copyName)
+                removeExistingRight(copyName, report: report)
                 backup[right] = nil
             }
         }
@@ -906,13 +1004,17 @@ enum SystemInstaller {
             try? saveBackup(backup, paths)
             return report.fail("some rights are still wrapped; the plugin stays installed")
         }
-        removeRight(AuthorizationRules.faceRight)
-        removeRight(AuthorizationRules.selftestRight)
-        try? FileManager.default.removeItem(at: paths.pluginBundle)
-        try? FileManager.default.removeItem(atPath: paths.pluginBundle.path + ".previous")
-        try? FileManager.default.removeItem(at: paths.backupFile)
+        guard report.ok else { return }
+        removeExistingRight(AuthorizationRules.faceRight, report: report)
+        removeExistingRight(AuthorizationRules.selftestRight, report: report)
+        guard report.ok else { return }
+        removePluginFiles(paths, report: report)
+        guard report.ok else { return }
+        do { try FileManager.default.removeItem(at: paths.backupFile) }
+        catch CocoaError.fileNoSuchFile { }
+        catch { return report.fail("could not remove authorization backup: \(error.localizedDescription)") }
         report.note("authorization: original macOS rules restored")
-        Guard.removeIfUnused(paths)
+        Guard.removeIfUnused(paths, retainTool: retainTool)
     }
 
     // MARK: status

@@ -14,13 +14,12 @@ enum Uninstaller {
 
     struct Outcome {
         var steps: [String] = []
-        var warnings: [String] = []
         var failure: String?
     }
 
     /// Séquence complète. `deleteData` efface aussi le visage enrôlé.
     /// La réponse arrive sur le thread principal.
-    static func run(deleteData: Bool, done: @escaping (Outcome) -> Void) {
+    @MainActor static func run(deleteData: Bool, done: @escaping (Outcome) -> Void) {
         // 1. Défaire la configuration système. C'est la seule étape qui exige le daemon
         //    root, et la seule dont l'oubli abîme durablement la machine.
         //
@@ -30,33 +29,34 @@ enum Uninstaller {
         let hadIntegration = systemIntegrationInstalled
         let finishSystemSide: (Bool, String) -> Void = { ok, msg in
             var outcome = Outcome()
-            if ok {
-                // Only claim PAM/authorization were undone when something was there.
-                if hadIntegration { outcome.steps.append(L("uninstall.step.pam")) }
-            } else if !systemIntegrationInstalled {
-                // Integration is gone but a final step (receipts, state) failed: say so.
-                outcome.warnings.append(msg)
-            } else {
-                // La règle est encore là : on s'arrête plutôt que de jeter l'app en
-                // laissant sudo pointer vers un module qu'on vient de supprimer.
+            guard ok else {
                 outcome.failure = msg
-                // Liste de capture explicite : sans elle, la closure référence la
-                // variable et non sa valeur, ce que le compilateur de macOS 14 refuse.
-                DispatchQueue.main.async { [outcome] in done(outcome) }
+                done(outcome)
                 return
             }
-
-            // 2. Désenregistrer le daemon privilégié et l'ouverture à la session, puis
-            //    effacer le mot de passe du Keychain et, si demandé, les données.
-            Settings.shared.screenUnlockEnabled = false
-            if !removeUserState(deleteData: deleteData) {
-                outcome.warnings.append(L("uninstall.warn.keychain"))
+            if hadIntegration { outcome.steps.append(L("uninstall.step.pam")) }
+            guard let controller = NSApp.delegate as? AppController else {
+                done(Outcome(failure: L("uninstall.incomplete")))
+                return
             }
-            outcome.steps.append(L("uninstall.step.helper"))
-            outcome.steps.append(L("uninstall.step.login"))
-            if deleteData { outcome.steps.append(L("uninstall.step.data")) }
-
-            DispatchQueue.main.async { [outcome] in done(outcome) }
+            controller.prepareForRemoval { stopped in
+                guard stopped else {
+                    controller.removalFailed()
+                    done(Outcome(failure: L("uninstall.incomplete")))
+                    return
+                }
+                Settings.shared.screenUnlockEnabled = false
+                ProfileAutoSync.shared.stop()
+                guard removeUserState(deleteData: deleteData) else {
+                    controller.removalFailed()
+                    done(Outcome(failure: L("uninstall.incomplete")))
+                    return
+                }
+                outcome.steps.append(L("uninstall.step.helper"))
+                outcome.steps.append(L("uninstall.step.login"))
+                if deleteData { outcome.steps.append(L("uninstall.step.data")) }
+                done(outcome)
+            }
         }
 
         if hadIntegration {
@@ -85,8 +85,14 @@ enum Uninstaller {
     /// Le plugin et la règle screensaver comptent même quand sudo est désactivé.
     static var systemIntegrationInstalled: Bool {
         let screensaver = (try? String(contentsOfFile: "/etc/pam.d/screensaver", encoding: .utf8)) ?? ""
+        let sudo = (try? String(contentsOfFile: "/etc/pam.d/sudo", encoding: .utf8)) ?? ""
+        let plugin = "/Library/Security/SecurityAgentPlugins/MugshotAuth.bundle"
+        let staged = (try? FileManager.default.contentsOfDirectory(atPath: "/etc/pam.d")) ?? []
         return Status.sudoActive
-            || FileManager.default.fileExists(atPath: "/Library/Security/SecurityAgentPlugins/MugshotAuth.bundle")
+            || PAMConfig.lines(sudo).contains { $0.hasPrefix(PAMConfig.disabledTouchIDMarker) }
+            || staged.contains(where: PAMConfig.isStagingFile)
+            || ["", ".new", ".previous"].contains { FileManager.default.fileExists(atPath: plugin + $0) }
+            || FileManager.default.fileExists(atPath: "/usr/local/lib/pam/pam_faceid.so.new")
             || screensaver.contains("/usr/local/lib/pam/pam_faceid.so")
             || FileManager.default.fileExists(atPath: "/usr/local/lib/pam/pam_faceid.so")
             || authorizationRightsWrapped
@@ -130,34 +136,51 @@ enum Uninstaller {
     /// `deleteData` efface aussi visages, vecteurs adaptatifs, préférences et caches.
     @discardableResult
     static func removeUserState(deleteData: Bool) -> Bool {
-        HelperManager.shared.unregister()
+        let helperCleared = HelperManager.shared.unregister()
         let keychainCleared = LoginPasswordStore.delete()
-        PeerSigningKey.delete()
+        let peerCleared = PeerSigningKey.delete()
         let syncCleared = ProfileSyncCredential.remove()
         UserDefaults.standard.removeObject(forKey: "faceid.profileAutoSync.v1")
-        if #available(macOS 13.0, *) { try? SMAppService.mainApp.unregister() }
+        var complete = helperCleared && keychainCleared && peerCleared && syncCleared
+        if SMAppService.mainApp.status == .enabled || SMAppService.mainApp.status == .requiresApproval {
+            do { try SMAppService.mainApp.unregister() } catch { complete = false }
+        }
         if deleteData {
             let fm = FileManager.default
-            try? fm.removeItem(atPath: Paths.supportDir)
+            func remove(_ url: URL) {
+                do { try fm.removeItem(at: url) }
+                catch CocoaError.fileNoSuchFile { }
+                catch { complete = false }
+            }
+            remove(URL(fileURLWithPath: Paths.supportDir))
             let library = fm.homeDirectoryForCurrentUser.appendingPathComponent("Library")
             for relative in ["Caches/us.myong.mugshot", "HTTPStorages/us.myong.mugshot",
                              "Saved Application State/us.myong.mugshot.savedState"] {
-                try? fm.removeItem(at: library.appendingPathComponent(relative))
+                remove(library.appendingPathComponent(relative))
             }
             if let domain = Bundle.main.bundleIdentifier {
                 UserDefaults.standard.removePersistentDomain(forName: domain)
-                UserDefaults.standard.synchronize()
+                if !UserDefaults.standard.synchronize() { complete = false }
             }
         }
-        return keychainCleared && syncCleared
+        return complete
     }
 
     /// Met le bundle à la corbeille puis quitte. Appelé après `run`.
     @MainActor static func trashAppAndQuit() {
-        AppController.suppressQuitWarning = true
         let url = Bundle.main.bundleURL
-        NSWorkspace.shared.recycle([url]) { _, _ in
-            DispatchQueue.main.async { NSApp.terminate(nil) }
+        NSWorkspace.shared.recycle([url]) { moved, error in
+            DispatchQueue.main.async {
+                guard error == nil, !moved.isEmpty else {
+                    (NSApp.delegate as? AppController)?.removalFailed()
+                    let alert = NSAlert()
+                    alert.messageText = L("uninstall.incomplete")
+                    alert.informativeText = error?.localizedDescription ?? ""
+                    alert.runModal()
+                    return
+                }
+                quitOnly()
+            }
         }
     }
 

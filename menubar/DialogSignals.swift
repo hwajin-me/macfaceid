@@ -17,11 +17,59 @@ enum DialogSignals {
         unsupported && initial == 0 && current == 0 && sameInput
     }
 
+    static func untouched(count: Int?, originalKeys: UInt32, currentKeys: UInt32) -> Bool {
+        count == 0 && originalKeys == currentKeys
+    }
+
     static func canConfirm(expected: Int, current: Int?, originalKeys: UInt32,
                            currentKeys: UInt32, sameTarget: Bool) -> Bool {
         expected > 0 && current == expected && originalKeys == currentKeys && sameTarget
     }
 
+    enum PromptKind: String {
+        case admin, keychain, keychainAdmin, system, panel
+        var needsAccount: Bool { self == .admin || self == .keychainAdmin }
+        var isKeychain: Bool { self == .keychain || self == .keychainAdmin }
+        var isAgent: Bool { needsAccount || isKeychain }
+
+        // A late, more specific keychain label can supersede an administrator
+        // classification. A missing label must never relax the decision.
+        func supersedes(_ previous: Self, unchanged: Bool, empty: Bool) -> Bool {
+            self == .keychainAdmin && previous == .admin && unchanged && empty
+        }
+        func grace(touchID: Bool, delay: Double, keychainMinimum: Double) -> Double {
+            if self == .system { return 0 }
+            if self == .panel { return max(1, delay) }
+            return max(touchID ? delay : 0, isKeychain ? keychainMinimum : 0)
+        }
+    }
+
+    // AX can temporarily omit the count while presenting a new window.
+    static func knownEmpty(_ count: Int?) -> Bool? {
+        guard let count, count >= 0 else { return nil }
+        return count == 0
+    }
+
+    static func pollInterval(hot: Bool, settled: Bool, scanning: Bool) -> TimeInterval {
+        !hot ? 1 : settled && !scanning ? 0.5 : 0.12
+    }
+
+    // Only labels directly associated with the name field qualify.
+    private static let accountNames: Set<String> = [
+        "user name", "username", "account name", "user id", "사용자 이름", "사용자 아이디", "계정 이름",
+        "benutzername", "nom d’utilisateur", "nom d'utilisateur", "nombre de usuario",
+        "nome utente", "nome de usuário", "gebruikersnaam", "ユーザ名", "ユーザー名", "用户名", "使用者名稱",
+        "имя пользователя"
+    ]
+    static func isAccountLabel(_ value: String) -> Bool {
+        accountNames.contains(value.trimmingCharacters(in: .whitespacesAndNewlines
+            .union(CharacterSet(charactersIn: ":："))).lowercased())
+    }
+
+    static func canFillKeychainAdmin(admin: Bool, keychain: Bool, focused: Bool,
+                                     emptyPassword: Bool, unchangedInput: Bool) -> Bool {
+        admin && keychain && focused && emptyPassword && unchangedInput
+    }
 
     struct Window: Equatable {
         let id: CGWindowID

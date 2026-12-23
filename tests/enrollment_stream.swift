@@ -19,6 +19,14 @@ import Foundation
         }
         let stream = EnrollmentStream()
         precondition(stream.consume(Data("invalid\n{\"event\":\"done\"}\n".utf8)).count == 1)
+        let oversized = Data(repeating: 97, count: 2_000_001)
+        let suffix = Data("x{\"event\":\"bad\"}\n\n{\"event\":\"done\"}\n".utf8).dropFirst()
+        for split in [true, false] {
+            let reader = EnrollmentStream()
+            if split { precondition(reader.consume(oversized).isEmpty) }
+            let events = reader.consume(split ? suffix : oversized + suffix)
+            precondition(events.count == 1 && events.first?["event"] as? String == "done")
+        }
         print("OK — large video events, split UTF-8, multiple events and final done event")
     }
 }

@@ -28,12 +28,62 @@ struct InstallerRuleTests {
                 try fm.createDirectory(at: resources.appendingPathComponent("pam"), withIntermediateDirectories: true)
                 try Data("new module".utf8).write(to: resources.appendingPathComponent("pam/pam_faceid.so"))
                 let module = modules.appendingPathComponent("pam_faceid.so")
+                let installed = root.appendingPathComponent("installed.bundle")
+                let shipped = resources.appendingPathComponent("authorization/MugshotAuth.bundle")
+                func current() -> Bool? {
+                    ComponentFiles.current(resources: resources, module: module.path, plugin: installed.path)
+                }
+                check(current() == nil, "missing components require installation checks")
+                try Data("new module".utf8).write(to: module)
+                for bundle in [installed, shipped] {
+                    let folder = bundle.appendingPathComponent("Contents/MacOS")
+                    try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+                    try Data("plugin".utf8).write(to: folder.appendingPathComponent("MugshotAuth"))
+                }
+                check(current() == true, "matching components")
+                try Data("change".utf8).write(to: installed.appendingPathComponent("Contents/MacOS/MugshotAuth"))
+                check(current() == false, "same size component drift")
+                try fm.removeItem(at: module)
                 let sudo = "auth include sudo_local\nauth required pam_opendirectory.so\n"
                 try sudo.write(to: pam.appendingPathComponent("sudo"), atomically: true, encoding: .utf8)
-                try "unexpected screensaver layout\n".write(to: pam.appendingPathComponent("screensaver"), atomically: true, encoding: .utf8)
+                // Force the late write failure with a read-only profile.
+                let screen = pam.appendingPathComponent("screensaver")
+                try "auth required pam_opendirectory.so\naccount required pam_opendirectory.so\n".write(to: screen, atomically: true, encoding: .utf8)
+                try fm.setAttributes([.posixPermissions: 0o444], ofItemAtPath: screen.path)
                 var paths = InstallerPaths(resources: resources)
                 paths.pamDir = pam.path; paths.moduleDir = modules.path
                 paths.stateDir = root.appendingPathComponent("state").path
+                let plugins = root.appendingPathComponent("plugins")
+                paths.pluginDir = plugins.path
+                try fm.createDirectory(at: plugins, withIntermediateDirectories: true)
+                for suffix in ["", ".previous", ".new"] {
+                    try fm.createDirectory(atPath: paths.pluginBundle.path + suffix, withIntermediateDirectories: false)
+                }
+                try fm.setAttributes([.posixPermissions: 0o555], ofItemAtPath: plugins.path)
+                let blockedRemoval = InstallReport()
+                SystemInstaller.removePluginFiles(paths, report: blockedRemoval)
+                try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: plugins.path)
+                check(!blockedRemoval.ok, "plug-in removal failure is reported")
+                for _ in 0..<2 {
+                    let cleanup = InstallReport()
+                    SystemInstaller.removePluginFiles(paths, report: cleanup)
+                    check(cleanup.ok && !fm.fileExists(atPath: paths.pluginBundle.path), "plug-in cleanup retry")
+                }
+                let earlierFailure = InstallReport()
+                earlierFailure.fail("unrelated authorization failure")
+                try Data("old module".utf8).write(to: module)
+                SystemInstaller.uninstallSudo(paths, report: earlierFailure)
+                check(!earlierFailure.ok && !fm.fileExists(atPath: module.path),
+                      "independent cleanup succeeds without hiding prior failure")
+                let invalidFile = pam.appendingPathComponent("sudo_local")
+                let latin = Data([35, 32, 0xe9, 10]) + Data("auth optional pam_reattach.so\n".utf8)
+                try latin.write(to: invalidFile)
+                let invalidReport = InstallReport()
+                SystemInstaller.installSudo(paths, report: invalidReport)
+                let unchanged = try Data(contentsOf: invalidFile)
+                check(!invalidReport.ok && unchanged == latin && !fm.fileExists(atPath: module.path),
+                      "undecodable sudo_local preserved before staging")
+                try fm.removeItem(at: invalidFile)
                 for existing in [false, true] {
                     if existing { try Data("old module".utf8).write(to: module) }
                     let report = InstallReport()
@@ -44,6 +94,24 @@ struct InstallerRuleTests {
                     if existing { check((try Data(contentsOf: module)) == Data("old module".utf8), "prior module restored") }
                     else { check(!fm.fileExists(atPath: module.path), "new module removed") }
                     check((try String(contentsOf: pam.appendingPathComponent("sudo"), encoding: .utf8)) == sudo, "sudo remains original")
+                }
+                let profile = pam.appendingPathComponent("sudo_local")
+                let rule = "auth optional /opt/homebrew/lib/pam/pam_reattach.so ignore_ssh\n"
+                let original = PAMConfig.installSudoLocal(rule)
+                try original.write(to: profile, atomically: true, encoding: .utf8)
+                for enabled in [true, false] {
+                    let result = InstallReport()
+                    SystemInstaller.setReattachFirst(enabled, paths: paths, report: result)
+                    let saved = try String(contentsOf: profile, encoding: .utf8)
+                    check(result.ok && PAMConfig.sudoOrder(saved).applied == enabled, "authorized order write and readback")
+                    if !enabled { check(saved == original, "restore original order") }
+                }
+                for invalid in [rule, original + PAMConfig.sudoLine + "\n", original + "auth sufficient /other/pam_faceid.so\n"] {
+                    try invalid.write(to: profile, atomically: true, encoding: .utf8)
+                    let result = InstallReport()
+                    SystemInstaller.setReattachFirst(true, paths: paths, report: result)
+                    let saved = try String(contentsOf: profile, encoding: .utf8)
+                    check(!result.ok && saved == invalid, "refuse missing or ambiguous managed rule")
                 }
             } catch { check(false, "transaction fixture: \(error)") }
         }
@@ -144,6 +212,29 @@ struct InstallerRuleTests {
               "face rule runs the privileged plugin mechanism and is not shared")
 
         // ---- PAM text ----
+        for name in ["pam_reattach.so", "/opt/homebrew/lib/pam/pam_reattach.so", "/usr/local/lib/pam/pam_reattach.so"] {
+            let lead = "# local\n\nauth\toptional  \(name) ignore_ssh\n"
+            let tail = "auth sufficient pam_tid.so\n"
+            let original = lead + tail
+            let normal = PAMConfig.installSudoLocal(original)
+            check(normal == PAMConfig.sudoLine + "\n" + original, "default Mugshot first")
+            let preferred = PAMConfig.installSudoLocal(normal, preferReattach: true)
+            let manual = lead + PAMConfig.sudoLine + "\n" + tail
+            check(PAMConfig.sudoOrder(manual).preferred && PAMConfig.installSudoLocal(manual) == preferred,
+                  "retain existing manually selected order")
+            let order = PAMConfig.sudoOrder(preferred)
+            check(order.preferred && order.applied && preferred.hasPrefix(lead) && preferred.hasSuffix(tail), "optional reattach first, preserve options")
+            check(PAMConfig.installSudoLocal(preferred) == preferred, "upgrade retains choice")
+            check(PAMConfig.installSudoLocal(preferred, preferReattach: false) == normal, "reset order")
+            check(PAMConfig.uninstallSudoLocal(preferred) == original, "remove preference and only Mugshot")
+        }
+        for other in ["", "# auth optional pam_reattach.so\n", "auth required pam_reattach.so\n",
+                      "auth optional fake_pam_reattach.so\n", "auth sufficient pam_tid.so\nauth optional pam_reattach.so\n",
+                      "auth optional pam_reattach.so \\\n ignore_ssh\n"] {
+            let saved = PAMConfig.installSudoLocal(other, preferReattach: true)
+            check(PAMConfig.sudoOrder(saved).preferred && !PAMConfig.sudoOrder(saved).applied &&
+                  saved.hasSuffix(PAMConfig.sudoLine + "\n" + other), "ineligible rules remain after Mugshot")
+        }
         let local = PAMConfig.installSudoLocal("# mine\nauth sufficient /old/pam_faceid.so\n\n")
         check(local == PAMConfig.sudoLine + "\n# mine\n", "sudo_local: our rule first, old rule replaced")
         check(PAMConfig.installSudoLocal(nil) == PAMConfig.sudoLine + "\n", "sudo_local created when missing")

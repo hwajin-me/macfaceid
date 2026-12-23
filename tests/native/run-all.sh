@@ -87,7 +87,8 @@ job auth-plugin c_module auth-plugin -framework CoreFoundation -framework Securi
 job peer-proof compile_run peer-proof menubar/PeerProof.swift tests/peer_proof.swift
 job dialog-signals compile_run dialog-signals menubar/DialogSignals.swift tests/dialog_signals/main.swift
 job recognition-policy compile_run recognition-policy menubar/RecognitionPolicy.swift menubar/PreferenceSync.swift tests/recognition_policy.swift
-job installer-rules compile_run installer-rules installer/PAMConfig.swift installer/AuthorizationRules.swift tests/installer_rules.swift
+job installer-rules compile_run installer-rules -D INSTALLER_TRANSACTION_TESTS installer/PAMConfig.swift installer/AuthorizationRules.swift installer/SealEntry.swift engine/Core/SealLimits.swift installer/Guard.swift installer/SystemInstaller.swift tests/installer_rules.swift
+job uninstall-recovery compile_run uninstall-recovery installer/FullUninstaller.swift tests/uninstall_recovery.swift
 job seal-entry compile_run seal-entry -parse-as-library installer/SealEntry.swift engine/Core/SealLimits.swift tests/seal_entry.swift
 job guard-health compile_run guard-health -parse-as-library installer/PAMConfig.swift installer/AuthorizationRules.swift installer/SealEntry.swift engine/Core/SealLimits.swift installer/Guard.swift installer/SystemInstaller.swift tests/guard_health.swift
 job enrollment-stream compile_run enrollment-stream menubar/EnrollmentStream.swift tests/enrollment_stream.swift

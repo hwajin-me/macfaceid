@@ -71,8 +71,9 @@ import Sparkle
         }
     }
 
+    var uninstalling = false
     func start() {
-        guard RecognitionEnvironment.shared.allowed, !isRunning else { return }
+        guard !uninstalling, RecognitionEnvironment.shared.allowed, !isRunning else { return }
         if !Self.legacyRetired {
             do {
                 try LegacyAgentMigration.retire()
@@ -117,7 +118,7 @@ import Sparkle
     var isStopping: Bool { stopping?.isRunning == true }
 
     func stop() {
-        proc?.terminate()
+        if let proc, proc.isRunning { proc.terminate() }
         if let proc { stopping = proc }
         proc = nil
         output?.readabilityHandler = nil
@@ -304,7 +305,7 @@ extension AppController: SPUUpdaterDelegate {
         let environment = RecognitionEnvironment.shared
         environment.changed = { [weak self] allowed in
             guard let self else { return }
-            if allowed {
+            if allowed && !self.daemon.uninstalling {
                 if self.daemon.isStopping { self.startWhenStopped(attempts: 30) }
                 else { self.startDaemon() }
                 self.lockScreenUnlock.start()
@@ -386,6 +387,35 @@ extension AppController: SPUUpdaterDelegate {
         // Only reached after Launch Services confirms the replacement instance.
         stopServices()
         exit(EXIT_SUCCESS)
+    }
+
+    func prepareForRemoval(_ ready: @escaping (Bool) -> Void) {
+        daemon.uninstalling = true
+        pendingRestart?.cancel()
+        pendingSyncRestart?.cancel()
+        SecurityDialogFace.shared.stop()
+        stopServices()
+        func waitForExit(_ remaining: Int) {
+            guard daemon.isStopping else { ready(true); return }
+            guard remaining > 0 else { ready(false); return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { waitForExit(remaining - 1) }
+        }
+        waitForExit(30)
+    }
+
+    // Failure after shutdown must not permanently inhibit the engine. Never
+    // restore credentials, enrollment, or permissions that were already removed.
+    func removalFailed() {
+        guard daemon.uninstalling else { return }
+        daemon.uninstalling = false
+        PeerApproval.shared.configure()
+        SecurityDialogFace.shared.start()
+        if RecognitionEnvironment.shared.allowed {
+            lockScreenUnlock.start()
+            if daemon.isStopping { startWhenStopped(attempts: 30) }
+            else { startDaemon() }
+        }
+        refresh()
     }
 
     private func stopServices() {

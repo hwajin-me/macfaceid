@@ -375,6 +375,9 @@ enum Status {
     static var enrolled: Bool {
         FileManager.default.fileExists(atPath: "\(Paths.supportDir)/embeddings.npy")
     }
+    static var sudoOrder: PAMConfig.SudoOrder {
+        PAMConfig.sudoOrder((try? String(contentsOfFile: "/etc/pam.d/sudo_local", encoding: .utf8)) ?? "")
+    }
     static var sudoActive: Bool {
         guard let s = try? String(contentsOfFile: "/etc/pam.d/sudo_local", encoding: .utf8)
         else { return false }

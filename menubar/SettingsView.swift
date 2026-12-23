@@ -38,7 +38,8 @@ struct SettingsView: View {
     @AppStorage("faceid.notchStyle") private var notchStyle = "fusion"
     @State private var preview: Process?
     @State private var previewError = ""
-    @State private var sudoActive = Status.sudoActive
+    private var sudoActive: Bool { sudoOrder.installed }
+    @State private var sudoOrder = Status.sudoOrder
     @State private var enrolled = Status.enrolled
     @State private var busy = false
     @State private var adminActive = Status.adminActive
@@ -59,6 +60,7 @@ struct SettingsView: View {
     // /Library no longer match this app's copies (typically after a Sparkle update).
     @State private var componentsStale = false
     @State private var checkingComponents = false
+    @State private var pendingComponentCheck = false
     @State private var componentGeneration = UUID()
     @State private var tokenActive = false
     @State private var page: Page? = .overview
@@ -598,6 +600,16 @@ struct SettingsView: View {
             } label: {
                 SettingLabel(title: L("order.sudo.title"), detail: L(sudoOrderDetail))
             }
+            Toggle(isOn: Binding(get: { sudoOrder.preferred }, set: setReattachFirst)) {
+                SettingLabel(title: L("order.reattach.title"),
+                             detail: L(sudoOrder.preferred && !sudoOrder.applied
+                                       ? "order.reattach.pending" : "order.reattach.detail"))
+            }
+            .disabled(!sudoActive || componentBusy != nil || busy)
+            if sudoOrder.preferred && !sudoOrder.applied {
+                Button(L("onb.retry")) { setReattachFirst(true) }
+                    .disabled(!sudoActive || componentBusy != nil || busy)
+            }
             Picker(selection: $settings.dialogMode.onChange(applyDaemon)) {
                 Text(L("order.together")).tag("together")
                 Text(L("order.faceFirst")).tag("face-first")
@@ -703,6 +715,17 @@ struct SettingsView: View {
             } icon: {
                 SidebarTile(symbol: symbol, color: color)
             }
+        }
+    }
+
+    private func setReattachFirst(_ enabled: Bool) {
+        guard componentBusy == nil, sudoActive else { return }
+        componentBusy = 1
+        note = ""
+        HelperManager.shared.withHelper({ HelperManager.shared.setReattachFirst(enabled, $0) }) { ok, message in
+            componentBusy = nil
+            refreshStatus()
+            if !ok { note = message }
         }
     }
 
@@ -1204,7 +1227,7 @@ struct SettingsView: View {
 
     // ---- actions ----
     private func refreshStatus() {
-        sudoActive = Status.sudoActive
+        sudoOrder = Status.sudoOrder
         adminActive = Status.adminActive
         guardActive = Status.guardActive
         tokenActive = Status.tokenActive
@@ -1214,18 +1237,34 @@ struct SettingsView: View {
         hasPassword = settings.screenUnlockEnabled && LoginPasswordStore.isConfigured
         // After the flags above: whether the seal is needed depends on them.
         HelperManager.shared.refreshSealState()
-        guard !checkingComponents else { return }
+        if checkingComponents {
+            pendingComponentCheck = true
+            return
+        }
+        checkComponents(retries: 3)
+    }
+
+    private func checkComponents(retries: Int) {
         checkingComponents = true
         let generation = UUID()
         componentGeneration = generation
         DispatchQueue.global(qos: .utility).async {
             let stale = SystemComponents.stale()
             DispatchQueue.main.async {
+                if pendingComponentCheck {
+                    pendingComponentCheck = false
+                    checkComponents(retries: 3)
+                    return
+                }
                 checkingComponents = false
                 componentsStale = stale
                 // The installer opens the app before it has placed the components: look again.
-                if stale {
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 5) { if componentsStale && componentGeneration == generation && NSApp.isActive { refreshStatus() } }
+                if stale && retries > 0 {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 5) {
+                        if componentsStale && componentGeneration == generation && NSApp.isActive {
+                            checkComponents(retries: retries - 1)
+                        }
+                    }
                 }
             }
         }
@@ -1380,32 +1419,20 @@ struct SettingsView: View {
         Uninstaller.run(deleteData: box.state == .on) { outcome in
             busy = false
             if let failure = outcome.failure {
-                // Une alerte, pas une ligne de texte gris au fond de la fenêtre : c'est
-                // ce qui donnait l'impression que le bouton ne faisait rien. Et on offre
-                // la porte de sortie en terminal, pour ne pas laisser sans recours qui a
-                // installé par le paquet.
                 note = ""
                 refreshStatus()
                 let a = NSAlert()
                 a.alertStyle = .warning
-                a.messageText = L("uninstall.failed.title")
-                a.informativeText = failure + "\n\n" + L("uninstall.failed.manual")
-                a.addButton(withTitle: L("uninstall.failed.copy"))
+                a.messageText = L("uninstall.incomplete")
+                if failure != a.messageText { a.informativeText = failure }
                 a.addButton(withTitle: L("onb.close"))
-                if a.runModal() == .alertFirstButtonReturn {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(
-                        "sudo \(shq(Paths.mugshotctl)) uninstall",
-                        forType: .string)
-                }
+                a.runModal()
                 return
             }
             let done = NSAlert()
             done.messageText = L("uninstall.done.title")
             done.informativeText = outcome.steps.map { "• \($0)" }.joined(separator: "\n")
-                + outcome.warnings.map { "\n⚠︎ \($0)" }.joined()
                 + "\n\n" + L("uninstall.done.body")
-            if !outcome.warnings.isEmpty { done.alertStyle = .warning }
             done.addButton(withTitle: L("uninstall.done.trash"))
             done.addButton(withTitle: L("onb.close"))
             if done.runModal() == .alertFirstButtonReturn {
@@ -1591,17 +1618,23 @@ private struct MugshotRowButton: ButtonStyle {
     }
 }
 
-/// `mugshotctl status --json`, read-only and run as the user.
+/// Read-only component freshness check, always off the main thread.
 enum SystemComponents {
     /// True when integrations are installed but `componentsCurrent` is false.
     static func stale() -> Bool {
         guard FileManager.default.isExecutableFile(atPath: Paths.mugshotctl) else { return false }
+        if let resources = Bundle.main.resourceURL, let current = ComponentFiles.current(resources: resources) {
+            return !current
+        }
         let process = Process(), output = Pipe()
         process.executableURL = URL(fileURLWithPath: Paths.mugshotctl)
         process.arguments = ["status", "--json"]
         process.standardOutput = output
         process.standardError = FileHandle.nullDevice
         do { try process.run() } catch { return false }
+        let timeout = DispatchWorkItem { if process.isRunning { process.terminate() } }
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 5, execute: timeout)
+        defer { timeout.cancel() }
         let data = output.fileHandleForReading.readDataToEndOfFile()
         process.waitUntilExit()
         // Exit 1 also flags unhealthy authorization rights; the JSON is printed either way.
