@@ -90,7 +90,7 @@ struct SettingsView: View {
             switch self {
             case .overview: return "rectangle.grid.2x2"
             case .general: return "gearshape"
-            case .update: return "arrow.trianglehead.clockwise"
+            case .update: return "arrow.clockwise"
             case .face: return "faceid"
             case .session: return "lock.display"
             case .terminal: return "terminal"
@@ -310,9 +310,7 @@ struct SettingsView: View {
             LabeledContent(L("home.face"), value: L(enrolled ? "settings.ready" : "settings.notReady"))
             LabeledContent(L("token.title"), value: L(tokenActive ? "settings.ready" : "settings.notReady"))
             LabeledContent(L("ui.icloud-macs"), value: sync.status)
-            LabeledContent(L("camera.primary"), value: cameras.first {
-                $0.uniqueID == settings.primaryCameraID
-            }?.name ?? L("set.behavior.camera.auto"))
+            LabeledContent(L("camera.primary"), value: primaryCameraStatus)
         }
         supportSection
     }
@@ -1109,6 +1107,15 @@ struct SettingsView: View {
             Text(L("ui.sync.desc"))
         }
         PeerOptions(apply: applyDaemon)
+    }
+
+    private var primaryCameraStatus: String {
+        if let id = settings.primaryCameraID {
+            guard !id.isEmpty else { return L("set.behavior.camera.auto") }
+            return cameras.first { $0.uniqueID == id }?.name ?? L("camera.disconnected")
+        }
+        guard settings.cameraIndex >= 0 else { return L("set.behavior.camera.auto") }
+        return cameras.first { $0.id == settings.cameraIndex }?.name ?? L("camera.disconnected")
     }
 
     private var appVersion: String {
