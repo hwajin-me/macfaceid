@@ -10,7 +10,7 @@ cd "$HERE"
 APP="$HERE/dist/Mugshot.app"
 RES="$APP/Contents/Resources"
 BUNDLE_ID="us.myong.mugshot"
-MARKETING_VERSION="${MARKETING_VERSION:-1.0}"   # ex: 1.0.1 (surchargé par release.sh)
+MARKETING_VERSION="${MARKETING_VERSION:-2.0.0}"   # ex: 1.0.1 (surchargé par release.sh)
 BUILD_VERSION="${BUILD_VERSION:-1}"             # entier monotone (Sparkle compare ceci)
 swift "$HERE/scripts/local-signing.swift" init
 

@@ -7,6 +7,9 @@ on:
     branches: [main]
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
@@ -17,12 +20,24 @@ env:
   MUGSHOT_SIGN_TRUST_DOMAIN: admin
 
 jobs:
+  docs:
+    name: Documentation links and assets
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: python3 scripts/check-docs.py
+
   build:
     name: Build & test (macOS)
     runs-on: macos-15
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       # The default Xcode of an image can be too old for the macOS 26 SDK the app is built with.
       - name: Use the newest stable Xcode
@@ -105,6 +120,8 @@ jobs:
         macos: [15, 26]
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       # The default Xcode of an image can be too old for the macOS 26 SDK the app is built with.
       - name: Use the newest stable Xcode
