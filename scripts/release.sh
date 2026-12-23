@@ -68,7 +68,7 @@ STAGE="$HERE/dist/appcast-stage"
 rm -rf "$STAGE"
 mkdir -p "$STAGE"
 cp "$DMG" "$STAGE/"
-"$SPARKLE_BIN/generate_appcast" --download-url-prefix "https://github.com/$REPO/releases/download/$TAG/" "$STAGE"
+"$SPARKLE_BIN/generate_appcast" --download-url-prefix "https://github.com/$REPO/releases/download/$TAG/" -o "$STAGE/appcast.xml" "$STAGE"
 # Validate the signature against the public key embedded in the actual app.
 swiftc scripts/verify-update.swift -o dist/verify-update
 swift scripts/release-check.swift appcast "$STAGE/appcast.xml" "$MARKETING" "$BUILD"
