@@ -49,6 +49,8 @@ final class SecurityDialogFace {
 
     private var timer: Timer?
     private var scanning: EngineRequest?
+    /// The engine is answering a dialog: not the moment to restart it.
+    var engineBusy: Bool { scanning != nil }
     private var scanningTarget: AXUIElement?
     /// A cancelled scan still exiting: no new scan (and camera use) until it is gone.
     private var stopping: (request: EngineRequest, since: Date)?

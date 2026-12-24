@@ -17,6 +17,7 @@ All notable changes to this project are documented here. The format is based on
 - After a changed login password is refused twice, password dialogs are no longer filled with the old one. Settings asks you to save the new one.
 - A pause after failed attempts now survives a restart of the recognition engine.
 - The notch preview in Settings no longer animates without end, which kept the processor busy while the window was open.
+- Mac unlock scans again when the camera was still busy, starts by key or shortcut also when Mugshot opens on a locked screen, and a click on the notch ends a wait for the paired Mac.
 - The sealed settings file can be read only by the system and by accounts enrolled on this Mac.
 - While preferences sync through iCloud Drive, switching profiles no longer replaces newer synced settings on your other Macs, and two Macs that changed them offline sync again. Removing a profile asks first.
 

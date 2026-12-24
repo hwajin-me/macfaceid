@@ -893,6 +893,14 @@ private final class PromptHUD: DaemonHUDSession {
         check(lockRemaining > 30, "lock budget extended for the peer step")
         check(hud.prompts.last == "PEER" && hud.finished == "SUCCESS", "HUD waits for peer before success")
         check(Daemon(dependencies: peerDeps).handle("VERIFY_SUDO", euid: 0) == "OK" && purposes.last == 1, "sudo purpose")
+        let clicked = PromptHUD()
+        clicked.cancelOn = ["PEER"]
+        var endedByClick = false
+        var clickDeps = peerDeps
+        clickDeps.hud = { _, _, _ in clicked }
+        clickDeps.peer = { _, _, budget in endedByClick = budget.cancelled; return false }
+        check(Daemon(dependencies: clickDeps).handle("VERIFY_SUDO", euid: 0) == "CANCEL" && endedByClick,
+              "a click on the notch ends the wait for the other Mac")
         peerDeps.peer = { _, _, _ in false }
         let denied = RecordingHUD()
         peerDeps.hud = { _, _, _ in denied }

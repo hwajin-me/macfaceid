@@ -218,6 +218,8 @@ final class LockScreenUnlockCoordinator {
     private var lockInputTrigger: LockScreenInputTrigger?
     private var lockInputTimer: Timer?
     private var lockRequest: EngineRequest?
+    /// The engine is answering the lock screen: not the moment to restart it.
+    var scanning: Bool { lockRequest != nil }
     /// The key counter when the screen locked: keys pressed since may be in the password field.
     private var keysAtLock: UInt32?
 
@@ -251,13 +253,11 @@ final class LockScreenUnlockCoordinator {
             DispatchQueue.main.async { self?.refresh() }
         }
         startObservingLid()
-        // Kept over a stop while locked (an access rule that came and went): only the lock itself
-        // creates it. Its key baseline stays, so text typed meanwhile is still protected.
-        if LockScreenDestination.sessionIsEligible {
-            lockInputTrigger?.resetGesture(after: .current)
-        } else {
-            resetLockInput()
-        }
+        // Locks and unlocks while stopped were not seen, nor was a lock before the app started: what
+        // was kept may be from an earlier lock. Without a key count, all that may be typed is erased.
+        keysAtLock = nil
+        resetLockInput()
+        if LockScreenDestination.sessionIsEligible { watchLockInput() }
         refresh()
     }
 
@@ -308,10 +308,7 @@ final class LockScreenUnlockCoordinator {
     @objc private func receivedSessionLocked() {
         DispatchQueue.main.async {
             self.keysAtLock = LockScreenInput.keyPressCount
-            if self.running && Settings.shared.scanOnLockInput && self.lockInputTrigger == nil {
-                let shortcut = Settings.shared.lockScreenShortcut
-                self.lockInputTrigger = LockScreenInputTrigger(initial: .current, shortcut: shortcut)
-            }
+            if self.running { self.watchLockInput() }
             self.refresh(retries: 8)
         }
     }
@@ -451,6 +448,11 @@ final class LockScreenUnlockCoordinator {
         lockInputTimer = nil
     }
 
+    private func watchLockInput() {
+        guard Settings.shared.scanOnLockInput, lockInputTrigger == nil else { return }
+        lockInputTrigger = LockScreenInputTrigger(initial: .current, shortcut: Settings.shared.lockScreenShortcut)
+    }
+
     private func resetLockInput() {
         stopLockInputTimer()
         lockInputTrigger = nil
@@ -505,7 +507,7 @@ final class LockScreenUnlockCoordinator {
     /// `protectingKeyPressCount`: the key counter while the password field was known untouched.
     /// By default that is now: a key pressed during the scan always keeps the stored password
     /// from being typed after the user's own characters.
-    private func scan(_ attempt: UInt64, protectingKeyPressCount: UInt32? = nil) {
+    private func scan(_ attempt: UInt64, protectingKeyPressCount: UInt32? = nil, tries: Int = 0) {
         let keys = protectingKeyPressCount ?? LockScreenInput.keyPressCount
         stopStandby()
         stopLockInputTimer()
@@ -517,6 +519,16 @@ final class LockScreenUnlockCoordinator {
         request.start("VERIFY_LOCK", timeout: Self.peerStepRequired() ? 45 : 7) { reply in
             DispatchQueue.main.async {
                 if self.lockRequest === request { self.lockRequest = nil }
+                // The scan before it (a cancelled one, sudo) still holds the camera: this one saw nobody.
+                if reply == "ERR camera-busy", tries < 12, self.running, !self.systemSleeping, self.policy.isCurrent(attempt) {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+                        guard self.running, !self.systemSleeping, self.policy.isCurrent(attempt) else {
+                            return self.completeScan(attempt, matched: false, protectingKeyPressCount: keys)
+                        }
+                        self.scan(attempt, protectingKeyPressCount: keys, tries: tries + 1)
+                    }
+                    return
+                }
                 self.completeScan(attempt, matched: reply == "OK", protectingKeyPressCount: keys)
             }
         }

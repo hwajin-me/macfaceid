@@ -514,11 +514,15 @@ final class Daemon {
         // starts at once with the HUD; any miss, cancel or timeout answers FAIL and macOS goes on
         // with its own prompt (password, Touch ID) exactly as without Mugshot.
         // A sealed peer requirement adds a human step: give it its own time, even on the lock screen.
-        let peerStep: (() -> Bool)? =
+        let peerStep: ((DaemonHUDSession?) -> Bool)? =
             policy.peerRequired && privileged
-            ? {
+            ? { hud in
                 let purpose: UInt8 = verb == "VERIFY_AUTHZ" || verb == "VERIFY_DIALOG" ? 3 : verb == "VERIFY_LOCK" ? 2 : 1
                 budget.extend(atLeast: 35)
+                // A click on the notch ends the wait here and the question on the other Mac.
+                budget.alsoCancelled(when: { hud?.cancelled == true })
+                // Only for this step: the answer afterwards is still "cancelled", not "failed".
+                defer { budget.alsoCancelled(when: { false }) }
                 return self.dependencies.peer(policy.peerKey, purpose, budget)
             } : nil
         if budget.cancelled { return "FAIL" }
@@ -549,7 +553,7 @@ final class Daemon {
     }
     private func scan(
         _ policy: DaemonPolicy, privileged: Bool, lockScreen: Bool, budget: RequestBudget,
-        reason: inout String, finishScan: inout ((Bool) -> Void)?, releaseScan: inout (() -> Void)?, clientFD: Int32?, peer: (() -> Bool)? = nil,
+        reason: inout String, finishScan: inout ((Bool) -> Void)?, releaseScan: inout (() -> Void)?, clientFD: Int32?, peer: ((DaemonHUDSession?) -> Bool)? = nil,
         patterns: PatternSet = PatternSet(), diagnostic: Bool = false, quickScope: String? = nil, context: String? = nil
     )
         -> String
@@ -1038,7 +1042,7 @@ final class Daemon {
                     cameraReleased = true
                     release()
                     hud?.prompt("PEER")
-                    guard peer() else {
+                    guard peer(hud) else {
                         reason = "peer-denied"
                         return hud?.cancelled == true ? "CANCEL" : "FAIL"
                     }
@@ -1101,7 +1105,7 @@ final class Daemon {
     }
     /// The shape was right: the other Mac is still asked, and a cancel still wins.
     private func approveShape(
-        budget: RequestBudget, hud: DaemonHUDSession?, peer: (() -> Bool)?, reason: inout String,
+        budget: RequestBudget, hud: DaemonHUDSession?, peer: ((DaemonHUDSession?) -> Bool)?, reason: inout String,
         prompt: inout String, lockScreen: Bool, freeCamera: () -> Void
     ) -> String {
         prompt = "FAIL"
@@ -1110,7 +1114,7 @@ final class Daemon {
         if let peer {
             freeCamera()
             hud?.prompt("PEER")
-            guard peer() else {
+            guard peer(hud) else {
                 reason = "peer-denied"
                 return hud?.cancelled == true ? "CANCEL" : "FAIL"
             }

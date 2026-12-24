@@ -327,7 +327,8 @@ extension AppController: SPUUpdaterDelegate {
         PeerApproval.shared.start()
         // The engine only trusts peer approvals for this Mac's own sealed key: a seal from before
         // that pin (or for another key) is resealed once, with an administrator confirmation.
-        if PeerApproval.sealRequiresPeer,
+        // Without a readable key a new seal would be no better, only another password prompt at login.
+        if PeerApproval.sealRequiresPeer, !PeerApproval.shared.ownPublicKey.isEmpty,
            HelperManager.sealEntry()?["requesterKey"] as? String != PeerApproval.shared.ownPublicKey {
             HelperManager.shared.scheduleSeal()
         }
@@ -779,6 +780,10 @@ extension AppController: SPUUpdaterDelegate {
         let work = DispatchWorkItem { [weak self] in
             guard let self, Settings.shared.env != self.daemon.env
                     || PeerApproval.shared.required != self.daemon.startedPeerRequired else { return }
+            // Someone is waiting for its answer: a restart now would drop it.
+            if self.lockScreenUnlock.scanning || SecurityDialogFace.shared.engineBusy || PeerApproval.shared.busy {
+                return self.restartDaemonIfChanged()
+            }
             self.restartDaemon()
         }
         pendingSyncRestart = work

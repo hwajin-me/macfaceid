@@ -9,7 +9,10 @@ final class RequestBudget {
         self.disconnected = disconnected
     }
     var remaining: Double { max(0, deadline - ProcessInfo.processInfo.systemUptime) }
-    var cancelled: Bool { remaining <= 0 || disconnected() }
+    private var dismissed: () -> Bool = { false }
+    var cancelled: Bool { remaining <= 0 || disconnected() || dismissed() }
+    /// Another way for the person to end the request, for the step that starts now.
+    func alsoCancelled(when dismissed: @escaping () -> Bool) { self.dismissed = dismissed }
     /// Grants more time for a step that waits on a person (peer approval), never less.
     func extend(atLeast seconds: Double) {
         deadline = max(deadline, ProcessInfo.processInfo.systemUptime + seconds)

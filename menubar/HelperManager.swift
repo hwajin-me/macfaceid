@@ -277,6 +277,12 @@ final class HelperManager: ObservableObject {
             // still describes all outstanding changes via sealState.
             let applied = peerApplied ?? (ok && self.sealState == .sealed)
             completion(applied, ok && !applied && peerKey != nil ? L("peer.pair.failed") : message)
+            // Declined: changes queued behind it must not ask again at once. They stay pending in Settings.
+            if !ok && message == L("seal.paused") {
+                let declined = self.sealQueue.filter { $0.1 == nil }
+                self.sealQueue.removeAll { $0.1 == nil }
+                declined.forEach { $0.2(false, message) }
+            }
             if !self.sealQueue.isEmpty {
                 let next = self.sealQueue.removeFirst()
                 self.sealEnrollment(threshold: next.0, peerKey: next.1, completion: next.2)
