@@ -38,4 +38,4 @@ public protocol MugshotHelperProtocol {
 
 /// Nom du service mach + label du daemon (partagé app/helper).
 public let kMugshotHelperMachService = "us.myong.mugshot.Helper"
-public let kMugshotHelperVersion = "16"
+public let kMugshotHelperVersion = "17"

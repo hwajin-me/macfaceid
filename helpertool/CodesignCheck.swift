@@ -38,6 +38,11 @@ struct CodesignCheck {
         return ownApp == peerApp
     }
 
+    static func signingIdentifier(pid: pid_t) throws -> String? {
+        guard let code = try secStaticCode(forPID: pid), let info = try secCodeInfo(forStaticCode: code) else { return nil }
+        return identifier(from: info)
+    }
+
     public static func codeSigningCertificates(forPID pid: pid_t) throws -> [SecCertificate] {
         guard let secStaticCode = try secStaticCode(forPID: pid) else { return [] }
         return try codeSigningCertificates(forStaticCode: secStaticCode)

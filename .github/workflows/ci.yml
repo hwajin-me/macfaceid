@@ -98,7 +98,7 @@ jobs:
         run: |
           swiftc -O -swift-version 5 -target "$MUGSHOT_SWIFT_TARGET" -o /tmp/MugshotHelper \
             helpertool/main.swift helpertool/HelperProtocol.swift \
-            helpertool/CodesignCheck.swift \
+            helpertool/CodesignCheck.swift helpertool/FailureStore.swift engine/Core/FailureLimit.swift \
             installer/PAMConfig.swift installer/AuthorizationRules.swift installer/SealEntry.swift engine/Core/SealLimits.swift installer/Guard.swift installer/SystemInstaller.swift \
             installer/PackageScripts.swift installer/TokenIdentity.swift installer/TokenPairing.swift installer/FullUninstaller.swift \
             -framework Foundation -framework Security

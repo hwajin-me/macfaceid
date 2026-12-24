@@ -54,9 +54,20 @@ final class HelperDelegate: NSObject, NSXPCListenerDelegate, MugshotHelperProtoc
             NSLog("MugshotHelper: connexion refusée (helper sans certificat)")
             return false
         }
-        c.setCodeSigningRequirement("identifier \"us.myong.mugshot\" and " + leaf)
-        c.exportedInterface = NSXPCInterface(with: MugshotHelperProtocol.self)
-        c.exportedObject = self
+        // The engine only reports scans. Which of the two it is comes from the PID, so it only
+        // chooses: a client that is not what it seemed fails the requirement of its choice.
+        if (try? CodesignCheck.signingIdentifier(pid: c.processIdentifier)) == "faceid" {
+            c.setCodeSigningRequirement("identifier \"faceid\" and " + leaf)
+            c.exportedInterface = NSXPCInterface(with: MugshotFailureProtocol.self)
+            c.exportedObject = FailureStore(uid: c.effectiveUserIdentifier) { [self] working in
+                idleQueue.sync { busy += working ? 1 : -1 }
+                if !working { resetIdle() }
+            }
+        } else {
+            c.setCodeSigningRequirement("identifier \"us.myong.mugshot\" and " + leaf)
+            c.exportedInterface = NSXPCInterface(with: MugshotHelperProtocol.self)
+            c.exportedObject = self
+        }
         c.resume()
         resetIdle()
         return true

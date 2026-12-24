@@ -127,23 +127,93 @@ final class NativeDaemonCapture: DaemonCapture {
     }
 }
 
-/// The failure pause in a file of this user, valid until the Mac restarts (times count from there).
-private struct SavedFailures: Codable {
-    var boot: String, state: FailureState
-    static let name = "failures.json"
-    static let boot: String = {
-        var text = [CChar](repeating: 0, count: 64), size = 64
-        return sysctlbyname("kern.bootsessionuuid", &text, &size, nil, 0) == 0 ? String(cString: text) : ""
-    }()
-    static func read() -> FailureState? {
-        guard !boot.isEmpty, let data = try? Data(contentsOf: LogicStorage.path(name)), data.count < 4096,
-              let saved = try? JSONDecoder().decode(SavedFailures.self, from: data), saved.boot == boot else { return nil }
-        return saved.state
+/// Failed scans, counted by MugshotHelper in a file only root writes. A copy in this user's folder
+/// stands in while the helper cannot be reached, for example before it is allowed in System Settings.
+private final class FailureReporter {
+    private let own = LogicStorage.path("failures.json")
+    private let shared = FailureRecord.path(getuid())
+    /// Events on their way to the helper; whether it has taken every one so far. Under `lock`.
+    private let lock = NSCondition()
+    private var sending = 0, complete = true
+    /// Whether the helper has the start of the last scan; nil until it answers.
+    private var began: Bool? = true
+    private let files = DispatchQueue(label: "faceid.failures.file"), calls = DispatchQueue(label: "faceid.failures.helper")
+    private var connection: NSXPCConnection?   // on `calls`
+
+    func saved() -> FailureState? {
+        let kept = Robustness.boundedRead(own.path, limit: FailureRecord.sizeLimit).flatMap { FailureRecord.decode($0.0) }
+        guard let counted = FailureRecord.read(shared) else { return kept }
+        guard let kept else { return counted }
+        // The helper missed something that this account's engine counted before it was restarted.
+        let both = counted.stricter(kept)
+        lock.withLock { complete = both == counted }
+        return both
     }
-    static func write(_ state: FailureState) {
-        guard !boot.isEmpty, let data = try? JSONEncoder().encode(SavedFailures(boot: boot, state: state)) else { return }
-        try? LogicStorage.atomic(data, to: LogicStorage.path(name))
+    /// Asked before a success is answered. A scan that was stopped before its start was on record
+    /// cannot have succeeded, so stopping one early gains nothing.
+    func onRecord() -> Bool {
+        let limit = Date().addingTimeInterval(6)
+        let taken = lock.withLock { () -> Bool in
+            while began == nil, lock.wait(until: limit) {}
+            return began == true
+        }
+        // This account can unregister the helper. Where it has counted before, it has to.
+        var info = stat()
+        return taken || lstat(shared, &info) != 0
     }
+    func current(_ mine: FailureState) -> FailureState {
+        let (sending, complete) = lock.withLock { (self.sending, self.complete) }
+        // Older than what this engine just did.
+        guard sending == 0, let counted = FailureRecord.read(shared) else { return mine }
+        return complete ? counted : counted.stricter(mine)
+    }
+    func record(_ event: FailureEvent, _ state: FailureState) {
+        let write = { [own] in
+            guard let data = FailureRecord.encode(state) else { return }
+            try? LogicStorage.atomic(data, to: own)
+        }
+        // Only a failure waits for the disk before the answer.
+        if [.faceFailed, .shapeFailed].contains(event) { files.sync(execute: write) } else { files.async(execute: write) }
+        lock.withLock {
+            sending += 1
+            if event == .began { began = nil }
+        }
+        calls.async { [self] in
+            // Once more when the connection broke: the helper may just have ended because it was
+            // idle. Not after silence: it may still count this one.
+            var taken = send(event)
+            if taken == nil { taken = send(event) }
+            let done = taken == true
+            lock.withLock {
+                sending -= 1
+                if !done && complete { Log.log("failure count: MugshotHelper not reached") }
+                // After a match nothing that was missed counts any more.
+                complete = done && (complete || event == .faceMatched)
+                if event == .began {
+                    began = done
+                    lock.broadcast()
+                }
+            }
+        }
+    }
+    /// nil when the connection broke.
+    private func send(_ event: FailureEvent) -> Bool? {
+        if connection == nil {
+            let new = NSXPCConnection(machServiceName: "us.myong.mugshot.Helper", options: .privileged)
+            new.remoteObjectInterface = NSXPCInterface(with: MugshotFailureProtocol.self)
+            new.resume()
+            connection = new
+        }
+        let done = DispatchSemaphore(value: 0), answer = Answer()
+        let proxy = connection?.remoteObjectProxyWithErrorHandler { _ in answer.broken = true; done.signal() } as? MugshotFailureProtocol
+        proxy?.record(event.rawValue) { answer.taken = $0; done.signal() }
+        if proxy != nil, done.wait(timeout: .now() + 5) == .success, !answer.broken { return answer.taken }
+        let broken = answer.broken
+        connection?.invalidate()
+        connection = nil
+        return broken ? nil : false
+    }
+    private final class Answer: @unchecked Sendable { var taken = false, broken = false }
 }
 
 extension Daemon {
@@ -151,7 +221,7 @@ extension Daemon {
         Config.paths.isProtectedInstall()
     }
     static func native() -> Daemon {
-        let gate = PeerGate()
+        let gate = PeerGate(), failures = FailureReporter()
         return Daemon(
             dependencies: DaemonDependencies(
                 protectedInstall: { protectedAssets() },
@@ -184,7 +254,8 @@ extension Daemon {
                 record: { ScanHistory.add($0) },
                 atTheMac: { Presence.atTheMac(within: $0) },
                 fingers: { FingerShapeReader(count: $0, drawn: $1) { FingerShapeSheetLock.isHeld(in: Config.appDirectory.path) } },
-                savedFailures: SavedFailures.read, saveFailures: SavedFailures.write))
+                savedFailures: failures.saved, recordFailure: failures.record, sharedFailures: failures.current,
+                failuresOnRecord: failures.onRecord))
     }
 }
 

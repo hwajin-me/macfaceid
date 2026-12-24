@@ -95,6 +95,7 @@ job installer-rules compile_run installer-rules -D INSTALLER_TRANSACTION_TESTS i
 job uninstall-recovery compile_run uninstall-recovery installer/FullUninstaller.swift tests/uninstall_recovery.swift
 job seal-entry compile_run seal-entry -parse-as-library installer/SealEntry.swift engine/Core/SealLimits.swift tests/seal_entry.swift
 job guard-health compile_run guard-health -parse-as-library installer/PAMConfig.swift installer/AuthorizationRules.swift installer/SealEntry.swift engine/Core/SealLimits.swift installer/Guard.swift installer/SystemInstaller.swift tests/guard_health.swift
+job failure-store compile_run failure-store -parse-as-library installer/PAMConfig.swift installer/AuthorizationRules.swift installer/SealEntry.swift engine/Core/SealLimits.swift engine/Core/FailureLimit.swift installer/Guard.swift installer/SystemInstaller.swift helpertool/FailureStore.swift tests/failure_store.swift
 job enrollment-stream compile_run enrollment-stream menubar/EnrollmentStream.swift tests/enrollment_stream.swift
 # The token extension: compiles as an extension; its certificate; no key without the entitlement.
 face_token() {

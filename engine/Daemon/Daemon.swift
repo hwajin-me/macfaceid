@@ -309,56 +309,21 @@ struct DaemonDependencies {
     var fingers: (_ count: Int?, _ drawn: Bool) -> FingerShapeSource? = { _, _ in nil }
     /// Failures and pauses, kept so that a restarted engine does not start over.
     var savedFailures: () -> FailureState? = { nil }
-    var saveFailures: (FailureState) -> Void = { _ in }
+    /// What a privileged scan did, and the state after it in this engine.
+    var recordFailure: (FailureEvent, FailureState) -> Void = { _, _ in }
+    /// The state that counts, given this engine's own: another one may have scanned too.
+    var sharedFailures: (FailureState) -> FailureState = { $0 }
+    /// The start of this scan is kept where it cannot be undone. Without that no success is answered.
+    var failuresOnRecord: () -> Bool = { true }
 }
 
-/// Consecutive scans that saw someone else (or a picture): after a few, Face ID pauses and only the
-/// password or Touch ID is left, as Apple does. A match clears it. How many and how long: SealLimits.
-struct FailureLimit: Codable, Equatable {
-    static let window: TimeInterval = 600
-    private var count = 0
-    /// The same scans, not forgotten by a pause and counted even when none is set.
-    private var doubts = 0
-    private var last: TimeInterval = 0
-    private var until: TimeInterval = 0
-    func paused(_ now: TimeInterval) -> Bool { now < until }
-    /// As saved by an engine before this one: no longer than the longest pause, whatever the file says.
-    func restored(_ now: TimeInterval) -> FailureLimit {
-        var kept = self
-        (kept.count, kept.doubts) = (max(0, min(count, 20)), max(0, min(doubts, 20)))
-        kept.last = min(last, now)
-        kept.until = min(until, now + TimeInterval(SealLimits.pauseRange.upperBound * 60))
-        return kept
-    }
-    /// Someone else was seen, more than once since the last match: the next one has to prove more.
-    var doubtful: Bool { doubts >= 2 }
-    /// Not clearly someone else, but close to the bar for a whole scan: no pause, only doubt.
-    mutating func hovered() { doubts += 1 }
-    mutating func matched() { self = FailureLimit() }
-    mutating func failed(_ now: TimeInterval, _ limits: SealLimits) {
-        if now - last > Self.window { count = 0 }
-        (count, doubts, last) = (count + 1, doubts + 1, now)
-        if limits.failures > 0 && count >= limits.failures {
-            until = now + TimeInterval(limits.pauseMinutes * 60)
-            count = 0
-        }
-    }
-}
-struct FailureState: Codable, Equatable {
-    var face = FailureLimit(), shape = FailureLimit()
-    var shapePauses = 0
-}
 final class Daemon {
     let dependencies: DaemonDependencies
     private let verification = DispatchSemaphore(value: 1)
     private let holderLock = NSLock()
     private var heldSince: TimeInterval?
-    private var limit = FailureLimit() { didSet { saveFailures() } }
-    /// Wrong finger shapes, apart from faces: they only pause the shape.
-    private var shapeLimit = FailureLimit() { didSet { saveFailures() } }
-    /// Pauses since the last right shape: each lasts twice as long as the one before.
-    private var shapePauses = 0 { didSet { saveFailures() } }
-    private var savedState = FailureState()
+    /// Faces, and apart from them wrong finger shapes, which only pause the shape.
+    private var failures: FailureState
     /// Wrong shapes one request takes, and how long it waits for one without a camera.
     static let shapeTries = 3
     static let shapeWait: TimeInterval = 4
@@ -384,19 +349,16 @@ final class Daemon {
     }
     init(dependencies: DaemonDependencies) {
         self.dependencies = dependencies
-        if let saved = dependencies.savedFailures() {
-            let now = dependencies.now()
-            (limit, shapeLimit) = (saved.face.restored(now), saved.shape.restored(now))
-            shapePauses = max(0, min(saved.shapePauses, 6))
-            savedState = FailureState(face: limit, shape: shapeLimit, shapePauses: shapePauses)
-        }
+        failures = dependencies.savedFailures()?.restored(dependencies.now()) ?? FailureState()
     }
-    /// Under `holderLock`, like every change of these. A match with nothing to forget writes nothing.
-    private func saveFailures() {
-        let state = FailureState(face: limit, shape: shapeLimit, shapePauses: shapePauses)
-        guard state != savedState else { return }
-        savedState = state
-        dependencies.saveFailures(state)
+    /// Under `holderLock`, like every look at `failures`.
+    private func note(_ event: FailureEvent, _ limits: SealLimits) {
+        failures.apply(event, now: dependencies.now(), limits: limits)
+        dependencies.recordFailure(event, failures)
+    }
+    /// Another engine of this account may have counted since.
+    private func refreshFailures() {
+        holderLock.withLock { failures = dependencies.sharedFailures(failures).restored(dependencies.now()) }
     }
     func handle(_ command: String, euid: uid_t, clientFD: Int32? = nil, disconnected: @escaping () -> Bool = { false }) -> String {
         guard euid == 0 || euid == getuid() else {
@@ -481,12 +443,13 @@ final class Daemon {
         if policy.limits.adminTurn && (["VERIFY_SUDO", "VERIFY_AUTHZ", "VERIFY_TOKEN"].contains(verb) || (verb == "VERIFY_DIALOG" && dialogKind != "system")) {
             policy.liveness = true
         }
+        if privileged { refreshFailures() }
         // Turning the pause off also ends one that is running.
-        if privileged && policy.limits.failures > 0 && holderLock.withLock({ limit.paused(dependencies.now()) }) {
+        if privileged && policy.limits.failures > 0 && holderLock.withLock({ failures.face.paused(dependencies.now()) }) {
             Log.log("refusé: too many failed scans (\(verb))")
             return "FAIL paused"
         }
-        if privileged && policy.limits.stepUp && holderLock.withLock({ limit.doubtful }) {
+        if privileged && policy.limits.stepUp && holderLock.withLock({ failures.face.doubtful }) {
             policy.liveness = true
         }
         // A shape can be watched and copied: only for sudo, administrator and system password dialogs
@@ -544,7 +507,11 @@ final class Daemon {
                 ? Self.authorizationSubtitle(parts.count > 1 ? parts[1] : "")
                 : verb == "VERIFY_DIALOG" ? (dialogKind == "keychain" ? "Keychain" : dialogKind == "system" ? "Password" : "Administrator")
                 : verb == "VERIFY_SUDO" ? "sudo" : verb == "VERIFY_TOKEN" ? "Mugshot Face ID" : nil)
-        let answer = budget.cancelled ? "FAIL" : reply
+        var answer = budget.cancelled ? "FAIL" : reply
+        if privileged && answer == "OK" && !dependencies.failuresOnRecord() {
+            Log.log("refusé: MugshotHelper does not count failed scans (\(verb))")
+            (answer, resultReason) = ("FAIL", "helper-unreachable")
+        }
         resultOK = answer == "OK"
         photo = finishScan?(resultOK) ?? nil
         releaseScan?()
@@ -605,7 +572,8 @@ final class Daemon {
         // pause, or raised a doubt that asks for a head turn.
         var policy = policy
         if privileged {
-            let (paused, doubtful) = holderLock.withLock { (limit.paused(dependencies.now()), limit.doubtful) }
+            refreshFailures()
+            let (paused, doubtful) = holderLock.withLock { (failures.face.paused(dependencies.now()), failures.face.doubtful) }
             if policy.limits.failures > 0 && paused {
                 Log.log("refusé: too many failed scans (while waiting)")
                 reason = "paused"
@@ -753,22 +721,32 @@ final class Daemon {
         var matched = false, shapeMatched = false
         // Given up by a person or the program that asked, not by the clock.
         func abandoned() -> Bool { budget.disconnected() || hud?.cancelled == true }
+        var counting = privileged
         // Counted even when the request was cancelled: stopping early must not hide a failure.
         defer {
             // The owner's shape says nothing about the faces seen, for or against.
+            var event = FailureEvent.ended
             if privileged && !shapeMatched {
-                if matched && !diagnostic { holderLock.withLock { limit.matched() } }
+                if matched && !diagnostic { event = .faceMatched }
                 // Asked to turn because of an outline, and never did: a picture, unless
                 // someone gave up first.
                 let still = turning && spoof.framed && ownerFrames >= 2 && !abandoned()
                 let stranger = strangerFrames >= 8 && strangerFrames > ownerFrames * 2
                 if !matched && (spoofed || stranger || still) {
-                    holderLock.withLock { limit.failed(dependencies.now(), policy.limits) }
+                    event = .faceFailed
                     if stranger, !spoofed, !diagnostic, let unlike { dependencies.afterAnswer(unlike) }
                 } else if !matched && strangerFrames >= 8 {
-                    holderLock.withLock { limit.hovered() }
+                    event = .faceHovered
                 }
             }
+            if counting || event != .ended { holderLock.withLock { note(event, policy.limits) } }
+        }
+        // On record before anything is known: killing the engine does not hide what the scan saw.
+        if privileged { holderLock.withLock { note(.began, policy.limits) } }
+        /// Before another scan may use the camera, whose start would find this one open.
+        func stopCounting() {
+            if counting { holderLock.withLock { note(.ended, policy.limits) } }
+            counting = false
         }
         let strictEyes = policy.limits.blink || policy.limits.gaze
         var blink = BlinkCheck()
@@ -783,6 +761,7 @@ final class Daemon {
                 let reply = approveShape(budget: budget, hud: hud, peer: peer, reason: &reason, prompt: &finalPrompt, lockScreen: lockScreen) {
                     capture.close()
                     cameraReleased = true
+                    stopCounting()
                     release()
                 }
                 shapeMatched = reply == "OK"
@@ -1054,6 +1033,7 @@ final class Daemon {
                     // The match is done: free the camera (and its LED) while a person decides elsewhere.
                     capture.close()
                     cameraReleased = true
+                    stopCounting()
                     release()
                     hud?.prompt("PEER")
                     guard peer(hud) else {
@@ -1104,18 +1084,12 @@ final class Daemon {
         if abandoned() { reason = "cancelled " + reason }
         return hud?.cancelled == true ? "CANCEL" : "FAIL"
     }
-    private func shapePaused() -> Bool { holderLock.withLock { shapeLimit.paused(dependencies.now()) } }
-    /// Counts a wrong shape; true when that starts a pause. Never more than five, even when faces
-    /// have more or never pause.
+    private func shapePaused() -> Bool { holderLock.withLock { failures.shape.paused(dependencies.now()) } }
+    /// Counts a wrong shape; true when that starts a pause.
     private func shapeFailed(_ limits: SealLimits) -> Bool {
         holderLock.withLock {
-            var own = limits
-            own.failures = limits.failures == 0 ? 5 : min(limits.failures, 5)
-            own.pauseMinutes = min(60, limits.pauseMinutes << min(shapePauses, 6))
-            shapeLimit.failed(dependencies.now(), own)
-            guard shapeLimit.paused(dependencies.now()) else { return false }
-            shapePauses += 1
-            return true
+            note(.shapeFailed, limits)
+            return failures.shape.paused(dependencies.now())
         }
     }
     /// The shape was right: the other Mac is still asked, and a cancel still wins.
@@ -1138,7 +1112,7 @@ final class Daemon {
         guard !budget.cancelled else { reason = "cancelled"; return "FAIL" }
         // The screen may have been locked during the scan or while the other Mac was deciding.
         guard lockScreen || dependencies.atTheMac(.infinity) else { reason = "cancelled session"; return "FAIL" }
-        holderLock.withLock { shapeLimit.matched(); shapePauses = 0 }
+        holderLock.withLock { note(.shapeMatched, SealLimits()) }
         Log.log("pattern matched")
         reason = "finger-shape"
         prompt = "SHAPE_OK"
