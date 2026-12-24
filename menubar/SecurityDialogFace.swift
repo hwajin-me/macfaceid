@@ -712,16 +712,12 @@ final class SecurityDialogFace {
         let faceKind: Kind = kind == .admin ? .admin : .keychain
         // As with the tree: the grace period holds back only the typing, counted from the window.
         let grace = Self.graceDelay(for: faceKind, touchID: touchIDAvailable)
-        var due: Date?
-        func fill() {
-            guard self.blindSeen[id] != nil, !Self.agentTreeReadable(pid, fresh: true) else { return }
-            let since = due ?? Date()
-            due = since
-            if DialogSignals.stillTyping() {
-                guard Date().timeIntervalSince(since) < DialogSignals.typingPatience else { return }
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { fill() }
-                return
-            }
+        // Typed text could be another account's name here, and nothing can be read: such a dialog
+        // is filled only untouched.
+        let epoch = generation
+        let fill: @MainActor () -> Void = { [weak self] in
+            guard let self, self.generation == epoch, self.blindSeen[id] != nil, !Self.agentTreeReadable(pid, fresh: true),
+                  DialogSignals.secondsSinceHardwareKey() >= Date().timeIntervalSince(seen) else { return }
             self.blindFilled.insert(id)
             Self.deliverBlind(to: id, pid: pid, seen: seen)
         }
@@ -738,12 +734,10 @@ final class SecurityDialogFace {
 
     /// Types the login password into a dialog seen only through signals, then Return. Every
     /// check holds again right before, and between, keys: the same single window, SecurityAgent
-    /// holding secure input (its password field is focused), no hardware key since the filling
-    /// began, and a session that allows typing. What the user typed before is erased first. Keys go to SecurityAgent's process only.
+    /// holding secure input (its password field is focused), no hardware key since the window
+    /// appeared, and a session that allows typing. Keys go to SecurityAgent's process only.
     /// Nothing can be read back from the field, so the outcome (window closed or not) is logged.
     private static func deliverBlind(to id: CGWindowID, pid: pid_t, seen: Date) {
-        let start = Date()
-        let typed = DialogSignals.secondsSinceHardwareKey() < start.timeIntervalSince(seen)
         func live() -> Bool {
             let windows = DialogSignals.windows(of: pid)
             return sessionAllowsTyping && agentPID() == pid
@@ -752,7 +746,7 @@ final class SecurityDialogFace {
                 && windows.count == 1 && windows.first?.id == id
                 && !DialogSignals.mentionsPIN(windows.first?.title ?? "")
                 && DialogSignals.secureInputPID() == pid
-                && DialogSignals.secondsSinceHardwareKey() >= Date().timeIntervalSince(start)
+                && DialogSignals.secondsSinceHardwareKey() >= Date().timeIntervalSince(seen)
         }
         guard live() else {
             log.info("dialog window \(id, privacy: .public): changed before typing, not filled")
@@ -760,9 +754,7 @@ final class SecurityDialogFace {
         }
         guard !StalePasswordGuard.rejected, var password = LoginPasswordStore.load() else { return }
         defer { password.resetBytes(in: 0..<password.count) }
-        guard LockScreenUnlockCoordinator.postPassword(password, to: pid, submit: false,
-                                                       erasing: typed ? LockScreenUnlockCoordinator.mostErasures : 0,
-                                                       canContinue: live) else {
+        guard LockScreenUnlockCoordinator.postPassword(password, to: pid, submit: false, canContinue: live) else {
             log.info("dialog window \(id, privacy: .public): typing stopped")
             return
         }

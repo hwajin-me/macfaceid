@@ -643,14 +643,16 @@ final class LockScreenUnlockCoordinator {
         CGEvent(keyboardEventSource: source, virtualKey: 36, keyDown: false)?.postToPid(destination)
     }
 
-    /// Backspaces; in an empty field they do nothing. Returns whether all were posted.
+    /// Backspace and forward delete, wherever the cursor is; in an empty field they do nothing. Returns whether all were posted.
     static func erase(_ count: Int, in destination: pid_t, canContinue: () -> Bool) -> Bool {
         guard count > 0 else { return true }
         guard let source = CGEventSource(stateID: .hidSystemState) else { return false }
         for _ in 0..<count {
             guard canContinue() else { return false }
-            CGEvent(keyboardEventSource: source, virtualKey: 51, keyDown: true)?.postToPid(destination)
-            CGEvent(keyboardEventSource: source, virtualKey: 51, keyDown: false)?.postToPid(destination)
+            for key: CGKeyCode in [51, 117] {
+                CGEvent(keyboardEventSource: source, virtualKey: key, keyDown: true)?.postToPid(destination)
+                CGEvent(keyboardEventSource: source, virtualKey: key, keyDown: false)?.postToPid(destination)
+            }
             usleep(2_000)
         }
         return true
