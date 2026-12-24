@@ -15,13 +15,22 @@ private final class CancelHUD: DaemonHUDSession {
 }
 private final class SequenceCapture: DaemonCapture {
     var interval: TimeInterval = 0
+    /// Frames arrive evenly, however late a busy machine wakes this thread.
+    var even = false
+    private var clock: TimeInterval?
     var switches = 0
     func switchToBackup() -> Bool { switches += 1; return true }
     var rows: [DaemonObservation]
     init(_ rows: [DaemonObservation]) { self.rows = rows }
     func next() throws -> DaemonObservation? {
         if interval > 0 { Thread.sleep(forTimeInterval: interval) }
-        return rows.isEmpty ? nil : rows.removeFirst()
+        guard !rows.isEmpty else { return nil }
+        var row = rows.removeFirst()
+        if even {
+            clock = clock.map { $0 + interval } ?? ProcessInfo.processInfo.systemUptime
+            row.arrived = clock
+        }
+        return row
     }
     func close() {}
 }
@@ -501,12 +510,14 @@ private final class PromptHUD: DaemonHUDSession {
         let open = seen(0.8)
         let blinkCamera = SequenceCapture([open, open, open, shut, open, open])
         blinkCamera.interval = 0.04
+        blinkCamera.even = true
         blinkDeps.capture = { _, _ in blinkCamera }
         blinkDeps.snapshot = { DaemonPolicy(enrolled: [[1]], liveness: false, limits: eyeLimits) }
         check(Daemon(dependencies: blinkDeps).handle("VERIFY_LOCK", euid: 0) == "OK", "blink plus gaze")
         func followupBlink(_ extra: [DaemonObservation]) -> Bool {
             let sequence = SequenceCapture([open, open, open, shut, open] + extra)
             sequence.interval = 0.035
+            sequence.even = true
             var fixture = blinkDeps
             fixture.capture = { _, _ in sequence }
             return Daemon(dependencies: fixture).handle("VERIFY_LOCK", euid: 0) == "OK" && sequence.rows.isEmpty
@@ -524,6 +535,7 @@ private final class PromptHUD: DaemonHUDSession {
         let headMotion = Array(repeating: seen(0.8, nose: 1), count: 3)
         let combined = SequenceCapture([open, open, open, halfway, blinkWithoutDepth, halfway, open] + headMotion)
         combined.interval = 0.04
+        combined.even = true
         prompts.seen = []
         blinkDeps.capture = { _, _ in combined }
         blinkDeps.snapshot = { DaemonPolicy(enrolled: [[1]], liveness: true, limits: eyeLimits) }

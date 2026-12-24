@@ -44,6 +44,23 @@ final class PreferenceSync: ObservableObject {
                                    scanOnLockInput: s.scanOnLockInput, notchText: HUDText.read(.standard))
     }
 
+    private func write(_ preferences: PortablePreferences) {
+        let s = Settings.shared
+        s.modal = preferences.modal
+        s.hud = preferences.hud
+        s.scanOnHover = preferences.scanOnHover
+        s.scanOnLockInput = preferences.scanOnLockInput
+        HUDText.restore(preferences.notchText, keys: Set(HUDText.keys), to: .standard)
+    }
+
+    /// Runs a profile switch. While syncing, the synced settings stay as they are: a profile holds older
+    /// values, and passing for an edit they would replace the newer ones on every Mac.
+    func keepingShared(syncing: Bool? = nil, _ change: () -> Void) {
+        let shared = syncing ?? enabled ? snapshot : nil
+        change()
+        if let shared, shared != snapshot { write(shared) }
+    }
+
     private func poll() {
         guard enabled, !busy else { return }
         busy = true
@@ -82,12 +99,7 @@ final class PreferenceSync: ObservableObject {
                     let current = self.snapshot
                     let applied = Self.merge(local: current, remote: preferences, previous: local, preferLocal: true)
                     if applied != current {
-                        let s = Settings.shared
-                        s.modal = applied.modal
-                        s.hud = applied.hud
-                        s.scanOnHover = applied.scanOnHover
-                        s.scanOnLockInput = applied.scanOnLockInput
-                        HUDText.restore(applied.notchText, keys: Set(HUDText.keys), to: .standard)
+                        self.write(applied)
                         self.applied?()
                     }
                     self.status = String(format: L("sync.active"), "Mugshot/Preferences-v1.json")
@@ -140,7 +152,6 @@ final class PreferenceSync: ObservableObject {
                 if FileManager.default.fileExists(atPath: file.path) {
                     let values = try file.resourceValues(forKeys: [.ubiquitousItemHasUnresolvedConflictsKey, .ubiquitousItemDownloadingStatusKey,
                                                                       .isRegularFileKey, .fileSizeKey])
-                    if values.ubiquitousItemHasUnresolvedConflicts == true { throw CocoaError(.fileWriteFileExists) }
                     if let state = values.ubiquitousItemDownloadingStatus, state != .current {
                         try FileManager.default.startDownloadingUbiquitousItem(at: file)
                         throw CocoaError(.fileReadUnknown)
@@ -148,6 +159,12 @@ final class PreferenceSync: ObservableObject {
                     // Checked before reading: the folder is shared, and a link or a huge file is not ours.
                     guard values.isRegularFile == true, (values.fileSize ?? .max) <= 128 * 1024 else {
                         throw CocoaError(.fileReadCorruptFile)
+                    }
+                    // Two Macs wrote while offline. iCloud shows both the same current version: keep
+                    // it, or no Mac would ever sync again.
+                    if values.ubiquitousItemHasUnresolvedConflicts == true {
+                        for version in NSFileVersion.unresolvedConflictVersionsOfItem(at: file) ?? [] { version.isResolved = true }
+                        try NSFileVersion.removeOtherVersionsOfItem(at: file)
                     }
                     let data = try Data(contentsOf: file)
                     guard data.count <= 128 * 1024 else { throw CocoaError(.fileReadCorruptFile) }

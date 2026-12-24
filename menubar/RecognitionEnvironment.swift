@@ -115,7 +115,7 @@ final class RecognitionEnvironment: NSObject, ObservableObject, CLLocationManage
 
     @MainActor private func applySettings(_ preset: SyncOptions) {
         waitingForSeal = true
-        preset.apply(sameDevice: true)
+        PreferenceSync.shared.keepingShared { preset.apply(sameDevice: true) }
         let helper = HelperManager.shared
         helper.refreshSealState()
         waitingForSeal = helper.sealNeedsAttention
@@ -166,8 +166,10 @@ final class RecognitionEnvironment: NSObject, ObservableObject, CLLocationManage
             if let data = UserDefaults.standard.data(forKey: profilesKey) {
                 if let stored = try? JSONDecoder().decode(RecognitionProfiles.self, from: data), stored.isValid {
                     configuration = stored
+                } else {
+                    // Recognition remains disabled. The next edit replaces what could not be read: keep it.
+                    UserDefaults.standard.set(data, forKey: profilesKey + ".unreadable")
                 }
-                // Corrupt data stays untouched and recognition remains disabled.
             } else if UserDefaults.standard.object(forKey: profilesKey) == nil,
                       !UserDefaults.standard.bool(forKey: profilesKey + ".initialized") {
                 let legacy: RecognitionRules
@@ -427,6 +429,7 @@ struct RecognitionOptions: View {
     @State private var presetStatus = ""
     @State private var restoring = false
     @State private var macInput = ""
+    @State private var removing = false
 
     private func setAutomatic(_ enabled: Bool) {
         guard !restoring else { return }
@@ -534,8 +537,11 @@ struct RecognitionOptions: View {
             }
             HStack {
                 Button(L("ui.mugshot-add-profile")) { monitor.addProfile() }
-                Button(L("ui.mugshot-remove-profile"), role: .destructive) { monitor.removeProfile() }
+                Button(L("ui.mugshot-remove-profile"), role: .destructive) { removing = true }
                     .disabled(monitor.configuration.activeIndex == nil)
+                    .confirmationDialog(monitor.profileName, isPresented: $removing) {
+                        Button(L("ui.mugshot-remove-profile"), role: .destructive) { monitor.removeProfile() }
+                    }
             }.disabled(monitor.automatic)
         } header: {
             Label(L("ui.mugshot-profiles"), systemImage: "person.crop.rectangle.stack")

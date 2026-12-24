@@ -596,7 +596,7 @@ struct SyncOptions: Codable, Equatable {
 
     var valid: Bool {
         (3...15).contains(timeout) && (2.5...8).contains(faceWait) && (4.5...6).contains(lockWait)
-            && (0.30...0.50).contains(threshold) && (0...10).contains(dialogGrace)
+            && (0.30...0.90).contains(threshold) && (0...10).contains(dialogGrace)
             && (0...10).contains(keychainGrace) && (dock || menu)
             && (menuIcon.map { ["default", "face", "shield", "camera"].contains($0) } ?? true)
             && ["together", "face-first", "off"].contains(dialog)

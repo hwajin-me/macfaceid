@@ -214,6 +214,13 @@ struct PolicyTests {
         typing.notchText?[message] = "Still typing"
         let inFlight = PreferenceSync.merge(local: typing, remote: combined, previous: initial, preferLocal: true)
         precondition(inFlight.notchText?[message] == "Still typing" && inFlight.notchText?[title] == nil)
+        // A profile switch while syncing must not pass older values for an edit.
+        let live = Settings.shared
+        PreferenceSync.shared.keepingShared(syncing: true) { live.hud = false; live.scanOnHover = true }
+        precondition(live.hud && !live.scanOnHover)
+        PreferenceSync.shared.keepingShared(syncing: false) { live.hud = false }
+        precondition(!live.hud)
+        live.hud = true
         let suite = "MugshotTests." + UUID().uuidString
         let isolated = UserDefaults(suiteName: suite)!
         defer { isolated.removePersistentDomain(forName: suite) }

@@ -15,6 +15,7 @@ All notable changes to this project are documented here. The format is based on
 - Smart-card PIN panels, preference sync through iCloud Drive and paired-Mac approval are more reliable.
 - A pause after failed attempts, or a head turn asked for, now also applies to a request that was waiting for the camera.
 - The sealed settings file can be read only by the system and by accounts enrolled on this Mac.
+- While preferences sync through iCloud Drive, switching profiles no longer replaces newer synced settings on your other Macs, and two Macs that changed them offline sync again. Removing a profile asks first.
 
 ## [2.0.7] - 2026-12-24
 

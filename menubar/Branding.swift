@@ -302,6 +302,7 @@ final class Settings: ObservableObject {
     }
     @Published var cameraIndex: Int { didSet { d.set(cameraIndex, forKey: "faceid.camera") } }
 
+    private static func grace(_ seconds: Double) -> Double { seconds.isFinite ? min(10, max(0, seconds)) : 0 }
     private static func keychainWait(_ seconds: Double) -> Int {
         seconds.isFinite ? Int(min(max(seconds, 0), Double(SealLimits.keychainRange.upperBound))) : 0
     }
@@ -312,7 +313,8 @@ final class Settings: ObservableObject {
         lockWait = lock.isFinite ? min(6, max(4.5, lock)) : 6
         let savedTimeout = d.object(forKey: "faceid.timeout") as? Double ?? 8
         timeout = savedTimeout.isFinite ? min(15, max(3, savedTimeout)) : 8
-        threshold = d.object(forKey: "faceid.threshold") as? Double ?? 0.36
+        let bar = d.object(forKey: "faceid.threshold") as? Double ?? 0.36
+        threshold = bar.isFinite ? min(0.9, max(0.30, bar)) : 0.36
         modal = d.object(forKey: "faceid.modal") as? Bool ?? true
         gaze = d.bool(forKey: "faceid.gaze")
         adaptive = d.object(forKey: "faceid.adaptive") as? Bool ?? true
@@ -324,10 +326,10 @@ final class Settings: ObservableObject {
         dialogMode = Self.dialogModeStored
         sudoMode = d.string(forKey: "faceid.sudoMode") ?? "together"
         dialogKeychain = d.object(forKey: "faceid.dialogKeychain") as? Bool ?? true
-        dialogGrace = d.object(forKey: "faceid.dialogGrace") as? Double ?? 0
+        dialogGrace = Self.grace(d.double(forKey: "faceid.dialogGrace"))
         autofillSystem = d.object(forKey: "faceid.autofillSystem") as? Bool ?? true
         dialogConfirm = d.bool(forKey: "faceid.dialogConfirm")
-        keychainGrace = d.object(forKey: "faceid.keychainGrace") as? Double ?? 0
+        keychainGrace = Self.grace(d.double(forKey: "faceid.keychainGrace"))
         scanOnLidOpen = d.object(forKey: "faceid.scanOnLidOpen") as? Bool ?? true
         var wanted = SealLimits(d.dictionary(forKey: "faceid.limits")) ?? SealLimits()
         // Never from the preferences, which any program can write: only what was confirmed.
