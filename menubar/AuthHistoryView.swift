@@ -20,6 +20,8 @@ struct AuthHistoryView: View {
     @State private var image: NSImage?
     @State private var loading = false
     @State private var removing = false
+    @State private var deleting: Row?
+    @State private var failed = false
 
     private var shown: [Row] {
         rows.filter { row in
@@ -27,7 +29,7 @@ struct AuthHistoryView: View {
                 && (outcome == .all || (outcome == .ok) == (row.scan.outcome == "ok"))
         }
     }
-    private var current: Row? { rows.first { $0.id == selected } }
+    private var current: Row? { shown.first { $0.id == selected } }
     private var others: [(UUID, HistoryIndex)] {
         copies.compactMap { mac, copy in if case .ready(let index) = copy { return (mac, index) } else { return nil } }
             .sorted { $0.1.name < $1.1.name }
@@ -37,22 +39,20 @@ struct AuthHistoryView: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 12) {
-                Picker(L("history.mac"), selection: $source) {
-                    Text(L("history.all-macs")).tag("")
-                    Text(L("history.this-mac")).tag("local")
-                    ForEach(others, id: \.0) { Text(verbatim: $0.1.name).tag($0.0.uuidString) }
-                }.fixedSize()
-                Picker(L("history.outcome"), selection: $outcome) {
-                    ForEach(Outcome.allCases, id: \.self) { Text(L("history.outcome." + $0.rawValue)).tag($0) }
-                }.pickerStyle(.segmented).labelsHidden().fixedSize()
-                Spacer()
+                // Long names and languages: one below the other rather than cut off.
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 12) { macPicker.fixedSize(); outcomePicker.fixedSize() }
+                    VStack(alignment: .leading, spacing: 8) { macPicker; outcomePicker }
+                }
+                Spacer(minLength: 0)
                 if loading { ProgressView().controlSize(.small) }
-                Button(L("diag.refresh")) { load() }.disabled(loading)
+                Button(L("history.refresh")) { load() }.disabled(loading).keyboardShortcut("r")
             }.padding(12)
             Divider()
             HStack(spacing: 0) {
                 List(shown, selection: $selected) { row in line(row).tag(row.id) }
                     .frame(minWidth: 340)
+                    .onDeleteCommand { if let row = current, row.mac == nil, row.scan.id != nil, !loading { deleting = row } }
                     .overlay { if shown.isEmpty && !loading { Text(L("face.history.none")).foregroundStyle(.secondary) } }
                 Divider()
                 detail.frame(width: 300)
@@ -67,19 +67,40 @@ struct AuthHistoryView: View {
             }
             Divider()
             HStack {
+                if failed { Text(L("history.delete.failed")).foregroundStyle(mugshotWarning) }
                 Text(String(format: L("history.count"), shown.count)).foregroundStyle(.secondary).monospacedDigit()
                 Spacer()
                 Button(L("ui.done")) { dismiss() }.keyboardShortcut(.defaultAction)
             }.padding(12)
         }
-        .frame(width: 720, height: 560)
+        .frame(minWidth: 680, idealWidth: 720, maxWidth: .infinity, minHeight: 460, idealHeight: 560, maxHeight: .infinity)
+        .quitsWhileOpen()
         .onAppear(perform: load)
         .onChange(of: selected) { _, _ in show() }
+        .onChange(of: source) { _, _ in unselectHidden() }
+        .onChange(of: outcome) { _, _ in unselectHidden() }
+        .confirmationDialog(L("history.delete.confirm"), isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
+                            titleVisibility: .visible, presenting: deleting) { row in
+            Button(L("history.delete"), role: .destructive) { delete(row) }
+        }
         .confirmationDialog(L("history.forget-mac.confirm"), isPresented: $removing, titleVisibility: .visible) {
             Button(L("history.forget-mac"), role: .destructive) {
                 if let mac = UUID(uuidString: source) { source = ""; sync.forget(mac, load) }
             }
         }
+    }
+
+    private var macPicker: some View {
+        Picker(L("history.mac"), selection: $source) {
+            Text(L("history.all-macs")).tag("")
+            Text(L("history.this-mac")).tag("local")
+            ForEach(others, id: \.0) { Text(verbatim: $0.1.name).tag($0.0.uuidString) }
+        }
+    }
+    private var outcomePicker: some View {
+        Picker(L("history.outcome"), selection: $outcome) {
+            ForEach(Outcome.allCases, id: \.self) { Text(L("history.outcome." + $0.rawValue)).tag($0) }
+        }.pickerStyle(.segmented).labelsHidden()
     }
 
     private func line(_ row: Row) -> some View {
@@ -98,9 +119,10 @@ struct AuthHistoryView: View {
     @ViewBuilder private var detail: some View {
         if let row = current {
             ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
+                VStack(alignment: .leading, spacing: 10) {
                     if let image {
                         Image(nsImage: image).resizable().scaledToFit().clipShape(RoundedRectangle(cornerRadius: 10))
+                            .frame(maxWidth: .infinity, maxHeight: 200)   // the buttons below stay in view
                             .accessibilityLabel(L("history.picture"))
                     } else {
                         RoundedRectangle(cornerRadius: 10).fill(.quaternary.opacity(0.5)).frame(height: 160)
@@ -119,7 +141,7 @@ struct AuthHistoryView: View {
                             if let url = pictures[row.id] {
                                 Button(L("history.reveal")) { NSWorkspace.shared.activateFileViewerSelecting([url]) }
                             }
-                            Button(L("history.delete"), role: .destructive) { delete(row) }.disabled(loading)
+                            Button(L("history.delete"), role: .destructive) { deleting = row }.disabled(loading)
                         }
                     }
                 }.padding(14)
@@ -162,6 +184,10 @@ struct AuthHistoryView: View {
             }
         }
     }
+    /// What a filter hides is not shown, or deleted, next to the list.
+    private func unselectHidden() {
+        if current == nil { selected = nil }
+    }
     private func show() {
         image = nil
         guard let row = current, let id = row.scan.id else { return }
@@ -177,12 +203,14 @@ struct AuthHistoryView: View {
     private func delete(_ row: Row) {
         guard let id = row.scan.id else { return }
         loading = true
+        failed = false
         let env = Settings.shared.env
         DispatchQueue.global(qos: .userInitiated).async {
-            _ = Run.faceid(["face-data", "forget-scan", id], env: env)
+            let result = Run.faceid(["face-data", "forget-scan", id], env: env)
             DispatchQueue.main.async {
                 loading = false
-                selected = nil
+                failed = result.code != 0
+                if !failed { selected = nil }
                 load()
                 sync.poll()
             }
@@ -196,6 +224,7 @@ struct HistoryPassphraseSheet: View {
     @State private var passphrase = ""
     @State private var again = ""
     @State private var failed = false
+    @State private var busy = false
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Label(L("history.sync.title"), systemImage: "icloud").font(.headline)
@@ -205,12 +234,26 @@ struct HistoryPassphraseSheet: View {
             if failed { Text(L("history.sync.failed")).font(.callout).foregroundStyle(mugshotWarning) }
             HStack {
                 Spacer()
-                Button(L("ui.cancel-action"), role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
+                Button(L("ui.cancel-action"), role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction).disabled(busy)
                 Button(L("history.sync.start")) {
-                    HistorySync.shared.enable(passphrase) { saved in if saved { dismiss() } else { failed = true } }
+                    busy = true
+                    failed = false
+                    HistorySync.shared.enable(passphrase) { saved in busy = false; if saved { dismiss() } else { failed = true } }
                 }
-                .keyboardShortcut(.defaultAction).disabled(passphrase.count < 12 || passphrase != again)
+                .keyboardShortcut(.defaultAction).disabled(busy || passphrase.count < 12 || passphrase != again)
             }
-        }.padding(20).frame(width: 420)
+        }.padding(20).frame(width: 420).interactiveDismissDisabled(busy).quitsWhileOpen()
     }
+}
+
+/// Browsing or typing in a sheet is no reason to refuse to quit; setup and enrollment stay one.
+private struct QuitsWhileOpen: NSViewRepresentable {
+    final class Probe: NSView {
+        override func viewDidMoveToWindow() { window?.preventsApplicationTerminationWhenModal = false }
+    }
+    func makeNSView(context: Context) -> Probe { Probe() }
+    func updateNSView(_ view: Probe, context: Context) {}
+}
+extension View {
+    func quitsWhileOpen() -> some View { background(QuitsWhileOpen().accessibilityHidden(true)) }
 }

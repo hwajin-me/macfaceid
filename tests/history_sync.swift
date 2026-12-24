@@ -112,6 +112,13 @@ enum Run { static func faceidCmd(_ arguments: [String]) -> (String, [String]) { 
         let gone = photos.mapValues { _ in base.appendingPathComponent("nothing") }
         check(try !publish(gone, batch: 1), "unreadable pictures are not tried again at once")
         check(LocalHistory.scans(in: local, days: 1, now: Date().addingTimeInterval(2 * 86400)).isEmpty, "expired scans are not shared")
+        // A picture that cannot be deleted is not "up to date".
+        _ = try HistoryCloud.publish(index, photos: photos, root: root, mac: a, key: key, writeIndex: true)
+        try fm.setAttributes([.posixPermissions: 0o500], ofItemAtPath: folder.path)
+        check((try? HistoryCloud.publish(index, photos: [:], root: root, mac: a, key: key, writeIndex: false)) == nil, "pictures left are an error")
+        try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)
+        _ = try HistoryCloud.publish(index, photos: [:], root: root, mac: a, key: key, writeIndex: false)
+        check(try !fm.contentsOfDirectory(atPath: folder.path).contains { $0.hasSuffix(".photo") }, "and go the next time")
         print("OK: history sync")
     }
 }

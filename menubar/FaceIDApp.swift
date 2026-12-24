@@ -555,7 +555,8 @@ extension AppController: SPUUpdaterDelegate {
         } else if HelperManager.shared.sealNeedsAttention {
             m.addItem(item(HelperManager.shared.sealMessage, #selector(openSettings), "", "exclamationmark.triangle.fill"))
         }
-        m.addItem(item(L("menu.open"), #selector(openSettings), ",", "gearshape"))
+        // Icons only where they say something: a warning, or what starts the camera.
+        m.addItem(item(L("menu.open"), #selector(openSettings), ","))
         if enrolled {
             m.addItem(item(L("menu.test"), #selector(testRecognition), "", "faceid"))
             m.addItem(item(L("set.face.append"), #selector(addAppearance), "",
@@ -572,7 +573,7 @@ extension AppController: SPUUpdaterDelegate {
 
         m.addItem(.separator())
 
-        let login = item(L("menu.login"), #selector(toggleLogin), "", "power")
+        let login = item(L("menu.login"), #selector(toggleLogin))
         login.state = loginEnabled ? .on : .off
         m.addItem(login)
 
@@ -582,12 +583,11 @@ extension AppController: SPUUpdaterDelegate {
                                  action: #selector(SPUStandardUpdaterController.checkForUpdates(_:)),
                                  keyEquivalent: "")
             upd.target = updater
-            upd.image = menuSymbol("arrow.triangle.2.circlepath")
             m.addItem(upd)
         }
 
         m.addItem(.separator())
-        m.addItem(item(L("menu.quit"), #selector(quit), "q", "xmark.circle"))
+        m.addItem(item(L("menu.quit"), #selector(quit), "q"))
     }
 
     private func menuSymbol(_ name: String) -> NSImage? {

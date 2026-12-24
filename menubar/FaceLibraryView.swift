@@ -62,9 +62,9 @@ struct FaceLibraryView: View {
             }
             if automatic.enabled {
                 HStack {
-                    Label("Auto-sync · including while locked", systemImage: "icloud")
+                    Label(L("library.auto.on"), systemImage: "icloud")
                     Spacer()
-                    Button("Stop auto-sync") { automatic.stop() }
+                    Button(L("library.auto.stop")) { automatic.stop() }
                 }
             }
             if !automatic.status.isEmpty { Text(automatic.status).font(.caption).foregroundStyle(.secondary) }
@@ -80,16 +80,21 @@ struct FaceLibraryView: View {
                 Button(L(action.rawValue), role: .destructive) { execute(action) }
             }
         } message: { Text(pending.map { L("ui.confirm." + $0.id) } ?? "") }
-        .alert("Confirm profile sync", isPresented: Binding(get: { profileAction != nil },
+        .alert(L("library.confirm"), isPresented: Binding(get: { profileAction != nil },
             set: { if !$0 { profileAction = nil } }), presenting: profileAction) { action in
                 Button(L("ui.cancel-action"), role: .cancel) {}
-                Button("Continue", role: .destructive) { performProfileAction(action) }
+                switch action {
+                case .settings: Button(L("library.do.settings")) { performProfileAction(action) }
+                case .upload: Button(L("library.do.upload"), role: .destructive) { performProfileAction(action) }
+                case .remove: Button(L("library.do.remove"), role: .destructive) { performProfileAction(action) }
+                case .faces: Button(L("library.do.faces"), role: .destructive) { performProfileAction(action) }
+                }
             } message: { action in
                 switch action {
-                case .upload: Text("Replace the encrypted iCloud copy for this Mac and profile, including all saved faces and images?")
-                case .settings: Text("Add this profile without activating it? Review it in Access Conditions before applying settings.")
-                case .remove: Text("Delete this encrypted Mac profile and its saved faces from iCloud? Local enrollments are unchanged.")
-                case .faces: Text("Replace every local face and saved image with the selected profile’s library?")
+                case .upload: Text(L("library.ask.upload"))
+                case .settings: Text(L("library.ask.settings"))
+                case .remove: Text(L("library.ask.remove"))
+                case .faces: Text(L("library.ask.faces"))
                 }
             }
         .onDisappear(perform: lock)
@@ -110,13 +115,13 @@ struct FaceLibraryView: View {
                 Stepper(String(format: L("ui.sample-count"), selected + 1, count), value: $selected, in: 0...(count - 1))
                     .fixedSize()
             }
-            Text("Photo and embedding · \(item.id)")
+            Text(String(format: L("library.photo"), item.id))
                 .font(.caption.monospaced()).textSelection(.enabled)
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 115))], spacing: 12) {
                 if let face = item.face { EyeLandmarks(data: face).id(item.id) }
                 tile(L("ui.eye-region"), item.eyes)
                 tile(L("ui.model-input"), item.aligned)
-                tile(item.light.map { String(format: L("ui.lighting"), $0) } ?? "Lighting · unavailable", item.lighting)
+                tile(item.light.map { String(format: L("ui.lighting"), $0) } ?? L("library.no-light"), item.lighting)
                 tile(L("ui.relative-motion"), item.motion)
             }
             if item.face == nil {
@@ -124,7 +129,7 @@ struct FaceLibraryView: View {
             }
             Text(L("ui.motion-compares-aligned-enrollment-frames-the-rgb-camera-does-not-measure-depth"))
                 .font(.caption).foregroundStyle(.secondary)
-            Text("Pose · \(item.directionLabel)   Scene brightness · \(item.sceneLight.map(String.init) ?? "—") / 255")
+            Text(String(format: L("library.pose"), item.directionLabel, item.sceneLight.map(String.init) ?? "—"))
                 .font(.caption.monospacedDigit())
             EmbeddingPlot(vector: item.vector)
             DisclosureGroup(String(format: L("ui.vector-count"), item.vector.count), isExpanded: $showingValues) {
@@ -152,12 +157,12 @@ struct FaceLibraryView: View {
         let normal = lights.filter { (60...180).contains($0) }.count
         let bright = lights.filter { $0 > 180 }.count
         return VStack(alignment: .leading, spacing: 4) {
-            Text("Enrollment coverage").font(.caption.bold())
-            Text("Lighting · dark \(dark) / normal \(normal) / bright \(bright) · unknown \(samples.count - lights.count)")
-            Text("Lighting coverage · \(dark > 0 && normal > 0 && bright > 0 ? "all three ranges represented" : "incomplete")")
-            Text("Pose · \(Set(samples.compactMap(\.sector).filter { (0...8).contains($0) }).count) / 9 directions")
-            Text("Scene brightness · \(Set(samples.compactMap(\.sceneLight).filter { (0...255).contains($0) }.map { $0 < 60 ? 0 : $0 > 180 ? 2 : 1 }).count) / 3 ranges")
-            Text("Counts describe saved samples, not recognition accuracy. Lighting is mean model-input brightness (0–255).")
+            Text(L("library.coverage")).font(.caption.bold())
+            Text(String(format: L("library.lights"), dark, normal, bright, samples.count - lights.count))
+            Text(L(dark > 0 && normal > 0 && bright > 0 ? "library.lights.all" : "library.lights.some"))
+            Text(String(format: L("library.poses"), Set(samples.compactMap(\.sector).filter { (0...8).contains($0) }).count))
+            Text(String(format: L("library.scenes"), Set(samples.compactMap(\.sceneLight).filter { (0...255).contains($0) }.map { $0 < 60 ? 0 : $0 > 180 ? 2 : 1 }).count))
+            Text(L("library.counts"))
         }
         .font(.caption).foregroundStyle(.secondary)
     }
@@ -200,42 +205,42 @@ struct FaceLibraryView: View {
 
     @ViewBuilder private func profileCloud(_ local: FaceArchive) -> some View {
         Divider()
-        Label("Encrypted Mac profiles", systemImage: "desktopcomputer").font(.headline)
-        Text("Save the active profile’s settings, access conditions and entire face library to iCloud Drive. Passwords, grants and paired keys stay local. Restore requires confirmation.")
+        Label(L("library.profiles"), systemImage: "desktopcomputer").font(.headline)
+        Text(L("library.profiles.desc"))
             .font(.caption).foregroundStyle(.secondary)
-        TextField("Name this Mac", text: $deviceLabel)
+        TextField(L("library.name"), text: $deviceLabel)
         HStack {
-            Button("Refresh profiles") { exchangeProfiles(local, upload: false) }
-            Button("Save profile and faces…") { requestProfileAction(.upload) }
+            Button(L("library.refresh")) { exchangeProfiles(local, upload: false) }
+            Button(L("library.save")) { requestProfileAction(.upload) }
                 .disabled(copies == nil || deviceLabel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
                           monitor.configuration.activeIndex == nil)
         }.disabled(password.count < 12 || busy)
         if !automatic.enabled, let active = monitor.configuration.selectedID,
            let saved = copies?.first(where: { $0.device == deviceID && $0.active == active }) {
-            Button("Enable auto-sync for this profile") {
+            Button(L("library.auto.enable")) {
                 automatic.enable(saved, password: password)
             }
-            Text("Saves the sync passphrase in this Mac’s Keychain. While Mugshot runs, this profile and all face images and vectors sync every minute, even with Face Library locked. Remote imports still require authentication.")
+            Text(L("library.auto.desc"))
                 .font(.caption).foregroundStyle(.secondary)
         }
         if let copies, !copies.isEmpty {
-            Picker("Mac and profile", selection: $selectedCopy) {
+            Picker(L("library.pick"), selection: $selectedCopy) {
                 ForEach(copies) { copy in
                     Text(copy.label + " · " + String(copy.device.uuidString.prefix(6))).tag(copy.id)
                 }
             }
             if let copy = cloudSelection {
-                Text("\(copy.saved.formatted()) · \(copy.samples.count) faces · threshold \(copy.options.threshold, specifier: "%.2f")")
+                Text(String(format: L("library.copy"), copy.saved.formatted(), copy.samples.count, Double(copy.options.threshold)))
                     .font(.caption).foregroundStyle(.secondary)
-                Text("sudo · \(copy.options.sudo)   Dialogs · \(copy.options.dialog)   Save images · \(copy.options.analysis ? "On" : "Off")")
+                Text(String(format: L("library.options"), "\(copy.options.sudo)", "\(copy.options.dialog)", L(copy.options.analysis ? "library.on" : "library.off")))
                     .font(.caption)
                 HStack {
-                    Button("Import settings…") { requestProfileAction(.settings) }
-                    Button("Delete copy…", role: .destructive) { requestProfileAction(.remove) }
-                    Button("Replace faces…") { requestProfileAction(.faces) }.disabled(copy.samples.isEmpty)
+                    Button(L("library.import")) { requestProfileAction(.settings) }
+                    Button(L("library.delete"), role: .destructive) { requestProfileAction(.remove) }
+                    Button(L("library.replace")) { requestProfileAction(.faces) }.disabled(copy.samples.isEmpty)
                 }
             }
-        } else if copies != nil { Text("No saved profiles").font(.caption) }
+        } else if copies != nil { Text(L("library.none")).font(.caption) }
     }
 
     private func exchangeProfiles(_ local: FaceArchive, upload: Bool, removing: String? = nil) {
@@ -283,7 +288,7 @@ struct FaceLibraryView: View {
                 if upload || result?.contains(where: { $0.id == selectedCopy }) != true {
                     selectedCopy = result?.last?.id ?? ""
                 }
-                message = removing != nil ? "Cloud copy deleted" : upload ? "Encrypted profile saved" : "Profiles refreshed"
+                message = removing != nil ? L("library.deleted") : upload ? L("library.saved") : L("library.refreshed")
             } catch {
                 if session == ticket { copies = nil; message = L("ui.sync-paused-check-the-passphrase-and-icloud-copy") }
             }
@@ -301,7 +306,7 @@ struct FaceLibraryView: View {
             guard session == ticket else { return }
             confirmingImport = true
             let granted = try? await LAContext().evaluatePolicy(.deviceOwnerAuthentication,
-                localizedReason: "Confirm the selected Mugshot profile sync operation")
+                localizedReason: L("library.reason"))
             guard session == ticket else { return }
             confirmingImport = false; busy = false
             guard granted == true, NSApp.isActive, archive?.revision == local.revision else { lock(); return }
@@ -339,7 +344,7 @@ struct FaceLibraryView: View {
                 updated.profiles.append(profile)
                 guard updated.isValid else { return }
                 monitor.configuration = updated
-                message = "Imported. Select the profile in Access Conditions and apply its saved settings."
+                message = L("library.imported")
             }
         }
     }
@@ -426,7 +431,7 @@ private struct EmbeddingPlot: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text("Embedding components · same sample").font(.caption)
+            Text(L("library.components")).font(.caption)
             Canvas { context, size in
                 guard vector.count > 1 else { return }
                 let peak = vector.reduce(Float(0)) { $1.isFinite ? max($0, abs($1)) : $0 }
@@ -448,8 +453,8 @@ private struct EmbeddingPlot: View {
                 context.stroke(path, with: .color(.accentColor), lineWidth: 1)
             }
             .frame(height: 52)
-            .accessibilityLabel("Embedding plot, \(vector.count) components, scaled to this sample's largest magnitude")
-            Text("Component index → · zero centered · per-sample scale · not pose or similarity")
+            .accessibilityLabel(String(format: L("library.plot"), vector.count))
+            Text(L("library.axis"))
                 .font(.caption2).foregroundStyle(.secondary)
         }
     }
@@ -765,9 +770,9 @@ final class ProfileAutoSync: ObservableObject {
         do {
             try ProfileSyncCredential.store(password)
             remember(copy)
-            status = "Auto-sync enabled"
+            status = L("library.auto.enabled")
             tick()
-        } catch { status = "Keychain unavailable. Auto-sync is off." }
+        } catch { status = L("library.auto.keychain") }
     }
 
     fileprivate func manualWrite(_ copies: [MacProfileCopy], target: String) {
@@ -792,7 +797,7 @@ final class ProfileAutoSync: ObservableObject {
         selection = nil
         enabled = false
         UserDefaults.standard.removeObject(forKey: Self.preference)
-        status = ProfileSyncCredential.remove() ? "" : "Sync stopped. Keychain removal failed."
+        status = ProfileSyncCredential.remove() ? "" : L("library.auto.stop-failed")
     }
 
     func tick() {
@@ -800,7 +805,7 @@ final class ProfileAutoSync: ObservableObject {
         let settings = RecognitionEnvironment.shared.configuration
         guard settings.isValid, let index = settings.activeIndex, settings.profiles[index].id == selected.profile,
               UserDefaults.standard.string(forKey: "faceid.syncDeviceID") == selected.device.uuidString else {
-            status = "Auto-sync paused · another profile is selected"
+            status = L("library.auto.other")
             return
         }
         var profile = settings.profiles[index]
@@ -852,11 +857,11 @@ final class ProfileAutoSync: ObservableObject {
                 guard token == generation else { return }
                 previous = result.0
                 if let copy = result.1 { remember(copy) }
-                status = "Auto-sync · " + Date().formatted(date: .omitted, time: .shortened)
+                status = L("library.auto.at") + " · " + Date().formatted(date: .omitted, time: .shortened)
             } catch {
                 guard token == generation else { return }
                 previous = nil
-                status = "Sync paused · check iCloud, Keychain or refresh the saved copy"
+                status = L("library.auto.paused")
             }
         }
     }

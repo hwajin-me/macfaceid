@@ -684,7 +684,7 @@ struct RecognitionOptions: View {
                 }
                 ForEach(monitor.devices.keys.sorted(), id: \.self) { address in
                     if !monitor.rules.phones.contains(address) {
-                        Button("Add \(monitor.devices[address] ?? address)") {
+                        Button(String(format: L("library.add-phone"), monitor.devices[address] ?? address)) {
                             monitor.rules.phones.append(address)
                         }
                     }

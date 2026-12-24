@@ -7314,7 +7314,7 @@
     },
     "history.sync.again": {
       "en": "Repeat passphrase",
-      "ko": "암호 다시 입력"
+      "ko": "암호문 다시 입력"
     },
     "history.sync.start": {
       "en": "Start Syncing",
@@ -7363,6 +7363,226 @@
     "history.locked": {
       "en": "Another Mac uses a different passphrase. Its history cannot be read.",
       "ko": "다른 Mac이 다른 암호를 사용해 기록을 읽을 수 없습니다."
+    },
+    "library.auto.on": {
+      "en": "Auto-sync · including while locked",
+      "ko": "자동 동기화 · 잠금 중에도 포함"
+    },
+    "library.auto.stop": {
+      "en": "Stop auto-sync",
+      "ko": "자동 동기화 중지"
+    },
+    "library.confirm": {
+      "en": "Confirm profile sync",
+      "ko": "프로필 동기화 확인"
+    },
+    "library.do.settings": {
+      "en": "Add Profile",
+      "ko": "프로필 추가"
+    },
+    "library.do.upload": {
+      "en": "Replace Copy",
+      "ko": "사본 대치"
+    },
+    "library.do.remove": {
+      "en": "Delete Copy",
+      "ko": "사본 삭제"
+    },
+    "library.do.faces": {
+      "en": "Replace Faces",
+      "ko": "얼굴 대치"
+    },
+    "library.ask.upload": {
+      "en": "Replace the encrypted iCloud copy for this Mac and profile, including all saved faces and images?",
+      "ko": "이 Mac과 프로필의 암호화된 iCloud 사본을 저장된 얼굴과 이미지까지 모두 대치하시겠습니까?"
+    },
+    "library.ask.settings": {
+      "en": "Add this profile without activating it? Review it in Access Conditions before applying settings.",
+      "ko": "이 프로필을 활성화하지 않고 추가하시겠습니까? 설정을 적용하기 전에 접근 조건에서 확인하세요."
+    },
+    "library.ask.remove": {
+      "en": "Delete this encrypted Mac profile and its saved faces from iCloud? Local enrollments are unchanged.",
+      "ko": "암호화된 Mac 프로필과 저장된 얼굴을 iCloud에서 삭제하시겠습니까? 이 Mac의 등록 정보는 바뀌지 않습니다."
+    },
+    "library.ask.faces": {
+      "en": "Replace every local face and saved image with the selected profile’s library?",
+      "ko": "이 Mac의 모든 얼굴과 저장된 이미지를 선택한 프로필의 보관함으로 대치하시겠습니까?"
+    },
+    "library.photo": {
+      "en": "Photo and embedding · %@",
+      "ko": "사진과 임베딩 · %@"
+    },
+    "library.no-light": {
+      "en": "Lighting · unavailable",
+      "ko": "조명 · 알 수 없음"
+    },
+    "library.pose": {
+      "en": "Pose · %1$@   Scene brightness · %2$@ / 255",
+      "ko": "방향 · %1$@   장면 밝기 · %2$@ / 255"
+    },
+    "library.coverage": {
+      "en": "Enrollment coverage",
+      "ko": "등록 범위"
+    },
+    "library.lights": {
+      "en": "Lighting · dark %1$d / normal %2$d / bright %3$d · unknown %4$d",
+      "ko": "조명 · 어두움 %1$d / 보통 %2$d / 밝음 %3$d · 알 수 없음 %4$d"
+    },
+    "library.lights.all": {
+      "en": "Lighting coverage · all three ranges represented",
+      "ko": "조명 범위 · 세 구간 모두 있음"
+    },
+    "library.lights.some": {
+      "en": "Lighting coverage · incomplete",
+      "ko": "조명 범위 · 부족함"
+    },
+    "library.poses": {
+      "en": "Pose · %d / 9 directions",
+      "ko": "방향 · %d / 9"
+    },
+    "library.scenes": {
+      "en": "Scene brightness · %d / 3 ranges",
+      "ko": "장면 밝기 · %d / 3 구간"
+    },
+    "library.counts": {
+      "en": "Counts describe saved samples, not recognition accuracy. Lighting is mean model-input brightness (0–255).",
+      "ko": "숫자는 저장된 샘플 수이며 인식 정확도가 아닙니다. 조명은 모델 입력의 평균 밝기(0–255)입니다."
+    },
+    "library.profiles": {
+      "en": "Encrypted Mac profiles",
+      "ko": "암호화된 Mac 프로필"
+    },
+    "library.profiles.desc": {
+      "en": "Save the active profile’s settings, access conditions and entire face library to iCloud Drive. Passwords, grants and paired keys stay local. Restore requires confirmation.",
+      "ko": "활성 프로필의 설정, 접근 조건, 얼굴 보관함 전체를 iCloud Drive에 저장합니다. 암호, 권한, 페어링 키는 이 Mac에만 남습니다. 복원하려면 확인이 필요합니다."
+    },
+    "library.name": {
+      "en": "Name this Mac",
+      "ko": "이 Mac의 이름"
+    },
+    "library.refresh": {
+      "en": "Refresh profiles",
+      "ko": "프로필 새로고침"
+    },
+    "library.save": {
+      "en": "Save profile and faces…",
+      "ko": "프로필과 얼굴 저장…"
+    },
+    "library.auto.enable": {
+      "en": "Enable auto-sync for this profile",
+      "ko": "이 프로필 자동 동기화 켜기"
+    },
+    "library.auto.desc": {
+      "en": "Saves the sync passphrase in this Mac’s Keychain. While Mugshot runs, this profile and all face images and vectors sync every minute, even with Face Library locked. Remote imports still require authentication.",
+      "ko": "동기화 암호문을 이 Mac의 키체인에 저장합니다. Mugshot이 실행 중이면 얼굴 보관함이 잠겨 있어도 이 프로필과 모든 얼굴 이미지 및 벡터를 1분마다 동기화합니다. 원격 가져오기에는 여전히 인증이 필요합니다."
+    },
+    "library.pick": {
+      "en": "Mac and profile",
+      "ko": "Mac 및 프로필"
+    },
+    "library.copy": {
+      "en": "%1$@ · %2$d faces · threshold %3$.2f",
+      "ko": "%1$@ · 얼굴 %2$d개 · 기준값 %3$.2f"
+    },
+    "library.options": {
+      "en": "sudo · %1$@   Dialogs · %2$@   Save images · %3$@",
+      "ko": "sudo · %1$@   대화상자 · %2$@   이미지 저장 · %3$@"
+    },
+    "library.on": {
+      "en": "On",
+      "ko": "켬"
+    },
+    "library.off": {
+      "en": "Off",
+      "ko": "끔"
+    },
+    "library.import": {
+      "en": "Import settings…",
+      "ko": "설정 가져오기…"
+    },
+    "library.delete": {
+      "en": "Delete copy…",
+      "ko": "사본 삭제…"
+    },
+    "library.replace": {
+      "en": "Replace faces…",
+      "ko": "얼굴 대치…"
+    },
+    "library.none": {
+      "en": "No saved profiles",
+      "ko": "저장된 프로필 없음"
+    },
+    "library.deleted": {
+      "en": "Cloud copy deleted",
+      "ko": "iCloud 사본을 삭제했습니다"
+    },
+    "library.saved": {
+      "en": "Encrypted profile saved",
+      "ko": "암호화된 프로필을 저장했습니다"
+    },
+    "library.refreshed": {
+      "en": "Profiles refreshed",
+      "ko": "프로필을 새로 고쳤습니다"
+    },
+    "library.reason": {
+      "en": "Confirm the selected Mugshot profile sync operation",
+      "ko": "선택한 Mugshot 프로필 동기화 작업을 확인합니다"
+    },
+    "library.imported": {
+      "en": "Imported. Select the profile in Access Conditions and apply its saved settings.",
+      "ko": "가져왔습니다. 접근 조건에서 프로필을 선택하고 저장된 설정을 적용하세요."
+    },
+    "library.components": {
+      "en": "Embedding components · same sample",
+      "ko": "임베딩 성분 · 같은 샘플"
+    },
+    "library.plot": {
+      "en": "Embedding plot, %d components, scaled to this sample’s largest magnitude",
+      "ko": "임베딩 그래프, 성분 %d개, 이 샘플의 최댓값 기준"
+    },
+    "library.axis": {
+      "en": "Component index → · zero centered · per-sample scale · not pose or similarity",
+      "ko": "성분 번호 → · 0 기준 · 샘플별 배율 · 방향이나 유사도가 아님"
+    },
+    "library.auto.enabled": {
+      "en": "Auto-sync enabled",
+      "ko": "자동 동기화를 켰습니다"
+    },
+    "library.auto.keychain": {
+      "en": "Keychain unavailable. Auto-sync is off.",
+      "ko": "키체인을 사용할 수 없어 자동 동기화가 꺼져 있습니다."
+    },
+    "library.auto.stop-failed": {
+      "en": "Sync stopped. Keychain removal failed.",
+      "ko": "동기화를 중지했지만 키체인 항목을 삭제하지 못했습니다."
+    },
+    "library.auto.other": {
+      "en": "Auto-sync paused · another profile is selected",
+      "ko": "자동 동기화 일시 정지 · 다른 프로필이 선택됨"
+    },
+    "library.auto.at": {
+      "en": "Auto-sync",
+      "ko": "자동 동기화"
+    },
+    "library.auto.paused": {
+      "en": "Sync paused · check iCloud, Keychain or refresh the saved copy",
+      "ko": "동기화 일시 정지 · iCloud, 키체인을 확인하거나 저장된 사본을 새로 고치세요"
+    },
+    "library.add-phone": {
+      "en": "Add %@",
+      "ko": "%@ 추가"
+    },
+    "history.refresh": {
+      "en": "Refresh",
+      "ko": "새로고침"
+    },
+    "history.delete.confirm": {
+      "en": "Delete this record and its picture? This cannot be undone.",
+      "ko": "이 기록과 사진을 삭제하시겠습니까? 되돌릴 수 없습니다."
+    },
+    "history.delete.failed": {
+      "en": "The record could not be deleted. Try again.",
+      "ko": "기록을 삭제하지 못했습니다. 다시 시도하세요."
     },
     "history.outdated": {
       "en": "iCloud holds an older copy of another Mac’s records than the one read before. It is not shown until that Mac writes a new one.",

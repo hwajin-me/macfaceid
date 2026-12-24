@@ -55,6 +55,7 @@ enum Uninstaller {
                 outcome.steps.append(L("uninstall.step.helper"))
                 outcome.steps.append(L("uninstall.step.login"))
                 if deleteData { outcome.steps.append(L("uninstall.step.data")) }
+                if historyLeft { outcome.steps.append(L("history.sync.left")) }
                 done(outcome)
             }
         }
@@ -137,11 +138,13 @@ enum Uninstaller {
     /// Tout ce qui appartient à l'utilisateur et que seule l'app signée peut retirer :
     /// élément Keychain (Data Protection), ouverture à la session, daemon privilégié.
     /// `deleteData` efface aussi visages, vecteurs adaptatifs, préférences et caches.
+    /// Copies in iCloud that could not be removed: said at the end, nothing is left here to try again.
+    private static var historyLeft = false
     @discardableResult
     static func removeUserState(deleteData: Bool) -> Bool {
         let helperCleared = HelperManager.shared.unregister()
         let keychainCleared = LoginPasswordStore.delete()
-        HistorySync.shared.uninstall(deleteData: deleteData)
+        historyLeft = !HistorySync.shared.uninstall(deleteData: deleteData)
         let peerCleared = PeerSigningKey.delete()
         let syncCleared = ProfileSyncCredential.remove()
         UserDefaults.standard.removeObject(forKey: "faceid.profileAutoSync.v1")

@@ -105,7 +105,10 @@ enum HistoryCloud {
         let wanted = Set(index.scans.compactMap(\.id)).intersection(photos.keys)
         for name in there {
             guard let id = photoID(name), !wanted.contains(id) else { continue }
-            for file in [name, "." + name + ".icloud"] { try? fm.removeItem(at: folder.appendingPathComponent(file)) }
+            // One that stays is an error, not "up to date": sharing pictures was turned off, or this one deleted.
+            for file in [name, "." + name + ".icloud"] {
+                do { try fm.removeItem(at: folder.appendingPathComponent(file)) } catch CocoaError.fileNoSuchFile {}
+            }
         }
         let missing = wanted.filter { !there.contains($0 + ".photo") }.sorted()
         var written = 0
@@ -314,15 +317,16 @@ final class HistorySync: ObservableObject {
     }
 
     /// Uninstalling: before the process ends. The passphrase always goes, the copies with the data.
-    func uninstall(deleteData: Bool) {
-        let mac = mac
+    /// False when copies may be left because iCloud Drive could not be reached.
+    func uninstall(deleteData: Bool) -> Bool {
+        let mac = mac, shared = enabled || Self.stale
         UserDefaults.standard.set(false, forKey: "history.iCloud")   // ends a running pass
         enabled = false
-        queue.sync {
+        return queue.sync {
             keys = [:]
             HistoryPassphrase.delete()
-            guard deleteData, let root = try? Self.root() else { return }
-            try? HistoryCloud.remove(root: root, mac: mac)
+            guard deleteData else { return true }
+            return (try? HistoryCloud.remove(root: Self.root(), mac: mac)) != nil || !shared
         }
     }
 
