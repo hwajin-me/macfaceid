@@ -119,26 +119,43 @@ import ImageIO
                 return (image.width, image.height, out)
             }
             for (w, h, kind) in [(1, 1, 0), (2, 1, 1), (1, 7, 1), (17, 13, 1), (64, 48, 2), (320, 320, 3), (513, 5, 3), (40, 40, 4)] {
-                let image = BGRImage(width: w, height: h, pixels: (0..<w * h * 3).map { i in
-                    let x = i / 3 % w, y = i / 3 / w
-                    switch kind {
-                    case 0: return 200
-                    case 1: return noise()
-                    case 2: return UInt8((x * 3 + y * 2 + i % 3 * 20) % 256)
-                    case 3: return UInt8(min(255, 60 + x * 100 / w + y * 60 / h + Int(noise() % 6)))
-                    default: return i == 0 ? 1 : 0
+                // Plain statements: older compilers give up on one long expression.
+                var source = [UInt8]()
+                for i in 0..<(w * h * 3) {
+                    let x: Int = (i / 3) % w
+                    let y: Int = (i / 3) / w
+                    var value: Int = i == 0 ? 1 : 0
+                    if kind == 0 { value = 200 }
+                    if kind == 1 { value = Int(noise()) }
+                    if kind == 2 {
+                        value = x * 3 + y * 2
+                        value += (i % 3) * 20
+                        value %= 256
                     }
-                })
+                    if kind == 3 {
+                        value = 60 + x * 100 / w
+                        value += y * 60 / h
+                        value += Int(noise() % 6)
+                        value = min(255, value)
+                    }
+                    source.append(UInt8(value))
+                }
+                let image = BGRImage(width: w, height: h, pixels: source)
                 guard let data = WebP.encode(image), let (rw, rh, back) = pixels(data) else { check(false, "WebP \(w)x\(h) is readable"); continue }
-                check(rw == w && rh == h && (0..<w * h).allSatisfy {
-                    back[$0 * 4] == image.pixels[$0 * 3 + 2] && back[$0 * 4 + 1] == image.pixels[$0 * 3 + 1] && back[$0 * 4 + 2] == image.pixels[$0 * 3]
-                }, "WebP \(w)x\(h) kind \(kind) is lossless")
+                var same: Bool = rw == w && rh == h
+                if same {
+                    for i in 0..<(w * h) {
+                        for channel in 0..<3 where back[i * 4 + channel] != source[i * 3 + 2 - channel] { same = false }
+                    }
+                }
+                check(same, "WebP \(w)x\(h) kind \(kind) is lossless")
                 if kind == 3 { check(data.count < w * h * 3 * 2 / 3 || h < 9, "WebP is smaller than the pixels") }
             }
         }
         // Pictures of successful scans.
         do {
-            let frame = BGRImage(width: 640, height: 480, pixels: (0..<640 * 480 * 3).map { UInt8($0 / 1920 % 200) })
+            let rows: [UInt8] = (0..<921_600).map { (i: Int) -> UInt8 in UInt8((i / 1920) % 200) }
+            let frame = BGRImage(width: 640, height: 480, pixels: rows)
             let face = CGRect(x: 580, y: 10, width: 100, height: 120)
             func names() -> [String] { ((try? FileManager.default.contentsOfDirectory(atPath: PhotoLog.directory.path)) ?? []).sorted() }
             check(PhotoLog.portrait(frame, face: face, side: 240).width == 240, "cut around the face, inside the frame")
