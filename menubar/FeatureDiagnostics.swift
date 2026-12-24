@@ -30,6 +30,12 @@ extension Feature {
     }
 }
 
+/// Says a result to VoiceOver: it appears away from the button that was pressed.
+@MainActor func announce(_ message: String) {
+    NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested, userInfo: [
+        .announcement: message, .priority: NSAccessibilityPriorityLevel.high.rawValue])
+}
+
 @MainActor final class FeatureChecker: ObservableObject {
     @Published private(set) var facts: FeatureFacts?
     @Published private(set) var checking = false
@@ -38,14 +44,19 @@ extension Feature {
     @Published private(set) var checked: Date?
     @Published private(set) var failure: String?
     private var ping: EngineRequest?
-    var idle: Bool { !checking && busy == nil && !repairing }
+    /// The running check was not asked for: it shows nothing and gives way to anything that was.
+    @Published private(set) var quiet = false
+    private var round = 0
+    var idle: Bool { (!checking || quiet) && busy == nil && !repairing }
 
     /// Reads and asks only: no camera, no prompt, nothing changed.
     /// `models: false` keeps a passed model test: it runs a whole process, too much for each time
     /// the app comes to the front.
-    func check(models: Bool = true) {
-        guard !checking else { return }
-        checking = true
+    func check(models: Bool = true, quiet: Bool = false) {
+        guard !checking || (self.quiet && !quiet) else { return }
+        (checking, self.quiet) = (true, quiet)
+        round += 1
+        let round = round
         let settings = Settings.shared, helper = HelperManager.shared, environment = RecognitionEnvironment.shared
         helper.refreshSealState()
         var facts = FeatureFacts()
@@ -77,9 +88,10 @@ extension Feature {
             async let version = known.helperEnabled ? reaches(helper) : false
             var result = await local
             (result.engineAnswers, result.modelsPass, result.helperAnswers) = (await engine, await models, await version)
+            guard round == self.round else { return }
             self.facts = result
             checked = Date()
-            checking = false
+            (checking, self.quiet) = (false, false)
         }
     }
 
@@ -181,6 +193,7 @@ extension Feature {
 
     private func finish(_ problem: String?) {
         (busy, repairing, failure) = (nil, false, problem)
+        if let problem { announce(problem) }
         NotificationCenter.default.post(name: HelperManager.sealChanged, object: nil)
         check()
     }
@@ -233,7 +246,7 @@ struct FeatureChecklist: View {
             }
             LabeledContent {
                 HStack(spacing: 8) {
-                    if checker.checking || checker.repairing { ProgressView().controlSize(.small) }
+                    if (checker.checking && !checker.quiet) || checker.repairing { ProgressView().controlSize(.small) }
                     Button(L("feature.checkAll")) { checker.check() }
                     Button(L("feature.reinstallAll")) { checker.repairAll(restart: restart) }
                 }
@@ -251,7 +264,7 @@ struct FeatureChecklist: View {
         }
         .onAppear { checker.check() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            if checker.idle { checker.check(models: false) }
+            if checker.idle { checker.check(models: false, quiet: true) }
         }
         if let facts = checker.facts {
             ForEach(Feature.Group.allCases, id: \.self) { group in

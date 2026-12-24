@@ -18,6 +18,45 @@ extension FingerShape {
         // Spread along the narrow axis, and overall.
         let narrow = (xx + yy) / 2 - (((xx - yy) / 2) * ((xx - yy) / 2) + xy * xy).squareRoot()
         return max(0, narrow).squareRoot() >= Self.minimumDepth && (xx + yy).squareRoot() >= Self.minimumRadius
+            && distanceFromRest >= Self.minimumFromRest
+    }
+
+    /// A relaxed right hand, thumb first. Anyone's hand lands close to this without trying.
+    static let resting: [FingerPoint] = [(30, 25), (45, 60), (62, 68), (80, 64), (97, 52)].map { FingerPoint(x: $0.0, y: $0.1) }
+    static let minimumFromRest = 7.0
+    /// Mean millimetres to the nearest relaxed hand: either hand, any size, any finger left out.
+    var distanceFromRest: Double {
+        let count = points.count
+        guard count <= Self.resting.count else { return .infinity }
+        var nearest = Double.infinity
+        for mirror in [1.0, -1.0] {
+            let hand = Self.resting.map { FingerPoint(x: $0.x * mirror, y: $0.y) }
+            let hands = count == hand.count ? [hand] : hand.indices.map { skip in hand.indices.filter { $0 != skip }.map { hand[$0] } }
+            for reference in hands { nearest = min(nearest, Self.distance(points, Self.centred(reference))) }
+        }
+        return nearest
+    }
+    /// Both centred. The best pairing, with a limited turn and a hand 0.8 to 1.25 times the size.
+    private static func distance(_ target: [FingerPoint], _ hand: [FingerPoint]) -> Double {
+        let size = target.reduce(0) { $0 + $1.x * $1.x + $1.y * $1.y }, own = hand.reduce(0) { $0 + $1.x * $1.x + $1.y * $1.y }
+        var best = Double.infinity, used = [Bool](repeating: false, count: hand.count)
+        func search(_ t: Int, _ dot: Double, _ cross: Double) {
+            guard t < target.count else {
+                let turn = min(max(atan2(cross, dot), -maximumTurn), maximumTurn)
+                let along = dot * cos(turn) + cross * sin(turn)
+                let scale = min(max(along / own, 0.8), 1.25)
+                best = min(best, max(0, size + scale * scale * own - 2 * scale * along) / Double(target.count))
+                return
+            }
+            for i in hand.indices where !used[i] {
+                used[i] = true
+                search(t + 1, dot + hand[i].x * target[t].x + hand[i].y * target[t].y,
+                       cross + hand[i].x * target[t].y - hand[i].y * target[t].x)
+                used[i] = false
+            }
+        }
+        search(0, 0, 0)
+        return best.squareRoot()
     }
 
     /// Fingers are not told apart by the trackpad, so every pairing is tried, with a free position
@@ -430,7 +469,7 @@ final class FingerShapeReader: FingerShapeSource {
                         stroke: drawn ? PatternStroke(now: start) : nil)
             if let placed = hand.hold?.update(contacts, now: now), !ignored() { finished.append(.shape(placed)) }
             if let nodes = hand.stroke?.update(contacts, size: size, now: now), !ignored() { finished.append(.path(nodes)) }
-            if (hand.hold?.progress ?? 0) > 0 || hand.stroke?.drawing == true { lastTouch = now }
+            if (hand.hold?.progress ?? 0) > 0 || (hand.stroke?.progress(now) ?? 0) > 0 { lastTouch = now }
             hands[device] = hand
         }
     }

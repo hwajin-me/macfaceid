@@ -60,6 +60,17 @@ private final class Screen: DaemonHUDSession {
         let row = points([(20, 50), (42, 56), (64, 57), (86, 52)]), tight = points([(0, 0), (12, 0), (0, 12), (12, 12)])
         check(FingerShape(row) != nil && FingerShape.enroll([row, row, row]) == nil, "a resting row is refused")
         check(FingerShape.enroll([tight, tight, tight]) == nil, "a tight cluster is refused")
+        for (n, hand) in [relaxed, relaxed.map { FingerPoint(x: -$0.x, y: $0.y) }].enumerated() {
+            for size in [0.85, 1, 1.2] {
+                let rest = moved(hand.map { FingerPoint(x: $0.x * size, y: $0.y * size) }, degrees: 10)
+                check(FingerShape(rest)?.distinctive != true, "resting hand \(n) at \(size)")
+                for skip in rest.indices {
+                    var four = rest; four.remove(at: skip)
+                    check(FingerShape(four)?.distinctive != true, "resting hand \(n) without finger \(skip)")
+                }
+            }
+        }
+        check(FingerShape(spider)!.distinctive && FingerShape(Array(spider.dropLast()))!.distinctive, "a spread hand is accepted")
         check(FingerShape(points([(0.1, 0), (8.1, 0), (40, 0), (60, 9)])) != nil, "exactly eight millimetres apart")
         func shifted(_ d: Double) -> [FingerPoint] { var p = spider; p[2].y += d; return p }
         check(shape.matches(shifted(5)) && !shape.matches(shifted(9)), "tolerance of one finger")
@@ -247,6 +258,20 @@ private final class Screen: DaemonHUDSession {
     }
     static func strokes() {
         let pad = FingerPoint(x: 160, y: 100)
+        // The same stroke is used again: nothing arrives between a lift and the next touch.
+        var again = PatternStroke(now: 0), clock = 1.0, drawn = [[Int]]()
+        for _ in 0..<2 {
+            for i in 0...80 {
+                clock += 0.01
+                let from = DrawnPattern.centre(0), to = DrawnPattern.centre(2), t = min(1, max(0, Double(i - 40) / 40))
+                let p = FingerPoint(x: (from.x + (to.x - from.x) * t) * pad.x, y: (from.y + (to.y - from.y) * t) * pad.y)
+                if let nodes = again.update([1: p], size: pad, now: clock) { drawn.append(nodes) }
+            }
+            clock += 0.01
+            if let nodes = again.update([:], size: pad, now: clock) { drawn.append(nodes) }
+            clock += 2
+        }
+        check(drawn == [[0, 1, 2], [0, 1, 2]], "drawn again after a pause")
         func at(_ node: Int) -> FingerPoint {
             let c = DrawnPattern.centre(node)
             return FingerPoint(x: c.x * pad.x, y: c.y * pad.y)

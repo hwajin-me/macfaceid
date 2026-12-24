@@ -79,6 +79,9 @@ struct PatternsPage: View {
                 SettingLabel(title: L("patterns.unlock.title"), detail: L("patterns.unlock.desc"))
             }
             .disabled(!ready || !(any || settings.limits.patternUnlock))
+            if ready, !any, !settings.limits.patternUnlock {
+                note("patterns.unlock.needsPattern", "info.circle", .secondary)
+            }
             if settings.limits.patternUnlock {
                 note("patterns.unlock.warning", "exclamationmark.triangle.fill", mugshotWarning)
             }
@@ -111,10 +114,13 @@ struct PatternsPage: View {
             HStack(spacing: 8) {
                 if set {
                     Button(L("shape.test")) { sheet.wrappedValue = .test }
+                        .accessibilityLabel(L("shape.test") + ": " + L(title))
                     Button(L("shape.remove"), role: .destructive, action: remove)
+                        .accessibilityLabel(L("shape.remove") + ": " + L(title))
                 }
                 // Nothing seals it, and nothing would read it, before sudo, dialogs or unlocking are set up.
                 Button(L(set ? "shape.change" : "shape.setup")) { sheet.wrappedValue = .enroll }.disabled(!ready)
+                    .accessibilityLabel(L(set ? "shape.change" : "shape.setup") + ": " + L(title))
             }
         } label: {
             HStack(alignment: .top, spacing: 10) {

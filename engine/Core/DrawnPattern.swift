@@ -43,7 +43,8 @@ struct PatternStroke {
 
     /// Contacts in millimetres. Returns the points once the finger lifts, however few.
     mutating func update(_ contacts: [Int: FingerPoint], size: FingerPoint, now: TimeInterval) -> [Int]? {
-        if let last { if now - last > FingerHold.gap, !contacts.isEmpty { end(.blocked) } }
+        // No frames arrive while nothing touches: after a lift, any pause is fine.
+        if let last { if phase != .idle, now - last > FingerHold.gap, !contacts.isEmpty { end(.blocked) } }
         else if now - began < 0.15, !contacts.isEmpty { phase = .blocked }
         last = now
         guard !contacts.isEmpty else {

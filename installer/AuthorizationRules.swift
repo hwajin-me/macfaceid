@@ -43,6 +43,10 @@ enum AuthorizationRules {
         "com.apple.XType.fontmover.install",
         "com.apple.XType.fontmover.remove",
         "com.apple.installassistant.macos",
+        // A sandboxed app saving into a protected place. They delegate to the shared rule, as above.
+        "com.apple.app-sandbox.create-symlink",
+        "com.apple.app-sandbox.set-attributes",
+        "com.apple.app-sandbox.replace-file",
     ]
 
     /// The administrator `user` rule shared by system-extension approval and other

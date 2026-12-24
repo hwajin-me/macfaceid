@@ -164,7 +164,7 @@ final class PatternPadView: NSView {
 
     private var strong: NSColor { tone ?? accent }
     private var quiet: NSColor {
-        tone?.withAlphaComponent(0.55) ?? (onDark ? NSColor.white.withAlphaComponent(0.4) : NSColor.secondaryLabelColor.withAlphaComponent(0.45))
+        tone?.withAlphaComponent(0.55) ?? (onDark ? NSColor.white.withAlphaComponent(NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast ? 0.75 : 0.4) : NSColor.secondaryLabelColor.withAlphaComponent(0.45))
     }
     private func tint(_ finger: CALayer) {
         finger.backgroundColor = colour(strong.withAlphaComponent(0.3))
@@ -172,9 +172,10 @@ final class PatternPadView: NSView {
         (finger.shadowColor, finger.shadowOffset, finger.shadowRadius, finger.shadowOpacity) = (colour(strong), .zero, 8, 0.7)
     }
     private func paint() {
+        let workspace = NSWorkspace.shared
         still {
-            plate.fillColor = colour(onDark ? NSColor.black.withAlphaComponent(0.82) : NSColor.secondaryLabelColor.withAlphaComponent(0.1))
-            plate.strokeColor = colour(onDark ? NSColor.white.withAlphaComponent(0.16) : NSColor.secondaryLabelColor.withAlphaComponent(0.3))
+            plate.fillColor = colour(onDark ? NSColor.black.withAlphaComponent(workspace.accessibilityDisplayShouldReduceTransparency ? 1 : 0.82) : NSColor.secondaryLabelColor.withAlphaComponent(0.1))
+            plate.strokeColor = colour(onDark ? NSColor.white.withAlphaComponent(workspace.accessibilityDisplayShouldIncreaseContrast ? 0.6 : 0.16) : NSColor.secondaryLabelColor.withAlphaComponent(0.3))
             ring.strokeColor = colour(strong)
             trail.strokeColor = colour(strong.withAlphaComponent(0.85))
             fingers.values.forEach(tint)

@@ -6,6 +6,16 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [2.1.0] - 2026-12-24
+
+- Use a trackpad pattern instead of your face for sudo, administrator and system password dialogs (Beta): hold four or five fingers in your own shape, or draw a path over nine points. Unlocking the Mac with a pattern is a separate option, off by default.
+- Diagnostics shows whether each feature is set up and working, and can repair it. Touch ID for sudo can be turned on there.
+- Answer administrator prompts when a sandboxed app saves into a protected folder. Install the signed package to refresh the system components.
+- Feel a light tap when the pointer reaches the notch, and change the notch texts. Long texts shrink before they are cut off.
+- Smart-card PIN panels, preference sync through iCloud Drive and paired-Mac approval are more reliable.
+- A pause after failed attempts, or a head turn asked for, now also applies to a request that was waiting for the camera.
+- The sealed settings file can be read only by the system and by accounts enrolled on this Mac.
+
 ## [2.0.7] - 2026-12-24
 
 - Find settings from the sidebar using English or Korean search terms.

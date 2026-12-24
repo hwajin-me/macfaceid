@@ -754,6 +754,8 @@
   "face.quick.title",
   "face.quick.window",
   "face.quick.desc",
+  "patterns.title",
+  "patterns.unlock.needsPattern",
   "patterns.methods",
   "patterns.history",
   "patterns.footer",

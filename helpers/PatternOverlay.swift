@@ -111,8 +111,11 @@ final class PatternOverlay {
         let top = origin()
         let target = CGPoint(x: top.x - window.frame.width / 2, y: top.y - window.frame.height)
         let slide: CGFloat = pad.reduceMotion ? 0 : 14
-        window.alphaValue = 0
-        window.setFrameOrigin(CGPoint(x: target.x, y: target.y + slide))
+        // Still fading out: it comes back from where it is.
+        if !window.isVisible {
+            window.alphaValue = 0
+            window.setFrameOrigin(CGPoint(x: target.x, y: target.y + slide))
+        }
         window.orderFrontRegardless()
         attach(window)
         NSAnimationContext.runAnimationGroup { context in
@@ -121,6 +124,12 @@ final class PatternOverlay {
             window.animator().alphaValue = 1
             window.animator().setFrameOrigin(target)
         }
+    }
+    /// The notch moved to another display.
+    func reposition() {
+        guard visible else { return }
+        let top = origin()
+        window.setFrameOrigin(CGPoint(x: top.x - window.frame.width / 2, y: top.y - window.frame.height))
     }
     private func vanish(after delay: TimeInterval) {
         hiding?.cancel()

@@ -625,6 +625,7 @@ final class HUD: NSObject, NSApplicationDelegate {
                 }
             }
             lockScreenSpace?.attach(window)
+            patterns?.reposition()
         }
         if layoutChanged || !window.isVisible {
             window.orderFrontRegardless()
@@ -840,6 +841,7 @@ final class HUD: NSObject, NSApplicationDelegate {
                              frame: CGRect(x: textX + 9, y: top - 64 - 17,
                                            width: textWidth - 9, height: 17),
                              color: NSColor(white: 0.72, alpha: 1), scale: scale)
+        fitText()
         statusDot = CALayer()
         statusDot.frame = CGRect(x: textX, y: top - 70 - 4, width: 4, height: 4)
         statusDot.backgroundColor = GREEN.cgColor
@@ -873,6 +875,15 @@ final class HUD: NSObject, NSApplicationDelegate {
         layer.truncationMode = .end
         content.addSublayer(layer)
         return layer
+    }
+
+    /// Longer languages and custom texts get smaller before they are cut off.
+    func fitText() {
+        for (layer, size, smallest, weight) in [(label!, 18.0, 14.0, NSFont.Weight.semibold), (subtitle!, 11.0, 9.0, .regular)] {
+            let width = ((layer.string as? String ?? "") as NSString)
+                .size(withAttributes: [.font: NSFont.systemFont(ofSize: size, weight: weight)]).width
+            layer.fontSize = max(smallest, size * min(1, layer.bounds.width / max(1, width)))
+        }
     }
 
     func checkPath() -> CGPath {
@@ -1097,6 +1108,7 @@ final class HUD: NSObject, NSApplicationDelegate {
         sourceLabel?.isHidden = title == requestContext
         label.string = title
         subtitle.string = detail
+        fitText()
         subtitle.foregroundColor = color.withAlphaComponent(0.94).cgColor
         statusDot.backgroundColor = color.cgColor
         CATransaction.commit()

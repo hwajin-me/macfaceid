@@ -245,7 +245,8 @@ struct AuthenticationDiagnostics: View {
                     probeRows(installation)
                     Button(L("diag.refresh")) { refresh(clear: true) }.disabled(running != nil || refreshing)
                 } label: {
-                    Label(L("prefs.preview"), systemImage: "play.rectangle")
+                    Label(([L("prefs.preview")] + (probes?.first.map { [L("diag." + $0.rawValue)] } ?? [])).joined(separator: " · "),
+                          systemImage: "play.rectangle")
                 }
                 .onChange(of: expanded) { _, open in
                     // Hidden, a test must not keep the camera on.
@@ -305,7 +306,7 @@ struct AuthenticationDiagnostics: View {
                 if !refreshing, !cycle.refreshPending, let result = results[probe] {
                     HStack {
                         Label(result.text, systemImage: result.ok ? "checkmark.circle.fill" : "exclamationmark.triangle")
-                            .foregroundStyle(result.ok ? Color.green : Color.orange)
+                            .foregroundStyle(result.ok ? Brand.statusGreen : mugshotWarning)
                         Spacer()
                         Text(result.time, style: .time).foregroundStyle(.secondary)
                     }.font(.caption)
@@ -335,6 +336,7 @@ struct AuthenticationDiagnostics: View {
     private func finish(_ probe: Probe, _ id: UUID, _ ok: Bool, _ message: String) {
         guard id == cycle.generation, running == probe else { return }
         results[probe] = ResultRow(ok: ok, text: message)
+        announce(message)
         running = nil
         context = nil
         request = nil

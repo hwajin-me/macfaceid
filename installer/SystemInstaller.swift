@@ -2,6 +2,7 @@
 // Shared by `mugshotctl`, the SMAppService helper and the package's binary
 // pre/postinstall. No shell script runs at any point.
 import CryptoKit
+import Darwin.membership
 import Foundation
 import Security
 
@@ -157,7 +158,10 @@ enum SystemInstaller {
                 guard output >= 0 else { return report.fail("cannot stage seal") }
                 let temp = String(cString: template)
                 defer { close(output); unlink(temp) }
-                guard fchmod(output, 0o644) == 0, fchown(output, 0, 0) == 0 else { return report.fail("cannot secure seal") }
+                // Read by root and by each sealed account, whose app and engine need it. Nobody else:
+                // it can hold a trackpad pattern.
+                guard fchmod(output, 0o600) == 0, fchown(output, 0, 0) == 0,
+                      allowReading(output, by: entries.keys.compactMap(uid_t.init)) else { return report.fail("cannot secure seal") }
                 let written = data.withUnsafeBytes { writeAll(output, bytes: $0.baseAddress, count: $0.count) }
                 guard written, fsync(output) == 0, rename(temp, paths.sealPath.path) == 0, fsync(directoryFD) == 0 else {
                     return report.fail("cannot publish seal")
@@ -168,6 +172,24 @@ enum SystemInstaller {
     }
 
     // MARK: file helpers
+
+    /// Lets these accounts read an open file that its mode keeps closed.
+    static func allowReading(_ fd: Int32, by accounts: [uid_t]) -> Bool {
+        var list = acl_init(Int32(accounts.count))
+        guard list != nil else { return false }
+        defer { acl_free(UnsafeMutableRawPointer(list!)) }
+        for uid in accounts {
+            var entry: acl_entry_t?, permissions: acl_permset_t?
+            var id = [UInt8](repeating: 0, count: 16)
+            guard mbr_uid_to_uuid(uid, &id) == 0,
+                  acl_create_entry(&list, &entry) == 0, let entry,
+                  acl_set_tag_type(entry, ACL_EXTENDED_ALLOW) == 0, acl_set_qualifier(entry, id) == 0,
+                  acl_get_permset(entry, &permissions) == 0, let permissions,
+                  acl_clear_perms(permissions) == 0, acl_add_perm(permissions, ACL_READ_DATA) == 0,
+                  acl_set_permset(entry, permissions) == 0 else { return false }
+        }
+        return acl_set_fd_np(fd, list, ACL_TYPE_EXTENDED) == 0
+    }
 
     static func writeAll(_ fd: Int32, bytes: UnsafeRawPointer?, count: Int) -> Bool {
         guard count >= 0 else { return false }

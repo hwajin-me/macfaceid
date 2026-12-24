@@ -87,7 +87,7 @@ struct SettingsView: View {
             case .general: return L("settings.general")
             case .update: return L("settings.update")
             case .face: return L("home.face")
-            case .patterns: return "Patterns"
+            case .patterns: return L("patterns.title")
             case .session: return L("home.session")
             case .terminal: return "Terminal · sudo"
             case .security: return L("prefs.prompts")
@@ -1987,7 +1987,10 @@ private struct NotchMessageEditor: View {
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }.padding(.vertical, 6)
             NotchTextField(state: key, field: "title", original: defaults.title).id(key + ".title")
-            NotchTextField(state: key, field: "message", original: defaults.message).id(key + ".message")
+            // The unlock screen shows one line only.
+            if scene != "unlock" {
+                NotchTextField(state: key, field: "message", original: defaults.message).id(key + ".message")
+            }
             Toggle(L("ui.sync-preferences-via-icloud-drive"), isOn: $sync.enabled)
             Text(L("notch.syncHelp") + " · " + sync.status)
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)

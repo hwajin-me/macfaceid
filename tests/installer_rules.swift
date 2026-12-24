@@ -20,6 +20,17 @@ struct InstallerRuleTests {
             let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
             defer { try? fm.removeItem(at: root) }
             do {
+                try fm.createDirectory(at: root, withIntermediateDirectories: true)
+                let sealed = root.appendingPathComponent("sealed")
+                try Data("seal".utf8).write(to: sealed)
+                let fd = open(sealed.path, O_RDWR)
+                check(fchmod(fd, 0) == 0 && open(sealed.path, O_RDONLY) == -1, "a closed file cannot be read")
+                check(SystemInstaller.allowReading(fd, by: [getuid(), 4_000_000]), "reading allowed by account")
+                close(fd)
+                check((try? Data(contentsOf: sealed)) == Data("seal".utf8), "an allowed account reads it")
+                check(open(sealed.path, O_WRONLY) == -1, "and cannot write it")
+                var mode = stat()
+                check(lstat(sealed.path, &mode) == 0 && mode.st_mode & 0o777 == 0, "its mode stays closed")
                 let pam = root.appendingPathComponent("pam")
                 let modules = root.appendingPathComponent("modules")
                 let resources = root.appendingPathComponent("resources")
@@ -152,7 +163,7 @@ struct InstallerRuleTests {
             check(AuthorizationRules.eligibility(right: right, definition: admin) == .skip("protected right"),
                   "\(right) is never wrapped")
         }
-        for name in AuthorizationRules.defaultRights where name != "com.apple.system-extensions.admin" {
+        for name in AuthorizationRules.defaultRights where !AuthorizationRules.sharedAdminRuleRights.contains(name) {
             check(AuthorizationRules.eligibility(right: name, definition: admin) == .wrap,
                   "\(name) is not on the protected list")
         }
@@ -169,6 +180,12 @@ struct InstallerRuleTests {
         check(AuthorizationRules.eligibility(right: "com.apple.system-extensions.admin",
                                              definition: extensionRule, sharedDefinition: admin) == .wrap,
               "sole shared-admin delegate is wrapped when shared rule is eligible")
+        for name in ["create-symlink", "set-attributes", "replace-file"].map({ "com.apple.app-sandbox." + $0 }) {
+            check(AuthorizationRules.defaultRights.contains(name)
+                  && AuthorizationRules.eligibility(right: name, definition: extensionRule, sharedDefinition: admin) == .wrap
+                  && AuthorizationRules.eligibility(right: name, definition: extensionRule) != .wrap,
+                  "\(name) is wrapped only over a plain shared rule")
+        }
         check(AuthorizationRules.eligibility(right: "authenticate-admin-nonshared", definition: admin) == .wrap,
               "plain shared administrator rule is eligible")
         check(AuthorizationRules.eligibility(right: "com.apple.system-extensions.admin",

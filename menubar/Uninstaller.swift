@@ -129,6 +129,9 @@ enum Uninstaller {
         "system.services.networkextension.filtering", "system.services.networkextension.vpn",
         "com.apple.XType.fontmover.install", "com.apple.XType.fontmover.remove",
         "com.apple.installassistant.macos",
+        "com.apple.app-sandbox.create-symlink",
+        "com.apple.app-sandbox.set-attributes",
+        "com.apple.app-sandbox.replace-file",
     ]
 
     /// Tout ce qui appartient à l'utilisateur et que seule l'app signée peut retirer :

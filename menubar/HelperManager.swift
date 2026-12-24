@@ -172,6 +172,8 @@ final class HelperManager: ObservableObject {
             }
         } else if FileManager.default.isReadableFile(atPath: Self.sealPath) {
             stale = true   // readable seal without an entry for this account
+        } else if access(Self.sealPath, R_OK) != 0, errno == EACCES {
+            stale = true   // closed to accounts it has no entry for
         } else {
             failure = L("seal.invalid")
         }
