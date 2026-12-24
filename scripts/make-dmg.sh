@@ -23,8 +23,19 @@ STAGE="$WORK/root"
 TMP_DMG="$WORK/working.dmg"
 MOUNT="$WORK/mount"
 mkdir -p "$STAGE" "$MOUNT"
+# Finder or Spotlight can hold a new volume for some seconds: a refusal is not the end.
+detach() {
+  local try
+  for try in 1 2 3 4 5 6 7 8 9 10; do
+    hdiutil detach "$MOUNT" -quiet 2>/dev/null && return 0
+    sleep 2
+  done
+  echo "The disk image is still in use; these programs hold it:" >&2
+  lsof +f -- "$MOUNT" >&2 2>/dev/null || true
+  return 1
+}
 cleanup() {
-  hdiutil detach "$MOUNT" -quiet 2>/dev/null || true
+  if mount | grep -qF "$MOUNT "; then hdiutil detach "$MOUNT" -force -quiet 2>/dev/null || true; fi
   rm -rf "$WORK"
 }
 trap cleanup EXIT
@@ -48,7 +59,7 @@ echo "== Laying out the window =="
 swift "$HERE/scripts/make-dmg-layout.swift" "$MOUNT" "$APP_NAME"
 
 sync
-hdiutil detach "$MOUNT" -quiet
+detach
 
 echo "== Compressing =="
 rm -f "$DMG"
