@@ -180,6 +180,7 @@ final class SecurityDialogFace {
     nonisolated static var adminActive: Bool {
         Settings.dialogModeStored == "together"
             && LockScreenAccessibility.controlsAllApps && userIsAdmin && LoginPasswordStore.isConfigured
+            && !StalePasswordGuard.rejected
     }
     /// Seconds an administrator or keychain dialog is left to Touch ID and typing first.
     nonisolated static var graceSeconds: Double {
@@ -302,7 +303,7 @@ final class SecurityDialogFace {
     private var stored: (value: Bool, changes: Int, at: TimeInterval)?
     private func passwordStored(_ now: TimeInterval) -> Bool {
         if let s = stored, s.changes == LoginPasswordStore.changes, now - s.at < 60 { return s.value }
-        let value = LoginPasswordStore.isConfigured
+        let value = LoginPasswordStore.isConfigured && !StalePasswordGuard.rejected
         stored = (value, LoginPasswordStore.changes, now)
         return value
     }
@@ -729,7 +730,7 @@ final class SecurityDialogFace {
             log.info("dialog window \(id, privacy: .public): changed before typing, not filled")
             return
         }
-        guard var password = LoginPasswordStore.load() else { return }
+        guard !StalePasswordGuard.rejected, var password = LoginPasswordStore.load() else { return }
         defer { password.resetBytes(in: 0..<password.count) }
         guard LockScreenUnlockCoordinator.postPassword(password, to: pid, submit: false, canContinue: live) else {
             log.info("dialog window \(id, privacy: .public): typing stopped")
@@ -748,9 +749,32 @@ final class SecurityDialogFace {
                 return
             }
             LockScreenUnlockCoordinator.postReturn(to: pid)
+            let keys = LockScreenInput.keyPressCount, clicks = pointerButtonCount
+            judge(keys: keys, clicks: clicks, gone: { !DialogSignals.windows(of: pid).contains { $0.id == id } },
+                  // Without a focused password field it may only be working or show something else.
+                  asking: { DialogSignals.secureInputPID() == pid })
             DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
                 let open = DialogSignals.windows(of: pid).contains { $0.id == id }
                 log.info("dialog window \(id, privacy: .public): submitted, \(open ? "still open" : "closed", privacy: .public)")
+            }
+        }
+    }
+
+    /// Whether the dialog took the submitted password. Asking again after 3 s may still be a slow
+    /// check, so it counts only when the dialog stays, or when someone then had to type.
+    private static func judge(keys: UInt32, clicks: UInt32, gone: @escaping () -> Bool, asking: @escaping () -> Bool) {
+        func look(after delay: TimeInterval, _ then: @escaping (_ gone: Bool, _ typed: Bool, _ clicked: Bool) -> Void) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+                // Behind a lock screen or another user nothing can be seen.
+                guard sessionAllowsTyping else { return }
+                then(gone(), LockScreenInput.keyPressCount != keys, pointerButtonCount != clicks)
+            }
+        }
+        look(after: 3) { gone, typed, clicked in
+            if gone { return StalePasswordGuard.dialog(open: false, touched: typed || clicked) }
+            guard !typed, asking() else { return }
+            look(after: 5) { gone, typed, clicked in
+                StalePasswordGuard.dialog(open: typed || !gone, touched: clicked)
             }
         }
     }
@@ -945,9 +969,9 @@ final class SecurityDialogFace {
         guard let window, isSecureField(field), isFocused(field),
               let initialCount = characterCount(field),
               DialogSignals.untouched(count: initialCount, originalKeys: keys, currentKeys: LockScreenInput.keyPressCount),
-              var password = LoginPasswordStore.load() else {
+              !StalePasswordGuard.rejected, var password = LoginPasswordStore.load() else {
             // Without a stored password another scan would change nothing.
-            if !LoginPasswordStore.isConfigured, let token = shared.pendingScan.token { _ = shared.pendingScan.finish(token) }
+            if !LoginPasswordStore.isConfigured || StalePasswordGuard.rejected, let token = shared.pendingScan.token { _ = shared.pendingScan.finish(token) }
             return
         }
         defer { password.resetBytes(in: 0..<password.count) }
@@ -1018,6 +1042,11 @@ final class SecurityDialogFace {
                 if pressed == nil || pressed == .actionUnsupported, mayConfirm() {
                     LockScreenUnlockCoordinator.postReturn(to: pid)
                 }
+                // An unreadable field says nothing: only a window that no longer exists is gone.
+                judge(keys: keys, clicks: clicks, gone: {
+                    var role: CFTypeRef?
+                    return AXUIElementCopyAttributeValue(window, kAXRoleAttribute as CFString, &role) == .invalidUIElement
+                }, asking: { characterCount(field) == 0 })
                 return
             }
             DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(15)) {

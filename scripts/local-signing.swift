@@ -99,7 +99,7 @@ func sign(_ path: String, reference: String?, migration: Bool) throws {
         for case let p as URL in e {
             let v = try p.resourceValues(forKeys: [.isSymbolicLinkKey, .isDirectoryKey]); if v.isSymbolicLink == true { e.skipDescendants(); continue }
             if v.isDirectory == true { if ["app", "xpc", "framework", "bundle"].contains(p.pathExtension) { bundles.append(p) }; continue }
-            if try p != main && (run(["/usr/bin/file", "-b", p.path]).out).contains("Mach-O") { if p.path.hasSuffix("/Contents/Resources/faceid/faceid") { try run(common + ["--identifier", "faceid", "--entitlements", root.appendingPathComponent("packaging/engine-entitlements.plist").path, p.path]) } else { try run(common + ["--preserve-metadata=entitlements", p.path]) } }
+            if try p != main && (run(["/usr/bin/file", "-b", p.path]).out).contains("Mach-O") { if p.path.hasSuffix("/Contents/Resources/faceid/faceid") { try run(common + (common.contains("runtime") ? [] : ["--options", "runtime"]) + ["--identifier", "faceid", "--entitlements", root.appendingPathComponent("packaging/engine-entitlements.plist").path, p.path]) } else { try run(common + ["--preserve-metadata=entitlements", p.path]) } }
         }
     }
     for b in bundles.sorted(by: { $0.pathComponents.count > $1.pathComponents.count }) { try run(common + ["--preserve-metadata=entitlements", b.path]) }

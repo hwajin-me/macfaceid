@@ -41,11 +41,19 @@ enum LoginPasswordStore {
 @main
 struct PermissionTests {
     static func main() {
-        precondition(LockScreenUnlockCoordinator.erasures(from: nil, to: 9) == 0
+        precondition(LockScreenUnlockCoordinator.erasures(from: nil, to: 9) == LockScreenUnlockCoordinator.mostErasures
             && LockScreenUnlockCoordinator.erasures(from: 7, to: 9) == 2
             && LockScreenUnlockCoordinator.erasures(from: .max, to: 1) == 2
             && LockScreenUnlockCoordinator.erasures(from: 9, to: 7) > LockScreenUnlockCoordinator.mostErasures,
                      "Only keys pressed since the lock are erased, and a reset counter types nothing")
+        UserDefaults.standard.removeObject(forKey: StalePasswordGuard.key)
+        StalePasswordGuard.dialog(open: true, touched: false)
+        precondition(!StalePasswordGuard.rejected, "One rejection may be a coincidence")
+        StalePasswordGuard.dialog(open: false, touched: true)
+        StalePasswordGuard.dialog(open: true, touched: false)
+        precondition(StalePasswordGuard.rejected && StalePasswordGuard.paused, "A dialog closed by hand proves nothing")
+        StalePasswordGuard.dialog(open: false, touched: false)
+        precondition(!StalePasswordGuard.rejected, "An accepted password starts over")
         precondition(!LockScreenAccessibility.isTrusted, "No permission must remain blocked")
         _ = LockScreenAccessibility.request()
         _ = LockScreenAccessibility.request()

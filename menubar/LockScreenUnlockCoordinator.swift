@@ -62,7 +62,15 @@ enum StalePasswordGuard {
     private static var pending: DispatchWorkItem?
     private static var delivery: (at: TimeInterval, keys: UInt32)?
 
-    static var paused: Bool { pending != nil || UserDefaults.standard.integer(forKey: key) >= limit }
+    static var paused: Bool { pending != nil || rejected }
+    /// The saved password no longer works anywhere: dialogs stop filling it too.
+    static var rejected: Bool { UserDefaults.standard.integer(forKey: key) >= limit }
+
+    /// A submitted dialog a few seconds later: it asks again (`open`), or it went away. One closed by
+    /// hand says nothing.
+    static func dialog(open: Bool, touched: Bool) {
+        if open { recordRejection() } else if !touched { UserDefaults.standard.removeObject(forKey: key) }
+    }
 
     /// Call right after the password was typed; `stillLocked` is read a few seconds later.
     static func delivered(stillLocked: @escaping () -> Bool) {
@@ -80,7 +88,7 @@ enum StalePasswordGuard {
         let count = UserDefaults.standard.integer(forKey: key) + 1
         UserDefaults.standard.set(count, forKey: key)
         if count >= limit {
-            NSLog("Mugshot: the saved lock-screen password was rejected \(count) times; auto-typing paused until it is saved again")
+            NSLog("Mugshot: the saved login password was rejected \(count) times; auto-typing paused until it is saved again")
         }
     }
 
@@ -575,8 +583,9 @@ final class LockScreenUnlockCoordinator {
     static let mostErasures = 64
     /// Characters possibly left in the field by keys pressed between the lock and the scan (the
     /// key that woke the display, an abandoned attempt): the password must not be added to them.
+    /// All that is possible when the lock was not seen: the app started on a locked screen.
     static func erasures(from lock: UInt32?, to scan: UInt32) -> Int {
-        lock.map { Int(scan &- $0) } ?? 0
+        lock.map { Int(scan &- $0) } ?? mostErasures
     }
 
     private static func loadUnlessRejected() -> Data? {

@@ -14,6 +14,9 @@ All notable changes to this project are documented here. The format is based on
 - Feel a light tap when the pointer reaches the notch, and change the notch texts. Long texts shrink before they are cut off.
 - Smart-card PIN panels, preference sync through iCloud Drive and paired-Mac approval are more reliable.
 - A pause after failed attempts, or a head turn asked for, now also applies to a request that was waiting for the camera.
+- After a changed login password is refused twice, password dialogs are no longer filled with the old one. Settings asks you to save the new one.
+- A pause after failed attempts now survives a restart of the recognition engine.
+- The notch preview in Settings no longer animates without end, which kept the processor busy while the window was open.
 - The sealed settings file can be read only by the system and by accounts enrolled on this Mac.
 - While preferences sync through iCloud Drive, switching profiles no longer replaces newer synced settings on your other Macs, and two Macs that changed them offline sync again. Removing a profile asks first.
 

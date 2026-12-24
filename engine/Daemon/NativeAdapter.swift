@@ -125,6 +125,25 @@ final class NativeDaemonCapture: DaemonCapture {
     }
 }
 
+/// The failure pause in a file of this user, valid until the Mac restarts (times count from there).
+private struct SavedFailures: Codable {
+    var boot: String, state: FailureState
+    static let name = "failures.json"
+    static let boot: String = {
+        var text = [CChar](repeating: 0, count: 64), size = 64
+        return sysctlbyname("kern.bootsessionuuid", &text, &size, nil, 0) == 0 ? String(cString: text) : ""
+    }()
+    static func read() -> FailureState? {
+        guard !boot.isEmpty, let data = try? Data(contentsOf: LogicStorage.path(name)), data.count < 4096,
+              let saved = try? JSONDecoder().decode(SavedFailures.self, from: data), saved.boot == boot else { return nil }
+        return saved.state
+    }
+    static func write(_ state: FailureState) {
+        guard !boot.isEmpty, let data = try? JSONEncoder().encode(SavedFailures(boot: boot, state: state)) else { return }
+        try? LogicStorage.atomic(data, to: LogicStorage.path(name))
+    }
+}
+
 extension Daemon {
     private static func protectedAssets() -> Bool {
         Config.paths.isProtectedInstall()
@@ -162,7 +181,8 @@ extension Daemon {
                 stuck: { exit(EX_SOFTWARE) },
                 record: { ScanHistory.add($0) },
                 atTheMac: { Presence.atTheMac(within: $0) },
-                fingers: { FingerShapeReader(count: $0, drawn: $1) { FingerShapeSheetLock.isHeld(in: Config.appDirectory.path) } }))
+                fingers: { FingerShapeReader(count: $0, drawn: $1) { FingerShapeSheetLock.isHeld(in: Config.appDirectory.path) } },
+                savedFailures: SavedFailures.read, saveFailures: SavedFailures.write))
     }
 }
 

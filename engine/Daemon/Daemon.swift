@@ -303,11 +303,14 @@ struct DaemonDependencies {
     var atTheMac: (TimeInterval) -> Bool = { _ in true }
     /// The trackpad, opened only for a request that a sealed finger shape can answer.
     var fingers: (_ count: Int?, _ drawn: Bool) -> FingerShapeSource? = { _, _ in nil }
+    /// Failures and pauses, kept so that a restarted engine does not start over.
+    var savedFailures: () -> FailureState? = { nil }
+    var saveFailures: (FailureState) -> Void = { _ in }
 }
 
 /// Consecutive scans that saw someone else (or a picture): after a few, Face ID pauses and only the
 /// password or Touch ID is left, as Apple does. A match clears it. How many and how long: SealLimits.
-struct FailureLimit {
+struct FailureLimit: Codable, Equatable {
     static let window: TimeInterval = 600
     private var count = 0
     /// The same scans, not forgotten by a pause and counted even when none is set.
@@ -315,6 +318,14 @@ struct FailureLimit {
     private var last: TimeInterval = 0
     private var until: TimeInterval = 0
     func paused(_ now: TimeInterval) -> Bool { now < until }
+    /// As saved by an engine before this one: no longer than the longest pause, whatever the file says.
+    func restored(_ now: TimeInterval) -> FailureLimit {
+        var kept = self
+        (kept.count, kept.doubts) = (max(0, min(count, 20)), max(0, min(doubts, 20)))
+        kept.last = min(last, now)
+        kept.until = min(until, now + TimeInterval(SealLimits.pauseRange.upperBound * 60))
+        return kept
+    }
     /// Someone else was seen, more than once since the last match: the next one has to prove more.
     var doubtful: Bool { doubts >= 2 }
     /// Not clearly someone else, but close to the bar for a whole scan: no pause, only doubt.
@@ -329,16 +340,21 @@ struct FailureLimit {
         }
     }
 }
+struct FailureState: Codable, Equatable {
+    var face = FailureLimit(), shape = FailureLimit()
+    var shapePauses = 0
+}
 final class Daemon {
     let dependencies: DaemonDependencies
     private let verification = DispatchSemaphore(value: 1)
     private let holderLock = NSLock()
     private var heldSince: TimeInterval?
-    private var limit = FailureLimit()
+    private var limit = FailureLimit() { didSet { saveFailures() } }
     /// Wrong finger shapes, apart from faces: they only pause the shape.
-    private var shapeLimit = FailureLimit()
+    private var shapeLimit = FailureLimit() { didSet { saveFailures() } }
     /// Pauses since the last right shape: each lasts twice as long as the one before.
-    private var shapePauses = 0
+    private var shapePauses = 0 { didSet { saveFailures() } }
+    private var savedState = FailureState()
     /// Wrong shapes one request takes, and how long it waits for one without a camera.
     static let shapeTries = 3
     static let shapeWait: TimeInterval = 4
@@ -362,7 +378,22 @@ final class Daemon {
         holderLock.withLock { heldSince = nil }
         verification.signal()
     }
-    init(dependencies: DaemonDependencies) { self.dependencies = dependencies }
+    init(dependencies: DaemonDependencies) {
+        self.dependencies = dependencies
+        if let saved = dependencies.savedFailures() {
+            let now = dependencies.now()
+            (limit, shapeLimit) = (saved.face.restored(now), saved.shape.restored(now))
+            shapePauses = max(0, min(saved.shapePauses, 6))
+            savedState = FailureState(face: limit, shape: shapeLimit, shapePauses: shapePauses)
+        }
+    }
+    /// Under `holderLock`, like every change of these. A match with nothing to forget writes nothing.
+    private func saveFailures() {
+        let state = FailureState(face: limit, shape: shapeLimit, shapePauses: shapePauses)
+        guard state != savedState else { return }
+        savedState = state
+        dependencies.saveFailures(state)
+    }
     func handle(_ command: String, euid: uid_t, clientFD: Int32? = nil, disconnected: @escaping () -> Bool = { false }) -> String {
         guard euid == 0 || euid == getuid() else {
             Log.log("connexion refusée")

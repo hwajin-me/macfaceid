@@ -692,6 +692,7 @@
   "dialog.admin.desc",
   "dialog.keychain.title",
   "dialog.keychain.desc",
+  "dialog.rejected",
   "dialog.requirement",
   "components.section",
   "components.section.footer",

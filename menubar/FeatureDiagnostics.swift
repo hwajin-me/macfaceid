@@ -124,7 +124,7 @@ extension Feature {
         }
         facts.lockAccess = LockScreenAccessibility.isTrusted
         facts.accessibility = LockScreenAccessibility.controlsAllApps
-        facts.password = LoginPasswordStore.isConfigured
+        facts.password = LoginPasswordStore.isConfigured && !StalePasswordGuard.rejected
         facts.protected = InstallIntegrity.isProtected()
         facts.safetyGuard = Status.guardActive
             && files.isExecutableFile(atPath: "/Library/Application Support/Mugshot/mugshot-guard")

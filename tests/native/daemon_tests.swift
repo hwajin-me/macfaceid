@@ -175,6 +175,19 @@ private final class PromptHUD: DaemonHUDSession {
         for _ in 0..<3 { check(strictScan(stranger) == "FAIL", "counted") }
         limitClock += 299
         check(strictScan(owner) == "FAIL paused", "sealed count and pause")
+        // A restarted engine neither forgets the pause nor takes a longer one from its file.
+        var kept: FailureState?
+        var keptDeps = limitDeps
+        keptDeps.savedFailures = { kept }
+        keptDeps.saveFailures = { kept = $0 }
+        func restartedScan(_ kind: [DaemonObservation]) -> String {
+            rows = kind
+            return Daemon(dependencies: keptDeps).handle("VERIFY_DIALOG admin", euid: getuid())
+        }
+        for _ in 0..<3 { check(restartedScan(stranger) == "FAIL", "counted across restarts") }
+        check(restartedScan(owner) == "FAIL paused", "still paused after a restart")
+        limitClock += 301
+        check(restartedScan(owner) == "OK" && kept == FailureState(), "a match forgets")
         custom.failures = 0
         check(strictScan(owner) == "OK", "no limit")
         // Face ID by default: a frontal face authenticates at once; more is asked only when needed.

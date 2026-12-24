@@ -600,6 +600,19 @@
       "ru": "Вводит пароль входа, когда приложение запрашивает связку ключей «login». Взгляд в камеру тогда разрешает доступ — включайте, только если это нужно.",
       "zh-Hans": "当 App 请求“login”钥匙串时输入登录密码。此时看向摄像头即会允许访问，请仅在需要时开启。"
     },
+    "dialog.rejected": {
+      "de": "Das gespeicherte Anmeldepasswort wurde abgelehnt. Speichere das neue unter Sperrbildschirm erneut.",
+      "en": "The saved login password was refused. Save the new one in the lock screen setup.",
+      "es": "Se rechazó la contraseña de inicio guardada. Guarda la nueva en la configuración de la pantalla bloqueada.",
+      "fr": "Le mot de passe de session enregistré a été refusé. Enregistrez le nouveau dans la configuration de l'écran verrouillé.",
+      "it": "La password di login salvata è stata rifiutata. Salva quella nuova nella configurazione della schermata di blocco.",
+      "ja": "保存済みのログインパスワードが拒否されました。ロック画面の設定で新しいパスワードを保存してください。",
+      "ko": "저장된 로그인 암호가 거절되었습니다. 잠금 화면 설정에서 새 암호를 저장하세요.",
+      "nl": "Het bewaarde inlogwachtwoord is geweigerd. Bewaar het nieuwe bij het instellen van het vergrendelscherm.",
+      "pt-BR": "A senha de login salva foi recusada. Salve a nova na configuração da tela bloqueada.",
+      "ru": "Сохранённый пароль входа отклонён. Сохраните новый в настройке экрана блокировки.",
+      "zh-Hans": "已存储的登录密码被拒绝。请在锁定屏幕设置中存储新密码。"
+    },
     "dialog.requirement": {
       "de": "Benötigt das gespeicherte Anmeldepasswort (Sperrbildschirm einrichten) und die Bedienungshilfen-Berechtigung.",
       "en": "Needs the stored login password (set up the lock screen) and Accessibility permission.",

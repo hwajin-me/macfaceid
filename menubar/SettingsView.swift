@@ -72,7 +72,10 @@ struct SettingsView: View {
     @ObservedObject private var sync = PreferenceSync.shared
     // Listé une fois : brancher un iPhone pendant que la fenêtre est ouverte est rare,
     // et ré-interroger AVFoundation à chaque rendu réveillerait le téléphone.
-    @State private var cameras = Cameras.list()
+    /// Asked once: SwiftUI evaluates a default each time it creates this view.
+    private static let firstCameras = Cameras.list()
+    @State private var cameras = SettingsView.firstCameras
+    @State private var sweeps = 0
     @State private var fusionDisplays = FusionDisplay.available()
     @State private var hasNotch = !NotchHaptics.connectedNotches().isEmpty
 
@@ -822,8 +825,8 @@ struct SettingsView: View {
                 SettingLabel(title: L("autofill.title"), detail: L("autofill.desc"))
             }
             if (settings.dialogMode == "together" || settings.dialogKeychain || settings.autofillSystem)
-                && !(LoginPasswordStore.isConfigured && accessibilityTrusted) {
-                Label(L("dialog.requirement"), systemImage: "exclamationmark.triangle.fill")
+                && !(LoginPasswordStore.isConfigured && accessibilityTrusted && !StalePasswordGuard.rejected) {
+                Label(L(StalePasswordGuard.rejected ? "dialog.rejected" : "dialog.requirement"), systemImage: "exclamationmark.triangle.fill")
                     .font(.callout)
                     .foregroundStyle(mugshotWarning)
                     .fixedSize(horizontal: false, vertical: true)
@@ -1010,11 +1013,13 @@ struct SettingsView: View {
                         if scan && !reduceMotion && notchMotion != "reduced" {
                             LinearGradient(colors: [.clear, eventTint, .clear], startPoint: .leading, endPoint: .trailing)
                                 .frame(width: 38, height: 1.5)
-                                .phaseAnimator([-12.0, 12.0]) { line, y in
-                                    line.offset(y: y)
+                                // A few sweeps after each change. Endless, it laid out the whole form on every frame.
+                                .phaseAnimator(Array(0...6), trigger: "\(sweeps) \(notchStyle) \(notchMotion) \(notchSpeed)") { line, phase in
+                                    line.offset(y: phase % 2 == 0 ? -12 : 12).opacity(phase == 0 ? 0 : 1)
                                 } animation: { _ in
                                     .easeInOut(duration: (notchMotion == "quick" ? 0.6 : 1.1) / notchSpeed)
                                 }
+                                .onAppear { sweeps += 1 }
                         }
                     }
                 let scene = previewState == "warning" ? "light" : previewState == "error" ? "mismatch" : previewState
@@ -1437,7 +1442,7 @@ struct SettingsView: View {
         protectedInstall = InstallIntegrity.isProtected()
         enrolled = Status.enrolled
         accessibilityTrusted = LockScreenAccessibility.isTrusted
-        hasPassword = settings.screenUnlockEnabled && LoginPasswordStore.isConfigured
+        hasPassword = settings.screenUnlockEnabled && LoginPasswordStore.isConfigured && !StalePasswordGuard.rejected
         // After the flags above: whether the seal is needed depends on them.
         HelperManager.shared.refreshSealState()
         if checkingComponents {
