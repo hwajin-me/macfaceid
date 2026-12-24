@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+- The menu bar icon pulses while your face is being scanned.
+
 ## [2.1.0] - 2026-12-24
 
 - Use a trackpad pattern instead of your face for sudo, administrator and system password dialogs (Beta): hold four or five fingers in your own shape, or draw a path over nine points. Unlocking the Mac with a pattern is a separate option, off by default.

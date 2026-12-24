@@ -2,6 +2,11 @@ name: Publish notarized macOS release
 on:
   push:
     tags: ['v*']
+  # A push to main that adds release-notes/vX.Y.Z.md releases that version once CI passed.
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
   workflow_dispatch:
     inputs:
       tag:
@@ -11,10 +16,50 @@ on:
 permissions:
   contents: write
 jobs:
+  tag:
+    if: >-
+      github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success'
+      && github.event.workflow_run.event == 'push'
+      && github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          persist-credentials: false
+      - id: tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.event.workflow_run.head_sha }}
+          CONFIGURED: >-
+            ${{ secrets.APPLE_TEAM_ID != '' && secrets.APPLE_APPLICATION_P12 != '' && secrets.APPLE_INSTALLER_P12 != ''
+            && secrets.ASC_PRIVATE_KEY != '' && secrets.APPLE_PROFILES_ZIP != ''
+            && secrets.APPLE_SPARKLE_PRIVATE_KEY != '' && secrets.TAP_DISPATCH_TOKEN != '' }}
+        run: |
+          set -euo pipefail
+          tag="$(find release-notes -name 'v*.md' -exec basename {} .md \; | sort -V | tail -1)"
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          if [[ "$CONFIGURED" != true ]]; then
+            echo "::notice::Release secrets are not set (scripts/setup-release-secrets.sh); nothing is published."
+            exit 0
+          fi
+          # A tag or a release (also a draft of a local release) means this version is taken.
+          gh api "repos/$GITHUB_REPOSITORY/releases" --paginate --jq '.[].tag_name' > "$RUNNER_TEMP/releases"
+          gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/v" --jq '.[].ref' >> "$RUNNER_TEMP/releases"
+          if grep -qxE "(refs/tags/)?${tag//./\\.}" "$RUNNER_TEMP/releases"; then exit 0; fi
+          grep -q "^## \[${tag#v}\]" .github/assets/CHANGELOG.md
+          gh api "repos/$GITHUB_REPOSITORY/git/refs" -f "ref=refs/tags/$tag" -f "sha=$SHA" > /dev/null
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
   release:
+    needs: tag
+    if: ${{ !cancelled() && (github.event_name != 'workflow_run' || needs.tag.outputs.tag != '') }}
     uses: hwajin-me/homebrew-tap/.github/workflows/macos-build-release.yml@08310dc1b13cc5f23ef43e7049f2cc9fc8f7f2b8
     with:
-      tag: ${{ inputs.tag || github.ref_name }}
+      tag: ${{ needs.tag.outputs.tag || inputs.tag || github.ref_name }}
       automation_ref: 08310dc1b13cc5f23ef43e7049f2cc9fc8f7f2b8
     secrets:
       APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}

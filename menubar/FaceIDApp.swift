@@ -14,6 +14,8 @@ import Sparkle
         process.standardInput = input
         process.standardOutput = log
         events.removeAll()
+        // A daemon that was replaced never ends its scans.
+        (NSApp.delegate as? AppController)?.scanChanged(nil)
         output = log.fileHandleForReading
         output?.readabilityHandler = { [weak self, weak process] handle in
             let data = handle.availableData
@@ -25,6 +27,8 @@ import Sparkle
                     let line = String(decoding: self.events[..<end], as: UTF8.self)
                     self.events.removeSubrange(...end)
                     let fields = line.split(separator: " ")
+                    if fields == ["SCAN_BEGIN"] { (NSApp.delegate as? AppController)?.scanChanged(1); continue }
+                    if fields == ["SCAN_END"] { (NSApp.delegate as? AppController)?.scanChanged(-1); continue }
                     if fields == ["AUTHZ_DEFERRED"] { SecurityDialogFace.shared.noteAuthorizationDeferred(); continue }
                     if fields.count == 2, fields[0] == "PEER_CANCEL", let nonce = Data(base64Encoded: String(fields[1])) {
                         PeerApproval.shared.cancel(nonce: nonce)
@@ -244,9 +248,55 @@ extension AppController: SPUUpdaterDelegate {
             ?? Bundle.main.path(forResource: "menubar-icon", ofType: "png").flatMap { NSImage(contentsOfFile: $0) }
         image?.isTemplate = true
         image?.size = NSSize(width: 18, height: 18)
+        menuImage = image
         button.image = image
         button.imagePosition = .imageOnly
         button.toolTip = "Mugshot"
+    }
+
+    private var menuImage: NSImage?
+    private var scans = 0
+    private var pulse: Timer?
+
+    /// The icon breathes while the engine scans; with Reduce Motion it is only dimmed.
+    /// `nil` forgets all scans.
+    func scanChanged(_ delta: Int?) {
+        scans = delta.map { max(0, scans + $0) } ?? 0
+        guard scans > 0 else { return stopPulse() }
+        guard pulse == nil, let base = menuImage else { return }
+        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            statusItem.button?.image = Self.faded(base, 0.5)
+            return
+        }
+        let frames = (0..<16).map { Self.faded(base, 0.65 + 0.35 * cos(Double($0) / 16 * 2 * .pi)) }
+        var next = 0
+        let started = Date()
+        let timer = Timer(timeInterval: 1.0 / 16, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                // No scan lasts this long: a lost end must not leave the icon moving.
+                guard let self, Date().timeIntervalSince(started) < 90 else { self?.scanChanged(nil); return }
+                next = (next + 1) % frames.count
+                self.statusItem.button?.image = frames[next]
+            }
+        }
+        // Also while a menu is open.
+        RunLoop.main.add(timer, forMode: .common)
+        pulse = timer
+    }
+
+    private func stopPulse() {
+        pulse?.invalidate()
+        pulse = nil
+        statusItem.button?.image = menuImage
+    }
+
+    private static func faded(_ image: NSImage, _ alpha: Double) -> NSImage {
+        let copy = NSImage(size: image.size, flipped: false) { rect in
+            image.draw(in: rect, from: .zero, operation: .sourceOver, fraction: alpha)
+            return true
+        }
+        copy.isTemplate = true
+        return copy
     }
 
     func applyVisibility() {

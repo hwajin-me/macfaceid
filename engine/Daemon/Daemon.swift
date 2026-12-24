@@ -461,6 +461,9 @@ final class Daemon {
         let forLock = verb == "VERIFY_LOCK" && policy.limits.patternUnlock
         let patterns = !diagnostic && (forLock || (shapeAsked && dependencies.atTheMac(.infinity)))
             ? PatternSet(shape: policy.limits.shape, path: policy.limits.path) : PatternSet()
+        // The app's menu bar icon moves while the camera is in use.
+        if !diagnostic { PeerGate.line("SCAN_BEGIN") }
+        defer { if !diagnostic { PeerGate.line("SCAN_END") } }
         let budget = RequestBudget(
             seconds: verb == "VERIFY_LOCK" ? Config.lockTimeoutS : privileged ? 8 : Config.verifyTimeoutS + 2,
             disconnected: disconnected)
