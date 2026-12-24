@@ -43,7 +43,7 @@ rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$RES"
 swiftc -O -swift-version 5 -target "$MUGSHOT_SWIFT_TARGET" -o "$APP/Contents/MacOS/Mugshot" \
   installer/PAMConfig.swift menubar/Branding.swift menubar/MugshotArtwork.swift menubar/Onboarding.swift menubar/EnrollmentStream.swift \
-  menubar/FaceArchive.swift menubar/FaceLibraryView.swift menubar/SettingsPolicy.swift menubar/SettingsView.swift menubar/SecuritySettings.swift menubar/FaceSettings.swift menubar/FingerShapeSettings.swift menubar/PatternSettings.swift helpers/PatternPad.swift menubar/FeaturePolicy.swift menubar/FeatureDiagnostics.swift engine/Core/SealLimits.swift engine/Core/FingerShape.swift engine/Core/DrawnPattern.swift menubar/SetupFlow.swift menubar/SetupSheet.swift menubar/Uninstaller.swift \
+  menubar/FaceArchive.swift menubar/HistorySync.swift menubar/AuthHistoryView.swift menubar/FaceLibraryView.swift menubar/SettingsPolicy.swift menubar/SettingsView.swift menubar/SecuritySettings.swift menubar/FaceSettings.swift menubar/FingerShapeSettings.swift menubar/PatternSettings.swift helpers/PatternPad.swift menubar/FeaturePolicy.swift menubar/FeatureDiagnostics.swift engine/Core/SealLimits.swift engine/Core/FingerShape.swift engine/Core/DrawnPattern.swift menubar/SetupFlow.swift menubar/SetupSheet.swift menubar/Uninstaller.swift \
   menubar/HelperManager.swift menubar/LoginPasswordStore.swift menubar/LockScreenUnlockCoordinator.swift menubar/DialogSignals.swift menubar/EngineRequest.swift engine/Core/EngineLocation.swift menubar/SecurityDialogFace.swift menubar/LockScreenSetup.swift \
   menubar/LockScreenTriggerPolicy.swift menubar/LockScreenDisplaysView.swift helpers/FusionDisplay.swift helpers/HUDText.swift \
   menubar/LegacyAgentMigration.swift \

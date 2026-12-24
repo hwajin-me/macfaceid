@@ -20,6 +20,10 @@ enum Config {
     }
     static let parallaxEnabled = flag("FACEID_PARALLAX", false)
     static let historyEnabled = flag("FACEID_HISTORY", true)
+    static let historyDays = [1, 7, 30, 60, 90].first { $0 == Int(number("FACEID_HISTORY_DAYS", 30)) } ?? 30
+    /// A picture of every authentication that succeeds: only with the history, and only when asked for.
+    static let photosEnabled = historyEnabled && flag("FACEID_PHOTOS", false)
+    static let photoFormat = ProcessInfo.processInfo.environment["FACEID_PHOTO_FORMAT"] ?? "heic"
     static let hudEnabled = flag("FACEID_HUD", true)
     static let defaultCosineThreshold: Float = 0.36
     static let cosineThreshold = Float(number("FACEID_THRESHOLD", Double(defaultCosineThreshold)))

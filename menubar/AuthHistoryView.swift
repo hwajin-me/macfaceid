@@ -1,0 +1,216 @@
+import SwiftUI
+
+/// Every scan this Mac keeps, and those the other Macs share, with the picture of each success.
+struct AuthHistoryView: View {
+    private enum Outcome: String, CaseIterable { case all, ok, failed }
+    private struct Row: Identifiable, Equatable {
+        let id: String
+        let mac: UUID?
+        let name: String
+        let scan: AuthScan
+    }
+    @Environment(\.dismiss) private var dismiss
+    @ObservedObject private var sync = HistorySync.shared
+    @State private var rows: [Row] = []
+    @State private var pictures: [String: URL] = [:]
+    @State private var copies: [UUID: HistoryCloud.Copy] = [:]
+    @State private var source = ""   // everything, "local", or the id of a Mac
+    @State private var outcome = Outcome.all
+    @State private var selected: String?
+    @State private var image: NSImage?
+    @State private var loading = false
+    @State private var removing = false
+
+    private var shown: [Row] {
+        rows.filter { row in
+            (source.isEmpty || source == (row.mac?.uuidString ?? "local"))
+                && (outcome == .all || (outcome == .ok) == (row.scan.outcome == "ok"))
+        }
+    }
+    private var current: Row? { rows.first { $0.id == selected } }
+    private var others: [(UUID, HistoryIndex)] {
+        copies.compactMap { mac, copy in if case .ready(let index) = copy { return (mac, index) } else { return nil } }
+            .sorted { $0.1.name < $1.1.name }
+    }
+    private func waiting(_ copy: HistoryCloud.Copy) -> Int { copies.values.filter { $0 == copy }.count }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 12) {
+                Picker(L("history.mac"), selection: $source) {
+                    Text(L("history.all-macs")).tag("")
+                    Text(L("history.this-mac")).tag("local")
+                    ForEach(others, id: \.0) { Text(verbatim: $0.1.name).tag($0.0.uuidString) }
+                }.fixedSize()
+                Picker(L("history.outcome"), selection: $outcome) {
+                    ForEach(Outcome.allCases, id: \.self) { Text(L("history.outcome." + $0.rawValue)).tag($0) }
+                }.pickerStyle(.segmented).labelsHidden().fixedSize()
+                Spacer()
+                if loading { ProgressView().controlSize(.small) }
+                Button(L("diag.refresh")) { load() }.disabled(loading)
+            }.padding(12)
+            Divider()
+            HStack(spacing: 0) {
+                List(shown, selection: $selected) { row in line(row).tag(row.id) }
+                    .frame(minWidth: 340)
+                    .overlay { if shown.isEmpty && !loading { Text(L("face.history.none")).foregroundStyle(.secondary) } }
+                Divider()
+                detail.frame(width: 300)
+            }
+            if waiting(.locked) > 0 || waiting(.downloading) > 0 || waiting(.outdated) > 0 {
+                Divider()
+                VStack(alignment: .leading, spacing: 4) {
+                    if waiting(.locked) > 0 { Label(L("history.locked"), systemImage: "lock").foregroundStyle(mugshotWarning) }
+                    if waiting(.outdated) > 0 { Label(L("history.outdated"), systemImage: "exclamationmark.triangle").foregroundStyle(mugshotWarning) }
+                    if waiting(.downloading) > 0 { Label(L("history.downloading"), systemImage: "icloud.and.arrow.down").foregroundStyle(.secondary) }
+                }.font(.callout).frame(maxWidth: .infinity, alignment: .leading).padding(10)
+            }
+            Divider()
+            HStack {
+                Text(String(format: L("history.count"), shown.count)).foregroundStyle(.secondary).monospacedDigit()
+                Spacer()
+                Button(L("ui.done")) { dismiss() }.keyboardShortcut(.defaultAction)
+            }.padding(12)
+        }
+        .frame(width: 720, height: 560)
+        .onAppear(perform: load)
+        .onChange(of: selected) { _, _ in show() }
+        .confirmationDialog(L("history.forget-mac.confirm"), isPresented: $removing, titleVisibility: .visible) {
+            Button(L("history.forget-mac"), role: .destructive) {
+                if let mac = UUID(uuidString: source) { source = ""; sync.forget(mac, load) }
+            }
+        }
+    }
+
+    private func line(_ row: Row) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: row.scan.outcome == "ok" ? "checkmark.circle.fill" : "xmark.circle")
+                .foregroundStyle(row.scan.outcome == "ok" ? Brand.statusGreen : .secondary).accessibilityHidden(true)
+            SettingLabel(title: L("face.kind.\(row.scan.kind)") + " · " + L("face.scan.\(row.scan.outcome)"),
+                         detail: Self.when(row.scan.date) + (row.mac == nil ? "" : " · " + row.name))
+            Spacer(minLength: 0)
+            if row.mac == nil, pictures[row.id] != nil {
+                Image(systemName: "photo").foregroundStyle(.secondary).accessibilityLabel(L("history.picture"))
+            }
+        }.accessibilityElement(children: .combine)
+    }
+
+    @ViewBuilder private var detail: some View {
+        if let row = current {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    if let image {
+                        Image(nsImage: image).resizable().scaledToFit().clipShape(RoundedRectangle(cornerRadius: 10))
+                            .accessibilityLabel(L("history.picture"))
+                    } else {
+                        RoundedRectangle(cornerRadius: 10).fill(.quaternary.opacity(0.5)).frame(height: 160)
+                            .overlay { Text(L("history.no-picture")).font(.callout).foregroundStyle(.secondary).padding() }
+                    }
+                    LabeledContent(L("history.when"), value: Self.when(row.scan.date))
+                    LabeledContent(L("history.what"), value: L("face.kind.\(row.scan.kind)"))
+                    LabeledContent(L("history.outcome"), value: L("face.scan.\(row.scan.outcome)"))
+                    LabeledContent(L("history.mac")) { Text(verbatim: row.name) }
+                    LabeledContent(L("history.took"), value: String(format: "%.1f s", row.scan.seconds))
+                    if let score = row.scan.score { LabeledContent(L("history.score"), value: String(format: "%.2f", score)) }
+                    if row.scan.turn == true { Text(L("face.scan.turned")).foregroundStyle(.secondary) }
+                    if row.scan.shape == true { Text(L("patterns.history")).foregroundStyle(.secondary) }
+                    if row.mac == nil, row.scan.id != nil {
+                        HStack {
+                            if let url = pictures[row.id] {
+                                Button(L("history.reveal")) { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+                            }
+                            Button(L("history.delete"), role: .destructive) { delete(row) }.disabled(loading)
+                        }
+                    }
+                }.padding(14)
+            }
+        } else if UUID(uuidString: source) != nil {
+            VStack(spacing: 12) {
+                Text(L("history.select")).foregroundStyle(.secondary)
+                Button(L("history.forget-mac"), role: .destructive) { removing = true }
+            }.frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            Text(L("history.select")).foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    private static func when(_ seconds: Double) -> String {
+        Date(timeIntervalSince1970: seconds).formatted(date: .abbreviated, time: .standard)
+    }
+
+    private func load() {
+        guard !loading else { return }
+        loading = true
+        let days = Settings.shared.historyDays
+        DispatchQueue.global(qos: .userInitiated).async {
+            let folder = URL(fileURLWithPath: Paths.supportDir)
+            let scans = LocalHistory.scans(in: folder, days: days), photos = LocalHistory.photos(in: folder)
+            DispatchQueue.main.async {
+                pictures = photos
+                sync.others { found in
+                    copies = found
+                    var all = scans.enumerated().map { Row(id: $1.id ?? "local-\($0)", mac: nil, name: L("history.this-mac"), scan: $1) }
+                    for (mac, copy) in found {
+                        guard case .ready(let index) = copy else { continue }
+                        all += index.scans.enumerated().map { Row(id: "\(mac)/\($1.id ?? String($0))", mac: mac, name: index.name, scan: $1) }
+                    }
+                    rows = all.sorted { $0.scan.date > $1.scan.date }
+                    loading = false
+                    if current == nil { selected = nil }
+                    show()
+                }
+            }
+        }
+    }
+    private func show() {
+        image = nil
+        guard let row = current, let id = row.scan.id else { return }
+        guard let mac = row.mac else {
+            image = pictures[id].flatMap { NSImage(contentsOf: $0) }
+            return
+        }
+        guard row.scan.outcome == "ok" else { return }
+        sync.photo(id, of: mac) { data in
+            if selected == row.id { image = data.flatMap(NSImage.init(data:)) }
+        }
+    }
+    private func delete(_ row: Row) {
+        guard let id = row.scan.id else { return }
+        loading = true
+        let env = Settings.shared.env
+        DispatchQueue.global(qos: .userInitiated).async {
+            _ = Run.faceid(["face-data", "forget-scan", id], env: env)
+            DispatchQueue.main.async {
+                loading = false
+                selected = nil
+                load()
+                sync.poll()
+            }
+        }
+    }
+}
+
+/// Asks for the passphrase that all Macs share before the history leaves this one.
+struct HistoryPassphraseSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @State private var passphrase = ""
+    @State private var again = ""
+    @State private var failed = false
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Label(L("history.sync.title"), systemImage: "icloud").font(.headline)
+            Text(L("history.sync.passphrase")).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            SecureField(L("ui.sync-passphrase-12-characters"), text: $passphrase)
+            SecureField(L("history.sync.again"), text: $again)
+            if failed { Text(L("history.sync.failed")).font(.callout).foregroundStyle(mugshotWarning) }
+            HStack {
+                Spacer()
+                Button(L("ui.cancel-action"), role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
+                Button(L("history.sync.start")) {
+                    HistorySync.shared.enable(passphrase) { saved in if saved { dismiss() } else { failed = true } }
+                }
+                .keyboardShortcut(.defaultAction).disabled(passphrase.count < 12 || passphrase != again)
+            }
+        }.padding(20).frame(width: 420)
+    }
+}

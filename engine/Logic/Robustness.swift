@@ -130,15 +130,29 @@ enum Robustness {
         defer { lock.unlock() }
         let rows = read(enrolled)
         let preferred = rows.filter { $0["bucket"] as? String == bucket }
-        let candidates = (preferred.isEmpty ? rows : preferred).compactMap {
-            ($0["vector"] as? [NSNumber])?.map(\.floatValue)
-        }
-        // Require corroboration rather than trusting one unusually close learned sample.
-        let scores = candidates.map { Cosine.similarity(v, $0) }.sorted(by: >)
-        guard scores.count >= 2 else { return base }
-        let aggregate = (scores[0] + scores[1]) / 2
+        // Require corroboration rather than trusting one unusually close learned sample. Looks that
+        // proved themselves count for more; those that let someone else come close count no longer.
+        let candidates = (preferred.isEmpty ? rows : preferred).filter { weight($0) >= 0.15 }.compactMap { row in
+            (row["vector"] as? [NSNumber]).map { (score: Cosine.similarity(v, $0.map(\.floatValue)), weight: weight(row)) }
+        }.sorted { $0.score > $1.score }
+        guard candidates.count >= 2 else { return base }
+        let (a, b) = (candidates[0], candidates[1])
+        let aggregate = (a.score * a.weight + b.score * b.weight) / (a.weight + b.weight)
         return max(base, min(aggregate, base + 0.03))
     }
+    /// How far a learned look is trusted, 0...1. Files from before this have none: in the middle.
+    private static func weight(_ row: [String: Any]) -> Float {
+        guard let w = (row["weight"] as? NSNumber)?.floatValue, w.isFinite else { return 0.5 }
+        return min(max(w, 0), 1)
+    }
+    private static func unit(_ v: [Float]) -> [Float] {
+        let norm = sqrt(v.reduce(0) { $0 + $1 * $1 })
+        return norm > 0 ? v.map { $0 / norm } : v
+    }
+    /// Reinforcement after every accepted scan. The learned look that resembles this face gains
+    /// weight and moves a little towards it; the others of the same light fade. A face unlike all of
+    /// them becomes a new look in place of the least trusted. Always held close to the enrolled
+    /// faces, so that many small steps cannot drift to someone else.
     static func learn(_ v: [Float], enrolled: [[Float]], bucket: String) {
         guard Config.adaptiveEnabled, ["dark", "normal", "bright"].contains(bucket), !enrolled.isEmpty,
             v.contains(where: { $0 != 0 }), v.allSatisfy(\.isFinite),
@@ -159,20 +173,40 @@ enum Robustness {
         defer { lock.unlock() }
         try? LogicStorage.locked("adaptive.lock", nonblocking: true) {
             var rows = read(enrolled)
-            // Repeated frames must not crowd out independent lighting observations.
-            guard !rows.contains(where: { row in
-                guard row["bucket"] as? String == bucket,
-                    let vector = row["vector"] as? [NSNumber] else { return false }
-                return Cosine.similarity(v, vector.map(\.floatValue)) > 0.995
-            }) else { return }
-            rows.append(["bucket": bucket, "vector": v, "date": Date().timeIntervalSince1970.rounded()])
-            var counts: [String: Int] = [:]
-            rows = rows.reversed().filter { row in
-                let b = row["bucket"] as! String
-                counts[b, default: 0] += 1
-                return counts[b]! <= 4
-            }.reversed()
+            let same = rows.indices.filter { rows[$0]["bucket"] as? String == bucket }
+            func vector(_ i: Int) -> [Float] { (rows[i]["vector"] as? [NSNumber])?.map(\.floatValue) ?? [] }
+            let nearest = same.map { (index: $0, score: Cosine.similarity(v, vector($0))) }.max { $0.score < $1.score }
+            let now = Date().timeIntervalSince1970.rounded()
+            for i in same where i != nearest?.index { rows[i]["weight"] = weight(rows[i]) * 0.98 }
+            if let nearest, nearest.score > 0.95 {
+                let i = nearest.index, step: Float = 0.1
+                let moved = zip(unit(vector(i)), unit(v)).map { $0 * (1 - step) + $1 * step }
+                if Cosine.best(moved, enrolled) >= threshold + margin, Cosine.similarity(moved, centroid) >= 0.75 {
+                    rows[i]["vector"] = moved
+                }
+                rows[i]["weight"] = weight(rows[i]) + 0.2 * (1 - weight(rows[i]))
+                rows[i]["date"] = now
+            } else {
+                if same.count >= 4, let weakest = same.min(by: { weight(rows[$0]) < weight(rows[$1]) }) { rows.remove(at: weakest) }
+                rows.append(["bucket": bucket, "vector": v, "date": now, "weight": Float(0.5)])
+            }
             try store(rows, enrolled: enrolled)
+        }
+    }
+    /// The opposite reward: a face that is clearly someone else came this close to a learned look.
+    static func discourage(_ v: [Float], enrolled: [[Float]]) {
+        guard Config.adaptiveEnabled, v.allSatisfy(\.isFinite), v.contains(where: { $0 != 0 }), lock.try() else { return }
+        defer { lock.unlock() }
+        try? LogicStorage.locked("adaptive.lock", nonblocking: true) {
+            var rows = read(enrolled)
+            var changed = false
+            for i in rows.indices {
+                guard let look = (rows[i]["vector"] as? [NSNumber])?.map(\.floatValue), look.count == v.count,
+                      Cosine.similarity(v, look) >= Config.cosineThreshold else { continue }
+                rows[i]["weight"] = weight(rows[i]) * 0.5
+                changed = true
+            }
+            if changed { try store(rows.filter { weight($0) >= 0.1 }, enrolled: enrolled) }
         }
     }
     /// What was learned, for Settings › Face: never the vectors themselves.
@@ -183,6 +217,7 @@ enum Robustness {
             let vector = (row["vector"] as? [NSNumber])?.map(\.floatValue) ?? []
             var item: [String: Any] = ["id": Library.key(vector), "bucket": row["bucket"] ?? "normal",
                                        "score": Double(Cosine.best(vector, enrolled))]
+            item["weight"] = Double(weight(row))
             if let date = row["date"] { item["date"] = date }
             return item
         }

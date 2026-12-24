@@ -250,6 +250,12 @@ final class Settings: ObservableObject {
     @Published var adaptive: Bool { didSet { d.set(adaptive, forKey: "faceid.adaptive") } }
     /// Keep the outcome of the last scans (engine/Logic/ScanHistory.swift).
     @Published var history: Bool { didSet { d.set(history, forKey: "faceid.history") } }
+    /// How long scans and pictures are kept (engine/Core/Config.swift).
+    static let historyChoices = [1, 7, 30, 60, 90], photoFormats = ["heic", "jpg", "webp"]
+    @Published var historyDays: Int { didSet { d.set(historyDays, forKey: "faceid.historyDays") } }
+    /// A picture of every successful authentication. Off until asked for: it shows whoever is there.
+    @Published var photos: Bool { didSet { d.set(photos, forKey: "faceid.photos") } }
+    @Published var photoFormat: String { didSet { d.set(photoFormat, forKey: "faceid.photoFormat") } }
     @Published var hud: Bool { didSet { d.set(hud, forKey: "faceid.hud") } }
     @Published var screenUnlockEnabled: Bool {
         didSet { d.set(screenUnlockEnabled, forKey: "faceid.screenUnlock") }
@@ -319,6 +325,10 @@ final class Settings: ObservableObject {
         gaze = d.bool(forKey: "faceid.gaze")
         adaptive = d.object(forKey: "faceid.adaptive") as? Bool ?? true
         history = d.object(forKey: "faceid.history") as? Bool ?? true
+        let days = d.integer(forKey: "faceid.historyDays")
+        historyDays = Self.historyChoices.contains(days) ? days : 30
+        photos = d.bool(forKey: "faceid.photos")
+        photoFormat = d.string(forKey: "faceid.photoFormat").flatMap { Self.photoFormats.contains($0) ? $0 : nil } ?? "heic"
         hud = d.object(forKey: "faceid.hud") as? Bool ?? true
         screenUnlockEnabled = d.object(forKey: "faceid.screenUnlock") as? Bool ?? false
         scanOnHover = d.object(forKey: "faceid.scanOnHover") as? Bool ?? false
@@ -352,6 +362,9 @@ final class Settings: ObservableObject {
                  "FACEID_THRESHOLD": String(format: "%.2f", threshold),
                  "FACEID_ADAPTIVE": adaptive ? "1" : "0",
                  "FACEID_HISTORY": history ? "1" : "0",
+                 "FACEID_HISTORY_DAYS": String(historyDays),
+                 "FACEID_PHOTOS": photos ? "1" : "0",
+                 "FACEID_PHOTO_FORMAT": photoFormat,
                  "FACEID_PARALLAX": parallax ? "1" : "0",
                  "FACEID_CAMERA_STANDBY": RecognitionEnvironment.shared.standbyValue,
                  "FACEID_HUD": hud ? "1" : "0",

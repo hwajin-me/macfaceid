@@ -141,6 +141,7 @@ enum Uninstaller {
     static func removeUserState(deleteData: Bool) -> Bool {
         let helperCleared = HelperManager.shared.unregister()
         let keychainCleared = LoginPasswordStore.delete()
+        HistorySync.shared.uninstall(deleteData: deleteData)
         let peerCleared = PeerSigningKey.delete()
         let syncCleared = ProfileSyncCredential.remove()
         UserDefaults.standard.removeObject(forKey: "faceid.profileAutoSync.v1")

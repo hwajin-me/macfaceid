@@ -108,7 +108,7 @@ enum FaceCloud {
         }
     }
 
-    private static func boundedRead(_ url: URL, range: ClosedRange<Int>) throws -> Data {
+    static func boundedRead(_ url: URL, range: ClosedRange<Int>) throws -> Data {
         let fd = open(url.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
         guard fd >= 0 else { throw CocoaError(.fileReadCorruptFile) }
         defer { close(fd) }

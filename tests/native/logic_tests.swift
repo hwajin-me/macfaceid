@@ -2,6 +2,7 @@ import CoreGraphics
 import CryptoKit
 import Darwin
 import Foundation
+import ImageIO
 
 @main struct LogicTests {
     static func main() throws {
@@ -82,6 +83,95 @@ import Foundation
         check(
             Robustness.match(vector, enrolled: [vector], bucket: "normal", adaptive: false)
                 == Cosine.best(vector, [vector]), "adaptive disabled score")
+        // Reinforcement: a success strengthens the look it resembles, a stranger weakens it.
+        do {
+            func look(_ amount: Float) -> [Float] { (0..<128).map { 1 + amount * ($0 % 2 == 0 ? 1 : -1) } }
+            func weights() -> [Double] { Robustness.summary([vector]).compactMap { $0["weight"] as? Double } }
+            let start = weights()[0]
+            Robustness.learn(vector, enrolled: [vector], bucket: "normal")
+            check(weights()[0] > start && weights()[0] <= 1, "a success strengthens its look")
+            Robustness.learn(look(0.5), enrolled: [vector], bucket: "normal")
+            check(weights().count == 2 && weights()[1] == 0.5, "another look starts in the middle")
+            let before = weights()
+            Robustness.learn(vector, enrolled: [vector], bucket: "normal")
+            check(weights()[1] < before[1], "looks that do not help fade")
+            for _ in 0..<200 { Robustness.learn(look(0.7), enrolled: [vector], bucket: "normal") }
+            check(Robustness.summary([vector]).allSatisfy { ($0["score"] as! Double) >= Double(Config.cosineThreshold) + Config.adaptiveMargin },
+                  "many small steps never leave the enrolled face")
+            Robustness.learn(vector.map { -$0 }, enrolled: [vector], bucket: "normal")
+            check(Robustness.summary([vector]).allSatisfy { ($0["score"] as! Double) > 0 }, "another face is never learned")
+            for _ in 0..<6 { Robustness.discourage(vector, enrolled: [vector]) }
+            check(weights().isEmpty, "looks a stranger comes close to are dropped")
+        }
+        // WebP: read back by macOS, pixel by pixel.
+        do {
+            var seed: UInt32 = 7
+            func noise() -> UInt8 { seed = seed &* 1_664_525 &+ 1_013_904_223; return UInt8(truncatingIfNeeded: seed >> 24) }
+            func pixels(_ data: Data) -> (Int, Int, [UInt8])? {
+                guard let source = CGImageSourceCreateWithData(data as CFData, nil), let image = CGImageSourceCreateImageAtIndex(source, 0, nil)
+                else { return nil }
+                var out = [UInt8](repeating: 0, count: image.width * image.height * 4)
+                let space = image.colorSpace ?? CGColorSpaceCreateDeviceRGB()
+                guard let context = CGContext(data: &out, width: image.width, height: image.height, bitsPerComponent: 8,
+                                              bytesPerRow: image.width * 4, space: space, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)
+                else { return nil }
+                context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+                return (image.width, image.height, out)
+            }
+            for (w, h, kind) in [(1, 1, 0), (2, 1, 1), (1, 7, 1), (17, 13, 1), (64, 48, 2), (320, 320, 3), (513, 5, 3), (40, 40, 4)] {
+                let image = BGRImage(width: w, height: h, pixels: (0..<w * h * 3).map { i in
+                    let x = i / 3 % w, y = i / 3 / w
+                    switch kind {
+                    case 0: return 200
+                    case 1: return noise()
+                    case 2: return UInt8((x * 3 + y * 2 + i % 3 * 20) % 256)
+                    case 3: return UInt8(min(255, 60 + x * 100 / w + y * 60 / h + Int(noise() % 6)))
+                    default: return i == 0 ? 1 : 0
+                    }
+                })
+                guard let data = WebP.encode(image), let (rw, rh, back) = pixels(data) else { check(false, "WebP \(w)x\(h) is readable"); continue }
+                check(rw == w && rh == h && (0..<w * h).allSatisfy {
+                    back[$0 * 4] == image.pixels[$0 * 3 + 2] && back[$0 * 4 + 1] == image.pixels[$0 * 3 + 1] && back[$0 * 4 + 2] == image.pixels[$0 * 3]
+                }, "WebP \(w)x\(h) kind \(kind) is lossless")
+                if kind == 3 { check(data.count < w * h * 3 * 2 / 3 || h < 9, "WebP is smaller than the pixels") }
+            }
+        }
+        // Pictures of successful scans.
+        do {
+            let frame = BGRImage(width: 640, height: 480, pixels: (0..<640 * 480 * 3).map { UInt8($0 / 1920 % 200) })
+            let face = CGRect(x: 580, y: 10, width: 100, height: 120)
+            func names() -> [String] { ((try? FileManager.default.contentsOfDirectory(atPath: PhotoLog.directory.path)) ?? []).sorted() }
+            check(PhotoLog.portrait(frame, face: face, side: 240).width == 240, "cut around the face, inside the frame")
+            check(PhotoLog.portrait(frame, face: CGRect(x: CGFloat.nan, y: 0, width: 1, height: 1), side: 240).width == 640, "no face box, no crash")
+            var ids = [String]()
+            for format in ["heic", "jpg", "webp"] {
+                ids.append(UUID().uuidString)
+                PhotoLog.add(frame, face: face, id: ids.last!, format: format)
+                check(names().count == ids.count - 1, "no picture without its scan")
+                ScanHistory.add(ScanRecord(id: ids.last!, verb: "VERIFY_SUDO", dialog: nil, ok: true, reason: "score=0.7", seconds: 1))
+                PhotoLog.add(frame, face: face, id: ids.last!, format: format)
+            }
+            check(names().count == 3 && Set(names().map { String($0.split(separator: ".")[1]) }).isSubset(of: ["heic", "jpg", "webp"]), "one picture each")
+            check(names().contains { $0.hasSuffix(".webp") } && names().contains { $0.hasSuffix(".jpg") }, "in the chosen format")
+            let mode = try FileManager.default.attributesOfItem(atPath: PhotoLog.directory.appendingPathComponent(names()[0]).path)[.posixPermissions] as? Int
+            check(mode == 0o600, "readable by this user only")
+            PhotoLog.add(frame, face: face, id: "../../escape", format: "jpg")
+            check(names().count == 3, "an id is an id")
+            check(PhotoLog.parse("1-\(ids[0]).png") == nil && PhotoLog.parse("x.jpg") == nil && PhotoLog.parse("1-\(ids[0]).jpg")?.id == ids[0], "file names")
+            try ScanHistory.remove(ids[0])
+            PhotoLog.add(frame, face: face, id: ids[0], format: "jpg")
+            check(names().count == 2 && !ScanHistory.read().contains { $0["id"] as? String == ids[0] }, "a scan is removed with its picture")
+            try ScanHistory.prune(now: Date().addingTimeInterval(29 * 86400))
+            check(names().count == 2, "kept for the chosen days")
+            try ScanHistory.prune(now: Date().addingTimeInterval(31 * 86400))
+            check(names().isEmpty, "then gone")
+            ScanHistory.add(ScanRecord(id: ids[1], verb: "VERIFY_SUDO", dialog: nil, ok: true, reason: "score=0.7", seconds: 1))
+            PhotoLog.add(frame, face: face, id: ids[1], format: "jpg")
+            check(names().count == 1, "one more")
+            try ScanHistory.clear()
+            PhotoLog.add(frame, face: face, id: ids[1], format: "jpg")
+            check(names().isEmpty, "cleared with the history")
+        }
         // Learned looks: listed without vectors and forgotten one by one. They never join the
         // enrollment: a program running as the user could have written them.
         do {
@@ -108,7 +198,7 @@ import Foundation
             check(try Library.read().count == 4, "damaged descriptions keep the vectors")
             ScanHistory.add(ScanRecord(verb: "VERIFY_SUDO", dialog: nil, ok: false, reason: "mismatch best=0.120 frames=9", seconds: 1.234))
             for _ in 0..<60 { ScanHistory.add(ScanRecord(verb: "VERIFY_LOCK", dialog: nil, ok: true, reason: "score=0.700", seconds: 0.4)) }
-            check(ScanHistory.read().count == ScanHistory.limit, "history is bounded")
+            check(ScanHistory.read().count == 61 && Set(ScanHistory.read().compactMap { $0["id"] as? String }).count == 61, "every scan kept, each with its id")
             try ScanHistory.prune(now: Date().addingTimeInterval(31 * 86400))
             check(ScanHistory.read().isEmpty, "expired scans removed from disk and cache")
             let fresh = [["date": Date().timeIntervalSince1970]]

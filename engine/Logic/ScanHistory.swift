@@ -1,8 +1,9 @@
 import Foundation
 
-/// The outcome of one scan, kept for Settings › Face: what asked, when, how it ended. Never an
-/// image or a face vector.
+/// The outcome of one scan, kept for Settings › Face: what asked, when, how it ended. Never a face
+/// vector; a picture only in `PhotoLog`, under the same `id`.
 struct ScanRecord {
+    var id = UUID().uuidString
     let verb: String
     let dialog: String?
     let ok: Bool
@@ -40,22 +41,22 @@ struct ScanRecord {
 }
 
 enum ScanHistory {
-    static let limit = 50
-    private static let retention: TimeInterval = 30 * 86400
+    static let limit = 5000, sizeLimit = 2 * 1024 * 1024
+    static var retention: TimeInterval { TimeInterval(Config.historyDays) * 86400 }
     private static let cacheLock = NSLock()
     private static var cached: (data: Data, rows: [[String: Any]])?
     static var url: URL { LogicStorage.path("history.json") }
 
     static func add(_ record: ScanRecord, at date: Date = Date()) {
         guard Config.historyEnabled else { return }
-        var row: [String: Any] = ["date": date.timeIntervalSince1970.rounded(), "kind": record.kind,
+        var row: [String: Any] = ["id": record.id, "date": date.timeIntervalSince1970.rounded(), "kind": record.kind,
                                   "outcome": record.outcome, "seconds": (record.seconds * 100).rounded() / 100]
         if record.verb == "DIAGNOSE", let mode = record.dialog { row["diagnostic"] = mode }
         if let score = record.score, score >= 0 { row["score"] = (score * 1000).rounded() / 1000 }
         if record.reason.contains("head-turn") { row["turn"] = true }
         if record.ok && record.reason == "finger-shape" { row["shape"] = true }
         try? LogicStorage.locked("history.lock") {
-            try store(Array((read() + [row]).suffix(limit)))
+            try store(retained((load() ?? []) + [row], now: date))
         }
     }
     private static func store(_ rows: [[String: Any]]) throws {
@@ -66,7 +67,7 @@ enum ScanHistory {
 
     private static func load() -> [[String: Any]]? {
         // The settings CLI can clear history while the daemon is running.
-        guard let (data, _) = Robustness.boundedRead(url.path) else {
+        guard let (data, _) = Robustness.boundedRead(url.path, limit: sizeLimit) else {
             cacheLock.withLock { cached = nil }
             return nil
         }
@@ -83,20 +84,34 @@ enum ScanHistory {
         return Array(rows.filter { ($0["date"] as? Double ?? 0) >= cutoff }.suffix(limit))
     }
 
+    static func containsLocked(_ id: String) -> Bool {
+        (load() ?? []).contains { $0["id"] as? String == id }
+    }
+
     static func read() -> [[String: Any]] {
         retained(load() ?? [], now: Date())
     }
 
     static func prune(now: Date = Date()) throws {
         try LogicStorage.locked("history.lock") {
+            PhotoLog.pruneLocked(now: now)
             guard let rows = load() else { return }
             let recent = retained(rows, now: now)
             if recent.count != rows.count { try store(recent) }
         }
     }
 
+    /// One scan and its picture.
+    static func remove(_ id: String) throws {
+        try LogicStorage.locked("history.lock") {
+            try PhotoLog.removeLocked(id: id)
+            try store((load() ?? []).filter { $0["id"] as? String != id })
+        }
+    }
+
     static func clear() throws {
         try LogicStorage.locked("history.lock") {
+            try PhotoLog.removeLocked()
             if FileManager.default.fileExists(atPath: url.path) { try FileManager.default.removeItem(at: url) }
             cacheLock.withLock { cached = nil }
         }

@@ -95,6 +95,8 @@ final class NativeDaemonCapture: DaemonCapture {
             parallax: Parallax.sample(image, face),
             spoof: spoofReading(image, face),
             learn: { Robustness.learn(vector, enrolled: self.policy.enrolled, bucket: bucket) },
+            unlike: { Robustness.discourage(vector, enrolled: self.policy.enrolled) },
+            photo: Config.photosEnabled ? { PhotoLog.add(image, face: face.rect, id: $0) } : nil,
             cheekChroma: { LowLight.chroma(image, face: face) }, arrived: arrived, presentationTime: timestamp)
     }
     /// Glare every frame (about 2 ms); rectangles on the first frame of a face, before it can

@@ -86,6 +86,7 @@ job pam-module c_module pam-module -DTEST_PAM -framework CoreFoundation -framewo
 job auth-plugin c_module auth-plugin -framework CoreFoundation -framework Security -framework SystemConfiguration -lbsm
 job peer-proof compile_run peer-proof menubar/PeerProof.swift tests/peer_proof.swift
 job dialog-signals compile_run dialog-signals menubar/DialogSignals.swift tests/dialog_signals/main.swift
+job history-sync compile_run history-sync menubar/FaceArchive.swift menubar/HistorySync.swift tests/history_sync.swift
 job recognition-policy compile_run recognition-policy menubar/RecognitionPolicy.swift helpers/HUDText.swift menubar/PreferenceSync.swift tests/recognition_policy.swift
 job feature-policy compile_run feature-policy -parse-as-library menubar/FeaturePolicy.swift tests/feature_policy.swift
 job settings-policy compile_run settings-policy -parse-as-library menubar/SettingsPolicy.swift tests/settings_policy.swift

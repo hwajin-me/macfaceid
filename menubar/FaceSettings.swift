@@ -191,6 +191,7 @@ struct FaceData: Decodable {
         let id, bucket: String
         let score: Double
         let date: Double?
+        let weight: Double?
     }
     struct Scan: Decodable {
         let date, seconds: Double
@@ -216,6 +217,9 @@ struct FaceDataSection: View {
     @State private var busy = false
     @State private var message = ""
     @State private var pending: Action?
+    @ObservedObject private var sync = HistorySync.shared
+    @State private var browsing = false
+    @State private var asking = false
 
     private enum Action: String, Identifiable {
         case resetLearned, clearImages, clearHistory, erase
@@ -340,6 +344,29 @@ struct FaceDataSection: View {
             Toggle(isOn: $settings.history.onChange(apply)) {
                 SettingLabel(title: L("face.history.keep"), detail: L("face.history.desc"))
             }
+            Picker(L("history.days"), selection: $settings.historyDays.onChange { apply(); sync.poll() }) {
+                ForEach(Settings.historyChoices, id: \.self) { Text(String(format: L($0 == 1 ? "history.day" : "history.days.count"), $0)).tag($0) }
+            }.disabled(!settings.history)
+            Toggle(isOn: $settings.photos.onChange(apply)) {
+                SettingLabel(title: L("history.photos.title"), detail: L("history.photos.desc"))
+            }.disabled(!settings.history)
+            if settings.photos {
+                Picker(selection: $settings.photoFormat.onChange(apply)) {
+                    Text(verbatim: "HEIC").tag("heic")
+                    Text(verbatim: "JPG").tag("jpg")
+                    Text(verbatim: "WebP").tag("webp")
+                } label: {
+                    SettingLabel(title: L("history.format"), detail: settings.photoFormat == "webp" ? L("history.format.webp") : nil)
+                }.disabled(!settings.history)
+            }
+            Toggle(isOn: Binding(get: { sync.enabled }, set: { $0 ? (asking = true) : sync.disable() })) {
+                SettingLabel(title: L("history.sync.title"), detail: L("history.sync.desc"))
+            }
+            if sync.enabled {
+                Toggle(L("history.sync.photos"), isOn: $sync.photos)
+            }
+            if !sync.status.isEmpty { Text(verbatim: sync.status).font(.caption).foregroundStyle(.secondary) }
+            Button(L("history.show")) { browsing = true }
             if let scans = data?.history, !scans.isEmpty {
                 ForEach(Array(scans.suffix(10).reversed().enumerated()), id: \.offset) { _, scan in
                     HStack(spacing: 10) {
@@ -360,6 +387,8 @@ struct FaceDataSection: View {
             Text(L("face.history.title"))
         }
         .disabled(busy)
+        .sheet(isPresented: $browsing, onDismiss: { run(["face-data"]) }) { AuthHistoryView() }
+        .sheet(isPresented: $asking) { HistoryPassphraseSheet() }
     }
 
     private static func when(_ seconds: Double) -> String {
@@ -367,6 +396,7 @@ struct FaceDataSection: View {
     }
     private static func detail(_ look: FaceData.Look) -> String {
         let score = String(format: L("face.score"), look.score)
+            + (look.weight.map { " · " + String(format: L("face.learn.trust"), Int(($0 * 100).rounded())) } ?? "")
         return look.date.map { when($0) + " · " + score } ?? score
     }
     private static func detail(_ scan: FaceData.Scan) -> String {
@@ -397,6 +427,7 @@ struct FaceDataSection: View {
                 busy = false
                 data = decoded ?? data
                 message = result.code == 0 ? "" : L(decoded == nil ? "face.data.unreadable" : "face.data.failed")
+                if command.last == "clear-history" || facesChanged { sync.poll() }
                 guard facesChanged, result.code == 0 else { return }
                 HelperManager.shared.scheduleSeal(threshold: settings.threshold)
                 changed()

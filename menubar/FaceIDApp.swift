@@ -340,6 +340,7 @@ extension AppController: SPUUpdaterDelegate {
         // restart only when its environment changed, once the burst settles.
         PreferenceSync.shared.applied = { [weak self] in self?.restartDaemonIfChanged() }
         PreferenceSync.shared.start()
+        HistorySync.shared.start()
         ProfileAutoSync.shared.start()
         refresh()
 

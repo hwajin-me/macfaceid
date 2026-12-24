@@ -91,7 +91,7 @@ See **Customize lock-screen behavior** in the [setup guide](#setup-guide).
 
 Mugshot uses a standard 2D camera. Photos or videos can fool webcam recognition even with spoof checks enabled. Choose the head-turn policy in **Security** based on where you enable recognition.
 
-Recognition runs on the Mac. Mugshot uses macOS Keychain to keep the optional login password locally for session unlock and supported password prompts. macOS requires you to grant camera and system permissions yourself. [Report vulnerabilities privately on GitHub](../../security/advisories/new).
+Recognition runs on the Mac. The scan history (1 to 90 days, under **Face › Data**) can also keep a picture of every successful authentication: off by default, stored in your Library folder, and deleted with the history. Optional iCloud Drive sync encrypts history and pictures with your passphrase first. What Mugshot learns from successful scans is used by the test scan only, never to unlock the Mac or approve a password prompt. Mugshot uses macOS Keychain to keep the optional login password locally for session unlock and supported password prompts. macOS requires you to grant camera and system permissions yourself. [Report vulnerabilities privately on GitHub](../../security/advisories/new).
 
 ## Troubleshooting and removal
 

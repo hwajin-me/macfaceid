@@ -9,6 +9,7 @@ enum FaceDataCommand {
             case "show": break
             case "forget" where args.count == 2: try Robustness.forget(args[1], enrolled: vectors(Library.read()))
             case "clear-history": try ScanHistory.clear()
+            case "forget-scan" where args.count == 2 && UUID(uuidString: args[1]) != nil: try ScanHistory.remove(args[1])
             case "clear-images": try clearImages()
             case "erase": try erase()
             default: return 2
@@ -42,7 +43,7 @@ enum FaceDataCommand {
             "consistency": consistency.isEmpty ? 0 : consistency.reduce(0, +) / Double(consistency.count),
             "bytes": size("embeddings.npy") + size("samples.json"),
             "learned": Robustness.summary(enrolled),
-            "history": ScanHistory.read(),
+            "history": Array(ScanHistory.read().suffix(50)),
         ]
     }
 

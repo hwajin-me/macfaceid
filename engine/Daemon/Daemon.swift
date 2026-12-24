@@ -110,6 +110,10 @@ struct DaemonObservation {
     /// A face was detected at all (even several, or too small): not a "no face" frame.
     var anyFace = true
     var learn: (() -> Void)? = nil
+    /// This face was someone else: whatever was learned close to it loses weight.
+    var unlike: (() -> Void)? = nil
+    /// Keeps this frame as the picture of the scan with that id.
+    var photo: ((String) -> Void)? = nil
     var cheekChroma: (() -> ReflectedLight?)? = nil
     var arrived: TimeInterval? = nil
     var presentationTime: TimeInterval? = nil
@@ -497,17 +501,21 @@ final class Daemon {
         let budget = RequestBudget(
             seconds: verb == "VERIFY_LOCK" ? Config.lockTimeoutS : privileged ? 8 : Config.verifyTimeoutS + 2,
             disconnected: disconnected)
-        let asked = dependencies.now()
+        let asked = dependencies.now(), scanID = UUID().uuidString
         var resultReason = "no-scan"
         var resultOK = false
+        var photo: ((String) -> Void)?
         defer {
-            let entry = ScanRecord(verb: diagnostic ? "DIAGNOSE" : verb, dialog: diagnostic ? parts[1] : (verb == "VERIFY_DIALOG" ? dialogKind : nil), ok: resultOK,
+            let entry = ScanRecord(id: scanID, verb: diagnostic ? "DIAGNOSE" : verb, dialog: diagnostic ? parts[1] : (verb == "VERIFY_DIALOG" ? dialogKind : nil), ok: resultOK,
                                    reason: resultReason, seconds: dependencies.now() - asked)
             Log.log("verify -> \(resultOK ? "OK" : "FAIL") (\(entry.outcome))")
             // Nothing was scanned, and a dialog asks again until the camera is free: only logged,
             // so that it does not push real scans out of the history.
             if !["camera-busy", "paused"].contains(resultReason) {
-                dependencies.afterAnswer { [dependencies] in dependencies.record(entry) }
+                dependencies.afterAnswer { [dependencies, photo] in
+                    dependencies.record(entry)
+                    photo?(scanID)   // belongs to the record: never before it
+                }
             }
         }
         // Face ID replaces the password or Touch ID step, it never adds one: no chooser. The scan
@@ -526,19 +534,19 @@ final class Daemon {
                 return self.dependencies.peer(policy.peerKey, purpose, budget)
             } : nil
         if budget.cancelled { return "FAIL" }
-        var finishScan: ((Bool) -> Void)?
+        var finishScan: ((Bool) -> ((String) -> Void)?)?
         var releaseScan: (() -> Void)?
         let reply = scan(
             policy, privileged: privileged, lockScreen: verb == "VERIFY_LOCK", budget: budget,
             reason: &resultReason, finishScan: &finishScan, releaseScan: &releaseScan, clientFD: clientFD, peer: peerStep,
-            patterns: patterns, diagnostic: diagnostic, quickScope: !diagnostic && ["VERIFY", "VERIFY_LOCK"].contains(verb) ? "\(euid):\(verb)" : nil,
+            patterns: patterns, diagnostic: diagnostic, scanID: scanID, quickScope: !diagnostic && ["VERIFY", "VERIFY_LOCK"].contains(verb) ? "\(euid):\(verb)" : nil,
             context: verb == "VERIFY_AUTHZ"
                 ? Self.authorizationSubtitle(parts.count > 1 ? parts[1] : "")
                 : verb == "VERIFY_DIALOG" ? (dialogKind == "keychain" ? "Keychain" : dialogKind == "system" ? "Password" : "Administrator")
                 : verb == "VERIFY_SUDO" ? "sudo" : verb == "VERIFY_TOKEN" ? "Mugshot Face ID" : nil)
         let answer = budget.cancelled ? "FAIL" : reply
         resultOK = answer == "OK"
-        finishScan?(resultOK)
+        photo = finishScan?(resultOK) ?? nil
         releaseScan?()
         // Scans in Settings never produce an authorization response or export a score.
         if diagnostic {
@@ -553,8 +561,8 @@ final class Daemon {
     }
     private func scan(
         _ policy: DaemonPolicy, privileged: Bool, lockScreen: Bool, budget: RequestBudget,
-        reason: inout String, finishScan: inout ((Bool) -> Void)?, releaseScan: inout (() -> Void)?, clientFD: Int32?, peer: ((DaemonHUDSession?) -> Bool)? = nil,
-        patterns: PatternSet = PatternSet(), diagnostic: Bool = false, quickScope: String? = nil, context: String? = nil
+        reason: inout String, finishScan: inout ((Bool) -> ((String) -> Void)?)?, releaseScan: inout (() -> Void)?, clientFD: Int32?, peer: ((DaemonHUDSession?) -> Bool)? = nil,
+        patterns: PatternSet = PatternSet(), diagnostic: Bool = false, scanID: String = "", quickScope: String? = nil, context: String? = nil
     )
         -> String
     {
@@ -627,14 +635,14 @@ final class Daemon {
             (hud as? DaemonHUD)?.watchDisconnect(fd)
         }
         var finalPrompt = "FAIL"
-        var learning: (() -> Void)?
+        var learning: (() -> Void)?, picture: ((String) -> Void)?
         defer {
             // Decided now: the request's socket is closed by the time this runs.
             disconnectWatch?.cancel()
             let gone = budget.disconnected()
             if gone && !reason.hasPrefix("cancelled") { reason = "cancelled " + reason }
             let quiet = gone || hud?.cancelled == true
-            finishScan = { [self, finalPrompt, learning, fullMatch] accepted in
+            finishScan = { [self, finalPrompt, learning, picture, fullMatch] accepted in
                 if accepted && !quiet, let fullMatch {
                     holderLock.withLock {
                         if generation == quickGeneration { quickMatch = fullMatch }
@@ -642,11 +650,14 @@ final class Daemon {
                 }
                 let last = quiet || (["SUCCESS", "SHAPE_OK"].contains(finalPrompt) && !accepted) ? "QUIT" : finalPrompt
                 let learn = accepted && !quiet ? learning : nil
-                guard hud != nil || learn != nil else { return }
-                dependencies.afterAnswer {
-                    hud?.finish(last)
-                    learn?()
+                let photo = accepted && !quiet ? picture : nil
+                if hud != nil || learn != nil {
+                    dependencies.afterAnswer {
+                        hud?.finish(last)
+                        learn?()
+                    }
                 }
+                return photo
             }
         }
         // Read next to the camera; whichever answers first.
@@ -737,6 +748,7 @@ final class Daemon {
         var occluded = false
         var occlusionSeen = false
         var strangerFrames = 0, ownerFrames = 0   // below and above the bar
+        var unlike: (() -> Void)?   // the last face nowhere near the enrolled one
         var spoofed = false
         var matched = false, shapeMatched = false
         // Given up by a person or the program that asked, not by the clock.
@@ -752,6 +764,7 @@ final class Daemon {
                 let stranger = strangerFrames >= 8 && strangerFrames > ownerFrames * 2
                 if !matched && (spoofed || stranger || still) {
                     holderLock.withLock { limit.failed(dependencies.now(), policy.limits) }
+                    if stranger, !spoofed, !diagnostic, let unlike { dependencies.afterAnswer(unlike) }
                 } else if !matched && strangerFrames >= 8 {
                     holderLock.withLock { limit.hovered() }
                 }
@@ -875,6 +888,7 @@ final class Daemon {
             }
             lastUsable = ProcessInfo.processInfo.systemUptime
             if row.score >= bar { ownerFrames += 1 } else { strangerFrames += 1 }
+            if row.score < 0.2 { unlike = row.unlike }
             // A screen, print or held device in front of the camera refuses the whole scan.
             if let reading = row.spoof {
                 spoof.add(reading)
@@ -1053,7 +1067,8 @@ final class Daemon {
                     }
                 }
                 guard !budget.cancelled else { reason = "cancelled"; return "FAIL" }
-                if fillStarted == nil && !diagnostic && !occluded && !repeatMatch { learning = row.learn }
+                if fillStarted == nil && !diagnostic && !occluded { learning = row.learn }
+                if privileged && !diagnostic { picture = row.photo }
                 if fillStarted == nil, !repeatMatch, quickAllowed, reliableAttention, !turning, !occluded,
                    !spoof.suspicious, row.score >= max(0.65, bar + Self.clearMargin), !row.vector.isEmpty,
                    let quickScope {

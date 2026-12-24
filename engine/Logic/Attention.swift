@@ -50,6 +50,9 @@ enum LogicImage {
         return BGRImage(width: width, height: height, pixels: out)
     }
     static func jpeg(_ img: BGRImage, quality: Double = 0.85) throws -> Data {
+        try encode(img, type: UTType.jpeg.identifier, quality: quality)
+    }
+    static func encode(_ img: BGRImage, type: String, quality: Double) throws -> Data {
         guard img.width > 0, img.height > 0 else { throw CocoaError(.fileWriteUnknown) }
         var rgb = img.pixels
         for i in stride(from: 0, to: rgb.count, by: 3) { rgb.swapAt(i, i + 2) }
@@ -63,7 +66,7 @@ enum LogicImage {
         let data = NSMutableData()
         guard
             let destination = CGImageDestinationCreateWithData(
-                data, UTType.jpeg.identifier as CFString, 1, nil)
+                data, type as CFString, 1, nil)
         else { throw CocoaError(.fileWriteUnknown) }
         CGImageDestinationAddImage(
             destination, image, [kCGImageDestinationLossyCompressionQuality: quality] as CFDictionary)
