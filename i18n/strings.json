@@ -3818,10 +3818,6 @@
       "en": "No matching settings",
       "ko": "일치하는 설정이 없습니다"
     },
-    "settings.search.clear": {
-      "en": "Clear Search",
-      "ko": "검색 지우기"
-    },
     "standby.power": {
       "en": "Power",
       "ko": "전원"

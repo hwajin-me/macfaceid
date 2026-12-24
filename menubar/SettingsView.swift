@@ -162,7 +162,7 @@ struct SettingsView: View {
             keys = ["face.tab.faces", "ui.recognition", "face.tab.data", "set.face.setup",
                     "set.face.append", "set.face.reenroll", "camera.primary", "camera.backup",
                     "set.behavior.camera", "set.behavior.camera.auto", "face.turn.title",
-                    "face.attention.title", "face.blink.title", "face.gaze.title", "face.history.clear", "face.history.keep", "face.tab.data",
+                    "face.attention.title", "face.blink.title", "face.gaze.title", "face.history.clear", "face.history.keep", "face.tab.data", "history.show", "history.sync.title",
                     "ui.mugshot-wait", "ui.mugshot-lock-limit", "ui.mugshot-timing",
                     "camera.noBackup", "camera.disconnected"]
             aliases = "face enrollment library recognition threshold sensitivity model confidence head turn blink gaze history images privacy data timing wait timeout 얼굴 등록 라이브러리 인식 임계값 민감도 모델 정확도 고개 깜박임 시선 기록 이미지 개인정보 데이터 시간 대기 제한 " + SettingsPolicy.cameraTerms.joined(separator: " ")
@@ -194,7 +194,7 @@ struct SettingsView: View {
             keys = ["prefs.alias", "prefs.browse", "prefs.required", "diag.peer", "peer.forget", "peer.unlock.approve", "peer.pair"]
             aliases = "devices mac pairing approval bonjour 기기 맥 페어링 승인 연결 해제"
         case .cloud:
-            keys = ["prefs.drive", "ui.sync-preferences-via-icloud-drive", "ui.manage-encrypted-face-sync"]
+            keys = ["prefs.drive", "ui.sync-preferences-via-icloud-drive", "ui.manage-encrypted-face-sync", "history.sync.title"]
             aliases = "icloud sync synchronization 동기화"
         }
         return ([destination.title, aliases] + keys.map { L($0) }).joined(separator: " ")
@@ -215,7 +215,7 @@ struct SettingsView: View {
     private func openSearchResult(_ destination: Page) {
         if destination == .face {
             let target = SettingsPolicy.faceDestination(settingsSearch,
-                data: [L("face.tab.data"), L("face.history.clear"), L("face.history.keep")],
+                data: [L("face.tab.data"), L("face.history.clear"), L("face.history.keep"), L("history.show"), L("history.sync.title")],
                 security: [L("face.turn.title"), L("face.attention.title"), L("face.blink.title"), L("face.gaze.title")],
                 recognition: [L("camera.primary"), L("camera.backup"), L("ui.recognition"),
                               "recognition", "threshold", "sensitivity", "임계값", "민감도", "model", "모델", "인식",
@@ -248,51 +248,37 @@ struct SettingsView: View {
 
     var body: some View {
         NavigationSplitView {
-            VStack(spacing: 0) {
-                HStack {
-                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                    TextField(L("settings.search.placeholder"),
-                              text: $settingsSearch)
-                        .textFieldStyle(.plain)
-                        .onSubmit {
-                            if isSearching, let first = searchResults.first { openSearchResult(first) }
-                        }
-                    if !settingsSearch.isEmpty {
-                        Button { settingsSearch = "" } label: {
-                            Image(systemName: "xmark.circle.fill")
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(L("settings.search.clear"))
-                    }
-                }
-                .padding(10)
-                List(selection: $page) {
-                    if isSearching {
-                        if searchResults.isEmpty {
-                            Text(L("settings.search.empty"))
-                                .foregroundStyle(.secondary)
-                                .accessibilityAddTraits(.isStaticText)
-                        } else {
-                            ForEach(searchResults, id: \.self) { destination in
-                                Button { openSearchResult(destination) } label: {
-                                    Label {
-                                        Text(destination.title)
-                                    } icon: {
-                                        SidebarTile(symbol: destination.symbol, color: destination.color)
-                                    }
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    .contentShape(Rectangle())
-                                }
-                                .buttonStyle(.plain)
-                            }
-                        }
+            List(selection: $page) {
+                if isSearching {
+                    if searchResults.isEmpty {
+                        Text(L("settings.search.empty"))
+                            .foregroundStyle(.secondary)
+                            .accessibilityAddTraits(.isStaticText)
                     } else {
-                        links([.overview, .face])
-                        Section(L("ui.authentication")) { links([.session, .terminal, .security, .conditions, .devices]) }
-                        Section(L("ui.settings")) { links([.general, .notch, .cloud, .components, .update, .diagnostics]) }
+                        ForEach(searchResults, id: \.self) { destination in
+                            Button { openSearchResult(destination) } label: {
+                                Label {
+                                    Text(destination.title)
+                                } icon: {
+                                    SidebarTile(symbol: destination.symbol, color: destination.color)
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                        }
                     }
+                } else {
+                    links([.overview, .face])
+                    Section(L("ui.authentication")) { links([.session, .terminal, .security, .patterns, .conditions, .devices]) }
+                    Section(L("ui.settings")) { links([.general, .notch, .cloud, .components, .update, .diagnostics]) }
                 }
-                .listStyle(.sidebar)
+            }
+            .listStyle(.sidebar)
+            // The system's field: the list scrolls under it, and Escape, Command-F and its clear button are native.
+            .searchable(text: $settingsSearch, placement: .sidebar, prompt: L("settings.search.placeholder"))
+            .onSubmit(of: .search) {
+                if isSearching, let first = searchResults.first { openSearchResult(first) }
             }
             .navigationSplitViewColumnWidth(min: 200, ideal: 220, max: 280)
         } detail: {
@@ -1154,13 +1140,27 @@ struct SettingsView: View {
         }
     }
 
-    /// A segmented control under its label: long names (de, ko) get the whole width.
+    /// A segmented control at the end of its row like every other control, or under its label where
+    /// long names (de, ru) or a narrow window leave no room.
     private func stacked<Control: View>(_ title: String, _ detail: String? = nil,
                                         @ViewBuilder control: () -> Control) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            SettingLabel(title: title, detail: detail).accessibilityHidden(true)
-            control().labelsHidden().pickerStyle(.segmented).frame(maxWidth: .infinity)
-        }.frame(maxWidth: .infinity, alignment: .leading)
+        let label = SettingLabel(title: title, detail: detail).accessibilityHidden(true)
+        let segments = control().labelsHidden().pickerStyle(.segmented).fixedSize()
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: 12) {
+                label
+                Spacer(minLength: 12)
+                segments
+            }
+            VStack(alignment: .leading, spacing: 8) {
+                label
+                segments
+            }.frame(maxWidth: .infinity, alignment: .leading)
+            VStack(alignment: .leading, spacing: 8) {
+                label
+                control().labelsHidden().pickerStyle(.menu)
+            }.frame(maxWidth: .infinity, alignment: .leading)
+        }
         .padding(.vertical, 2)
     }
 
@@ -1331,6 +1331,8 @@ struct SettingsView: View {
                 SettingLabel(title: L("ui.sync-preferences-via-icloud-drive"), detail: sync.status)
             }
             Button(L("ui.manage-encrypted-face-sync")) { showLibrary = true; faceSection = .faces; page = .face }
+                .buttonStyle(.link)
+            Button(L("history.sync.title") + "…") { faceSection = .data; page = .face }
                 .buttonStyle(.link)
         } footer: {
             Text(L("ui.sync.desc"))
