@@ -94,9 +94,10 @@ enum ScanHistory {
 
     static func prune(now: Date = Date()) throws {
         try LogicStorage.locked("history.lock") {
-            PhotoLog.pruneLocked(now: now)
-            guard let rows = load() else { return }
+            LogicStorage.sweep(now: now)
+            guard let rows = load() else { return PhotoLog.pruneLocked(now: now) }
             let recent = retained(rows, now: now)
+            PhotoLog.pruneLocked(now: now, ids: Set(recent.compactMap { $0["id"] as? String }))
             if recent.count != rows.count { try store(recent) }
         }
     }

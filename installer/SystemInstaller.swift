@@ -116,6 +116,7 @@ enum SystemInstaller {
                 defer { close(directoryFD) }
                 guard flock(directoryFD, LOCK_EX) == 0 else { return report.fail("cannot lock seal directory") }
                 defer { flock(directoryFD, LOCK_UN) }
+                sweep(paths.stateDir)
                 var entries: [String: Any] = [:]
                 if FileManager.default.fileExists(atPath: paths.sealPath.path) {
                     var existingInfo = stat()
@@ -172,6 +173,17 @@ enum SystemInstaller {
     }
 
     // MARK: file helpers
+
+    /// Staging files of a writer that was killed before its rename.
+    static func sweep(_ directory: String, now: Date = Date()) {
+        for name in (try? FileManager.default.contentsOfDirectory(atPath: directory)) ?? []
+        where name.hasPrefix(".seal.") || name.hasPrefix(".failures.") {
+            var info = stat()
+            guard lstat(directory + "/" + name, &info) == 0, info.st_mode & S_IFMT == S_IFREG,
+                  now.timeIntervalSince1970 - Double(info.st_mtimespec.tv_sec) > 3600 else { continue }
+            unlink(directory + "/" + name)
+        }
+    }
 
     /// Lets these accounts read an open file that its mode keeps closed.
     static func allowReading(_ fd: Int32, by accounts: [uid_t]) -> Bool {

@@ -178,6 +178,15 @@ import ImageIO
             try ScanHistory.remove(ids[0])
             PhotoLog.add(frame, face: face, id: ids[0], format: "jpg")
             check(names().count == 2 && !ScanHistory.read().contains { $0["id"] as? String == ids[0] }, "a scan is removed with its picture")
+            // Without its scan nobody could see or delete a picture; a killed engine's staging file.
+            let orphan = PhotoLog.directory.appendingPathComponent("\(Int(Date().timeIntervalSince1970))-\(UUID().uuidString).jpg")
+            let stale = LogicStorage.path(".native-stale"), fresh = LogicStorage.path(".native-fresh")
+            for file in [orphan, stale, fresh] { try Data("x".utf8).write(to: file) }
+            try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(-7200)], ofItemAtPath: stale.path)
+            try ScanHistory.prune()
+            check(!FileManager.default.fileExists(atPath: orphan.path) && names().count == 2, "a picture without its scan goes")
+            check(!FileManager.default.fileExists(atPath: stale.path) && FileManager.default.fileExists(atPath: fresh.path), "old staging files go")
+            try FileManager.default.removeItem(at: fresh)
             try ScanHistory.prune(now: Date().addingTimeInterval(29 * 86400))
             check(names().count == 2, "kept for the chosen days")
             try ScanHistory.prune(now: Date().addingTimeInterval(31 * 86400))
@@ -328,6 +337,7 @@ import ImageIO
             Array(LogicColorTables.viridis.prefix(3)) == [84, 1, 68]
                 && Array(LogicColorTables.inferno.suffix(3)) == [164, 255, 252],
             "OpenCV color table endpoints")
+        try? FileManager.default.removeItem(at: temp)   // exit() runs no defer
         exit(failures == 0 ? 0 : 1)
     }
 }

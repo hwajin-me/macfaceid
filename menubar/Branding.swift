@@ -470,8 +470,9 @@ enum Run {
         p.environment = e
         let pipe = Pipe(); p.standardOutput = pipe; p.standardError = pipe
         do { try p.run() } catch { return (-1, "\(error)") }
-        p.waitUntilExit()
+        // Read first: a child with more to say than the pipe holds would wait for ever, and so would this.
         let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        p.waitUntilExit()
         return (p.terminationStatus, String(data: data, encoding: .utf8) ?? "")
     }
 
@@ -482,8 +483,9 @@ enum Run {
         if !Paths.bundled { p.currentDirectoryURL = URL(fileURLWithPath: Paths.root) }
         let pipe = Pipe(); p.standardOutput = pipe; p.standardError = pipe
         do { try p.run() } catch { return (-1, "\(error)") }
-        p.waitUntilExit()
+        // Read first: a child with more to say than the pipe holds would wait for ever, and so would this.
         let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        p.waitUntilExit()
         return (p.terminationStatus, String(data: data, encoding: .utf8) ?? "")
     }
 }

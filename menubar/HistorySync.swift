@@ -204,9 +204,10 @@ enum HistoryPassphrase {
         }
         return nil
     }
-    static func delete() {
-        SecItemDelete(protected as CFDictionary)
-        SecItemDelete(query as CFDictionary)
+    /// True when none is left.
+    @discardableResult static func delete() -> Bool {
+        let results = [protected, query].map { SecItemDelete($0 as CFDictionary) }
+        return results.allSatisfy { [errSecSuccess, errSecItemNotFound, errSecMissingEntitlement].contains($0) }
     }
 }
 
@@ -317,17 +318,25 @@ final class HistorySync: ObservableObject {
     }
 
     /// Uninstalling: before the process ends. The passphrase always goes, the copies with the data.
-    /// False when copies may be left because iCloud Drive could not be reached.
-    func uninstall(deleteData: Bool) -> Bool {
+    /// `copies`: some may be left because iCloud Drive could not be reached. `passphrase`: it is gone.
+    func uninstall(deleteData: Bool) -> (copies: Bool, passphrase: Bool) {
         let mac = mac, shared = enabled || Self.stale
         UserDefaults.standard.set(false, forKey: "history.iCloud")   // ends a running pass
         enabled = false
-        return queue.sync {
-            keys = [:]
-            HistoryPassphrase.delete()
-            guard deleteData else { return true }
-            return (try? HistoryCloud.remove(root: Self.root(), mac: mac)) != nil || !shared
+        timer?.invalidate()
+        timer = nil
+        let passphrase = HistoryPassphrase.delete()
+        guard deleteData else { return (false, passphrase) }
+        // A file provider that does not answer must not hold the whole removal.
+        let done = DispatchSemaphore(value: 0)
+        var removed = false
+        queue.async {
+            self.keys = [:]
+            removed = (try? HistoryCloud.remove(root: Self.root(), mac: mac)) != nil
+            done.signal()
         }
+        let answered = done.wait(timeout: .now() + 10) == .success
+        return (shared && !(answered && removed), passphrase)
     }
 
     func poll() {

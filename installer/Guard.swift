@@ -281,8 +281,9 @@ enum Guard {
     /// Appends to a root-owned regular file only; never follows a link an admin may have planted.
     /// Logs a message only when it differs from the last line, so periodic runs stay quiet.
     private static func logOnce(_ message: String) {
-        if let data = FileManager.default.contents(atPath: logPath),
-           let last = String(decoding: data.suffix(4096), as: UTF8.self).split(separator: "\n").last,
+        if let file = FileHandle(forReadingAtPath: logPath), let size = try? file.seekToEnd(),
+           (try? file.seek(toOffset: size > 4096 ? size - 4096 : 0)) != nil, let data = try? file.readToEnd(),
+           let last = String(decoding: data, as: UTF8.self).split(separator: "\n").last,
            last.hasSuffix(message) { return }
         log(message)
     }
@@ -296,6 +297,7 @@ enum Guard {
         guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_uid == 0, info.st_nlink == 1 else {
             return
         }
+        if info.st_size > 262_144 { ftruncate(fd, 0) }
         let line = Data("\(ISO8601DateFormatter().string(from: Date())) \(message)\n".utf8)
         _ = line.withUnsafeBytes { write(fd, $0.baseAddress, line.count) }
     }

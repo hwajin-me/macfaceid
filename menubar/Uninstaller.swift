@@ -144,11 +144,12 @@ enum Uninstaller {
     static func removeUserState(deleteData: Bool) -> Bool {
         let helperCleared = HelperManager.shared.unregister()
         let keychainCleared = LoginPasswordStore.delete()
-        historyLeft = !HistorySync.shared.uninstall(deleteData: deleteData)
+        let history = HistorySync.shared.uninstall(deleteData: deleteData)
+        historyLeft = history.copies
         let peerCleared = PeerSigningKey.delete()
         let syncCleared = ProfileSyncCredential.remove()
         UserDefaults.standard.removeObject(forKey: "faceid.profileAutoSync.v1")
-        var complete = helperCleared && keychainCleared && peerCleared && syncCleared
+        var complete = helperCleared && keychainCleared && history.passphrase && peerCleared && syncCleared
         if SMAppService.mainApp.status == .enabled || SMAppService.mainApp.status == .requiresApproval {
             do { try SMAppService.mainApp.unregister() } catch { complete = false }
         }
@@ -165,6 +166,7 @@ enum Uninstaller {
                              "Saved Application State/us.myong.mugshot.savedState"] {
                 remove(library.appendingPathComponent(relative))
             }
+            PreferenceSync.shared.stop()
             if let domain = Bundle.main.bundleIdentifier {
                 UserDefaults.standard.removePersistentDomain(forName: domain)
                 if !UserDefaults.standard.synchronize() { complete = false }

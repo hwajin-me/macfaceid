@@ -59,12 +59,13 @@ enum PhotoLog {
             }.sorted { $0.date > $1.date }
     }
     /// Under `history.lock`.
-    static func pruneLocked(now: Date) {
+    /// `ids`: the scans still in the history; a picture without one cannot be seen or deleted any more.
+    static func pruneLocked(now: Date, ids: Set<String>? = nil) {
         let cutoff = now.timeIntervalSince1970 - ScanHistory.retention
         var total = 0
         for file in files() {
             total += file.size
-            if file.date < cutoff || total > budget { try? FileManager.default.removeItem(at: file.url) }
+            if file.date < cutoff || total > budget || ids?.contains(file.id) == false { try? FileManager.default.removeItem(at: file.url) }
         }
     }
     static func removeLocked(id: String? = nil) throws {

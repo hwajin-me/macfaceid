@@ -119,6 +119,7 @@ enum FullUninstaller {
                 return report.fail("could not clear package receipt \(receipt)")
             }
         }
+        if geteuid() == 0 { unlink("/Library/Logs/Mugshot-guard.log") }
         do { try FileManager.default.removeItem(atPath: paths.stateDir) }
         catch CocoaError.fileNoSuchFile { }
         catch { return report.fail("could not remove machine state: \(error.localizedDescription)") }

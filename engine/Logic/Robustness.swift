@@ -9,6 +9,16 @@ enum LogicStorage {
         try FileManager.default.createDirectory(
             at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
     }
+    /// Files that a killed engine left before their rename.
+    static func sweep(now: Date = Date()) {
+        for name in (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? [] where name.hasPrefix(".native-") {
+            var info = stat()
+            let path = directory.appendingPathComponent(name).path
+            guard lstat(path, &info) == 0, info.st_mode & S_IFMT == S_IFREG,
+                  now.timeIntervalSince1970 - Double(info.st_mtimespec.tv_sec) > 3600 else { continue }
+            unlink(path)
+        }
+    }
     static func atomic(_ data: Data, to url: URL) throws {
         try prepare()
         let temp = directory.appendingPathComponent(".native-" + UUID().uuidString)

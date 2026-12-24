@@ -25,7 +25,7 @@ final class PreferenceSync: ObservableObject {
     }
     private static let baselineKey = "recognition.iCloud.baseline"
     private var timer: Timer?
-    private var busy = false
+    private var busy = false, stopped = false
     /// The shared file's modification date when it was last reconciled.
     private var stamp: Date?
     private var generation = 0
@@ -33,9 +33,17 @@ final class PreferenceSync: ObservableObject {
 
     func start() {
         guard timer == nil else { return }
+        stopped = false
         poll()
         timer = Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { [weak self] _ in self?.poll() }
         timer?.tolerance = 5
+    }
+
+    /// Uninstalling: a pass that ends later must not write the removed preferences again.
+    func stop() {
+        stopped = true
+        timer?.invalidate()
+        timer = nil
     }
 
     private var snapshot: PortablePreferences {
@@ -62,7 +70,7 @@ final class PreferenceSync: ObservableObject {
     }
 
     private func poll() {
-        guard enabled, !busy else { return }
+        guard enabled, !busy, !stopped else { return }
         busy = true
         let local = snapshot, baseline = previous, generation = self.generation, known = stamp
         DispatchQueue.global(qos: .utility).async {
@@ -88,7 +96,7 @@ final class PreferenceSync: ObservableObject {
             }
             DispatchQueue.main.async {
                 self.busy = false
-                guard self.enabled else { return }
+                guard self.enabled, !self.stopped else { return }
                 // Turned off and on meanwhile: this pass is void, and the new one found it busy.
                 guard self.generation == generation else { self.poll(); return }
                 switch result {

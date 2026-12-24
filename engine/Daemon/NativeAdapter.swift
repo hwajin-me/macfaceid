@@ -176,10 +176,14 @@ private final class FailureReporter {
         }
         // Only a failure waits for the disk before the answer.
         if [.faceFailed, .shapeFailed].contains(event) { files.sync(execute: write) } else { files.async(execute: write) }
-        lock.withLock {
-            sending += 1
-            if event == .began { starts = starts.suffix(15) + [(scan, nil)] }
+        let full = lock.withLock { () -> Bool in
+            // The helper does not answer: this engine counts alone, and its successes are refused.
+            let full = sending >= 32
+            if full { complete = false } else { sending += 1 }
+            if event == .began { starts = starts.suffix(15) + [(scan, full ? false : nil)] }
+            return full
         }
+        if full { return }
         let token = UUID().uuidString
         calls.async { [self] in
             // Once more when the connection broke: the helper may just have ended because it was
@@ -208,15 +212,22 @@ private final class FailureReporter {
             connection = new
         }
         let done = DispatchSemaphore(value: 0), answer = Answer()
-        let proxy = connection?.remoteObjectProxyWithErrorHandler { _ in answer.broken = true; done.signal() } as? MugshotFailureProtocol
-        proxy?.record(event.rawValue, scan: scan, token: token) { answer.taken = $0; done.signal() }
-        if proxy != nil, done.wait(timeout: .now() + 5) == .success, !answer.broken { return answer.taken }
-        let broken = answer.broken
+        let proxy = connection?.remoteObjectProxyWithErrorHandler { _ in answer.set(broken: true); done.signal() } as? MugshotFailureProtocol
+        proxy?.record(event.rawValue, scan: scan, token: token) { answer.set(taken: $0); done.signal() }
+        let answered = proxy != nil && done.wait(timeout: .now() + 5) == .success
+        let (taken, broken) = answer.value
+        if answered && !broken { return taken }
         connection?.invalidate()
         connection = nil
         return broken ? nil : false
     }
-    private final class Answer: @unchecked Sendable { var taken = false, broken = false }
+    /// Written by the connection, maybe after the wait was given up.
+    private final class Answer: @unchecked Sendable {
+        private let lock = NSLock()
+        private var taken = false, broken = false
+        func set(taken: Bool = false, broken: Bool = false) { lock.withLock { (self.taken, self.broken) = (taken, broken) } }
+        var value: (Bool, Bool) { lock.withLock { (taken, broken) } }
+    }
 }
 
 extension Daemon {
