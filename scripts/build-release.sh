@@ -45,10 +45,22 @@ xcrun notarytool history --keychain-profile "$NOTARY_PROFILE" >/dev/null 2>&1 \
 
 # Submits a file, waits, and on anything but Accepted prints Apple's log and stops.
 notarize() {
-  local file="$1" out id status
-  out="$(xcrun notarytool submit "$file" --keychain-profile "$NOTARY_PROFILE" --wait --output-format json)" || true
-  id="$(plutil -extract id raw -o - - <<< "$out" 2>/dev/null || true)"
-  status="$(plutil -extract status raw -o - - <<< "$out" 2>/dev/null || true)"
+  local file="$1" out="" id="" status="" answer try
+  # Only a missing answer (network) is tried again; a verdict from Apple is final. A file that
+  # already has an id is waited for, not sent again.
+  for try in 1 2 3 4 5; do
+    if [ -n "$id" ]; then
+      out="$(xcrun notarytool wait "$id" --keychain-profile "$NOTARY_PROFILE" --output-format json)" || true
+    else
+      out="$(xcrun notarytool submit "$file" --keychain-profile "$NOTARY_PROFILE" --wait --output-format json)" || true
+    fi
+    answer="$(plutil -extract id raw -o - - <<< "$out" 2>/dev/null)" && id="$answer"
+    status="$(plutil -extract status raw -o - - <<< "$out" 2>/dev/null)" || status=""
+    case "$status" in Accepted|Invalid|Rejected) break ;; esac
+    [ "$try" = 5 ] && break
+    echo "$(basename "$file"): no answer from Apple, trying again ($try/5)" >&2
+    sleep "${NOTARY_RETRY_DELAY:-20}"
+  done
   echo "$(basename "$file"): ${status:-no answer} ${id:+($id)}"
   if [ "$status" != "Accepted" ]; then
     [ -n "$id" ] && xcrun notarytool log "$id" --keychain-profile "$NOTARY_PROFILE" || echo "$out"

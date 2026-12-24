@@ -62,6 +62,8 @@ final class SecurityDialogFace {
         let keys: UInt32
         let at = Date()
         let token = UUID()
+        /// Mugshot began to change the password field: what it holds may be the stored password.
+        var written = false
     }
     private var handled: [Handled] = []
     private var biometrics: (available: Bool, checked: Date)?
@@ -392,7 +394,7 @@ final class SecurityDialogFace {
             cancelScan()
             earlyMatch = nil
             // Invalidate delayed work even if Accessibility is still loading.
-            handled[previous] = Handled(element: id, kind: old.kind, keys: old.keys)
+            handled[previous] = Handled(element: id, kind: old.kind, keys: old.keys, written: old.written)
         }
         // Account fields sometimes arrive one poll before the dialog text.
         if kind == .admin, pendingAdmin.map({ CFEqual($0, id) }) != true {
@@ -403,12 +405,9 @@ final class SecurityDialogFace {
         pendingAdmin = nil
         if kind.isKeychain {
             let count = Self.secureField(in: id).flatMap(Self.characterCount)
-            guard let empty = DialogSignals.knownEmpty(count) else { return }
+            guard DialogSignals.knownEmpty(count) != nil else { return }
             let keys = LockScreenInput.keyPressCount
-            let eligible = previous.map {
-                kind.supersedes(handled[$0].kind, unchanged: handled[$0].keys == keys, empty: empty)
-            } ?? empty
-            // The first key baseline is kept until this dialog can really be scanned.
+            let eligible = previous.map { kind.supersedes(handled[$0].kind, written: handled[$0].written) } ?? true
             if eligible { guard scanning == nil, stopping == nil else { return } }
             if let previous { handled.remove(at: previous) }
             guard eligible else {
@@ -424,29 +423,45 @@ final class SecurityDialogFace {
         let clickBaseline = Self.pointerButtonCount
         let keyBaseline = LockScreenInput.keyPressCount
         let originalField = kind.isAgent ? Self.secureField(in: id) : nil
-        if kind.isAgent && !Self.isEmpty(originalField) { return }
-        if kind == .system && !Self.isEmpty(id) { return }
+        // Typing never stops the scan: a match replaces what was typed. A field that cannot be read waits.
+        if kind.isAgent, originalField.flatMap(Self.characterCount) == nil { return }
+        if kind == .system, Self.characterCount(id) == nil { return }
         let epoch = generation
         let entry = Handled(element: id, kind: kind, keys: keyBaseline)
         let appeared = entry.at
         let grace = Self.graceDelay(for: kind, touchID: touchIDAvailable)
-        let fill: @MainActor () -> Void = { [weak self] in
-            guard let self, self.generation == epoch, self.pendingScan.token == entry.token,
+        // Set when the match may first be filled: typing holds it back for a few seconds at most.
+        var due: Date?
+        func fill() {
+            guard self.generation == epoch, self.pendingScan.token == entry.token,
                   self.handled.contains(where: { $0.token == entry.token }) else { return }
             let focused = kind == .system ? Self.isFocused(id) : Self.focusIsIn(id)
             let restore = kind.needsAccount && UserDefaults.standard.bool(forKey: "faceid.adminRestoreFocusAfterClick")
             guard focused || restore else { self.invalidateDelivery(); return }
-            guard !HelperManager.shared.sealPending, LockScreenInput.keyPressCount == keyBaseline else {
+            guard !HelperManager.shared.sealPending,
+                  kind != .pinPanel || LockScreenInput.keyPressCount == keyBaseline else {
                 _ = self.pendingScan.finish(entry.token)
                 return
             }
+            let since = due ?? Date()
+            due = since
+            if kind != .pinPanel, DialogSignals.stillTyping() {
+                guard Date().timeIntervalSince(since) < DialogSignals.typingPatience else {
+                    _ = self.pendingScan.finish(entry.token)
+                    return
+                }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { fill() }
+                return
+            }
+            // What was typed until now gets replaced. Only a key pressed from here on interrupts.
+            let keys = LockScreenInput.keyPressCount
             guard self.pendingScan.markMatched(entry.token) else { return }
             // A transient AX failure before the first mutating call can be retried.
             // The first write or button attempt disarms this timer permanently.
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { [weak self] in
                 guard let self, self.generation == epoch, self.pendingScan.token == entry.token,
                       self.pendingScan.matched else { return }
-                guard self.rechecks < 2, LockScreenInput.keyPressCount == keyBaseline,
+                guard self.rechecks < 2, kind != .pinPanel || LockScreenInput.keyPressCount == keyBaseline,
                       Self.pointerButtonCount == clickBaseline else {
                     _ = self.pendingScan.finish(entry.token)
                     return
@@ -457,7 +472,7 @@ final class SecurityDialogFace {
                 self.tick()
             }
             switch kind {
-            case .system: self.deliverSystem(to: id, pid: pid, keys: keyBaseline)
+            case .system: self.deliverSystem(to: id, pid: pid, keys: keys)
             case .pinPanel:
                 // Only CryptoTokenKit can authenticate the signature. A panel
                 // transition or a successful AX press is never an auth result.
@@ -471,10 +486,10 @@ final class SecurityDialogFace {
                 if AXUIElementPerformAction(panel.button, kAXPressAction as CFString) == .success {
                     self.requestTokenMatch(in: id, pid: pid, keys: keyBaseline, clicks: clickBaseline, token: entry.token)
                 }
-            case .panel: self.deliverPanel(to: id, pid: pid, keys: keyBaseline, clicks: clickBaseline)
+            case .panel: self.deliverPanel(to: id, pid: pid, keys: keys, clicks: clickBaseline)
             case .admin, .keychain, .keychainAdmin:
                 guard let originalField else { return }
-                self.deliver(to: id, originalField: originalField, kind: kind, pid: pid, clickBaseline: clickBaseline, keyBaseline: keyBaseline)
+                self.deliver(to: id, originalField: originalField, kind: kind, pid: pid, clickBaseline: clickBaseline, keyBaseline: keys)
             }
         }
         if kind == .admin, freshEarlyMatch, matchedAdmin.map({ CFEqual($0, id) }) == true {
@@ -506,6 +521,8 @@ final class SecurityDialogFace {
             Self.isGone(entry.element)
                 || (Self.role(entry.element) == kAXTextFieldRole as String
                     && now.timeIntervalSince(entry.at) > Self.systemRetry
+                    // Filled and waiting for the user's Return: nothing to scan for.
+                    && !(entry.written && !Self.isEmpty(entry.element))
                     && !(scanningTarget.map { CFEqual($0, entry.element) } ?? false))
         }
     }
@@ -533,7 +550,9 @@ final class SecurityDialogFace {
                         DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
                             guard self.scanning === request, self.generation == epoch else { return }
                             guard self.pendingScan.token == token,
-                                  self.handled.contains(where: { $0.token == token && $0.keys == LockScreenInput.keyPressCount }) else {
+                                  self.handled.contains(where: {
+                                      $0.token == token && (kind != .pinPanel || $0.keys == LockScreenInput.keyPressCount)
+                                  }) else {
                                 self.scanning = nil
                                 done(false)
                                 return
@@ -658,8 +677,6 @@ final class SecurityDialogFace {
                 hint=\(self.authorizationHint.map { now.timeIntervalSince($0) } ?? -1, privacy: .public)
                 """)
         }
-        // A live scan may finish while the user types. The delivery guard below still
-        // requires an untouched field when Accessibility cannot identify it.
         if windows.count > 1 {
             invalidateDelivery()
             cancelScan()
@@ -695,9 +712,16 @@ final class SecurityDialogFace {
         let faceKind: Kind = kind == .admin ? .admin : .keychain
         // As with the tree: the grace period holds back only the typing, counted from the window.
         let grace = Self.graceDelay(for: faceKind, touchID: touchIDAvailable)
-        let fill: @MainActor () -> Void = { [weak self] in
-            guard let self, self.blindSeen[id] != nil, !Self.agentTreeReadable(pid, fresh: true),
-                  DialogSignals.secondsSinceHardwareKey() >= Date().timeIntervalSince(seen) else { return }
+        var due: Date?
+        func fill() {
+            guard self.blindSeen[id] != nil, !Self.agentTreeReadable(pid, fresh: true) else { return }
+            let since = due ?? Date()
+            due = since
+            if DialogSignals.stillTyping() {
+                guard Date().timeIntervalSince(since) < DialogSignals.typingPatience else { return }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { fill() }
+                return
+            }
             self.blindFilled.insert(id)
             Self.deliverBlind(to: id, pid: pid, seen: seen)
         }
@@ -714,10 +738,12 @@ final class SecurityDialogFace {
 
     /// Types the login password into a dialog seen only through signals, then Return. Every
     /// check holds again right before, and between, keys: the same single window, SecurityAgent
-    /// holding secure input (its password field is focused), no hardware key since the window
-    /// appeared, and a session that allows typing. Keys go to SecurityAgent's process only.
+    /// holding secure input (its password field is focused), no hardware key since the filling
+    /// began, and a session that allows typing. What the user typed before is erased first. Keys go to SecurityAgent's process only.
     /// Nothing can be read back from the field, so the outcome (window closed or not) is logged.
     private static func deliverBlind(to id: CGWindowID, pid: pid_t, seen: Date) {
+        let start = Date()
+        let typed = DialogSignals.secondsSinceHardwareKey() < start.timeIntervalSince(seen)
         func live() -> Bool {
             let windows = DialogSignals.windows(of: pid)
             return sessionAllowsTyping && agentPID() == pid
@@ -726,7 +752,7 @@ final class SecurityDialogFace {
                 && windows.count == 1 && windows.first?.id == id
                 && !DialogSignals.mentionsPIN(windows.first?.title ?? "")
                 && DialogSignals.secureInputPID() == pid
-                && DialogSignals.secondsSinceHardwareKey() >= Date().timeIntervalSince(seen)
+                && DialogSignals.secondsSinceHardwareKey() >= Date().timeIntervalSince(start)
         }
         guard live() else {
             log.info("dialog window \(id, privacy: .public): changed before typing, not filled")
@@ -734,7 +760,9 @@ final class SecurityDialogFace {
         }
         guard !StalePasswordGuard.rejected, var password = LoginPasswordStore.load() else { return }
         defer { password.resetBytes(in: 0..<password.count) }
-        guard LockScreenUnlockCoordinator.postPassword(password, to: pid, submit: false, canContinue: live) else {
+        guard LockScreenUnlockCoordinator.postPassword(password, to: pid, submit: false,
+                                                       erasing: typed ? LockScreenUnlockCoordinator.mostErasures : 0,
+                                                       canContinue: live) else {
             log.info("dialog window \(id, privacy: .public): typing stopped")
             return
         }
@@ -834,7 +862,7 @@ final class SecurityDialogFace {
         func attempt(_ remaining: Int) {
             guard self.generation == epoch, Self.sessionAllowsTyping, LockScreenInput.keyPressCount == keys,
                   let (window, current, owner) = Self.openDialog(allowRestore: true), CFEqual(window, id),
-                  current == kind, owner == pid, let field = Self.secureField(in: window), CFEqual(originalField, field), Self.isEmpty(field) else { return }
+                  current == kind, owner == pid, let field = Self.secureField(in: window), CFEqual(originalField, field), Self.characterCount(field) != nil else { return }
             if kind.isKeychain {
                 guard Settings.shared.dialogKeychain,
                       !HelperManager.shared.sealPending, !HelperManager.sealedLimits.skipKeychain else { return }
@@ -859,7 +887,7 @@ final class SecurityDialogFace {
                     admin: Settings.dialogModeStored == "together" && Self.userIsAdminCached,
                     keychain: Settings.shared.dialogKeychain && !HelperManager.sealedLimits.skipKeychain,
                     focused: Self.isFocused(field) && Self.focusIsIn(window),
-                    emptyPassword: Self.isEmpty(field), unchangedInput: LockScreenInput.keyPressCount == keys
+                    readablePassword: Self.characterCount(field) != nil, unchangedInput: LockScreenInput.keyPressCount == keys
                 ) else { return }
             }
             if kind.needsAccount {
@@ -870,7 +898,7 @@ final class SecurityDialogFace {
             if kind == .keychainAdmin {
                 guard let (same, current, owner) = Self.openDialog(), current == kind, owner == pid,
                       CFEqual(same, window), let secure = Self.secureField(in: same),
-                      CFEqual(secure, field), Self.isFocused(field), Self.isEmpty(field) else { return }
+                      CFEqual(secure, field), Self.isFocused(field) else { return }
             }
             Self.fill(field, in: window, pid: pid, submit: kind != .keychainAdmin && Self.submits, originalKeys: keys)
         }
@@ -942,10 +970,11 @@ final class SecurityDialogFace {
         // The password field appears and takes focus a moment later.
         func attempt(_ left: Int) {
             guard self.generation == epoch, self.panelHandoff?.until == until else { return }
-            guard left > 0, Date() < until, LockScreenInput.keyPressCount == keys, Self.pointerButtonCount == clicks, Self.sessionAllowsTyping, Self.focusIsIn(id) else { self.panelHandoff = nil; return }
-            if let (field, owner) = Self.focusedSystemField(), owner == pid, Self.isEmpty(field),
+            guard left > 0, Date() < until, Self.pointerButtonCount == clicks, Self.sessionAllowsTyping, Self.focusIsIn(id) else { self.panelHandoff = nil; return }
+            if let (field, owner) = Self.focusedSystemField(), owner == pid, Self.characterCount(field) != nil, !DialogSignals.stillTyping(),
                Self.window(of: field).map({ CFEqual($0, id) }) == true {
-                self.handled.append(Handled(element: field, kind: .system, keys: LockScreenInput.keyPressCount))
+                let keys = LockScreenInput.keyPressCount
+                self.handled.append(Handled(element: field, kind: .system, keys: keys))
                 // The field is now the prompt: the next poll must not take it for a new one.
                 self.activePrompt = (field, .system, pid)
                 self.panelHandoff = nil
@@ -959,18 +988,20 @@ final class SecurityDialogFace {
 
     /// Puts the login password into `field`, then (with `submit`) confirms the prompt.
     ///
-    /// First by setting the field's value through Accessibility: one atomic change of that very
+    /// What the user typed there is cleared first, and a key pressed before the prompt is confirmed
+    /// starts this over (`retries`) once the typing pauses.
+    ///
+    /// Then by setting the field's value through Accessibility: one atomic change of that very
     /// element, so no keystroke can land elsewhere if focus moves. Fields that refuse it get
     /// keystrokes, stopped the moment the field loses focus. Either way the field must then hold
     /// exactly the password's length before anything is submitted, and submitting presses the
     /// dialog's default button itself (Return only when it has none, with the field focused).
     private static func fill(_ field: AXUIElement, in window: AXUIElement?, pid: pid_t, submit: Bool,
-                             originalKeys keys: UInt32) {
+                             originalKeys keys: UInt32, retries: Int = 2, clearing: Bool = true) {
         let epoch = shared.generation
         let clicks = pointerButtonCount
         guard let window, isSecureField(field), isFocused(field),
-              let initialCount = characterCount(field),
-              DialogSignals.untouched(count: initialCount, originalKeys: keys, currentKeys: LockScreenInput.keyPressCount),
+              let initialCount = characterCount(field), LockScreenInput.keyPressCount == keys,
               !StalePasswordGuard.rejected, var password = LoginPasswordStore.load() else {
             // Without a stored password another scan would change nothing.
             if !LoginPasswordStore.isConfigured || StalePasswordGuard.rejected, let token = shared.pendingScan.token { _ = shared.pendingScan.finish(token) }
@@ -983,7 +1014,9 @@ final class SecurityDialogFace {
         let live = {
             guard shared.generation == epoch, sessionAllowsTyping, !HelperManager.shared.sealPending,
                   pointerButtonCount == clicks, LockScreenInput.keyPressCount == keys,
-                  DialogSignals.secureInputPID().map({ $0 == pid }) ?? true else { return false }
+                  DialogSignals.secureInputPID().map({ $0 == pid }) ?? true,
+                  // Disabled while the dialog checks what the user just submitted.
+                  isEnabled(field) else { return false }
             let all = descendants(of: window, requireComplete: true)
             let fields = all.filter(isSecureField)
             let pin = promptMessages(window, all).contains(where: DialogSignals.mentionsPIN)
@@ -995,16 +1028,52 @@ final class SecurityDialogFace {
         }
 
         // Recheck after loading: input may have arrived during the lookup.
-        guard live(), LockScreenInput.keyPressCount == keys, characterCount(field) == initialCount else { return }
+        guard live(), characterCount(field) == initialCount else { return }
+        func written() {
+            if let token = shared.pendingScan.token { _ = shared.pendingScan.finish(token) }
+            if let i = shared.handled.firstIndex(where: { CFEqual($0.element, field) || CFEqual($0.element, window) }) {
+                shared.handled[i].written = true
+            }
+        }
+        /// After a key of the user's: once they pause, everything is checked and filled again.
+        func again(until limit: Date = Date().addingTimeInterval(DialogSignals.typingPatience)) {
+            guard retries > 0, shared.generation == epoch, pointerButtonCount == clicks, Date() < limit,
+                  isFocused(field) else { return }
+            guard !DialogSignals.stillTyping() else {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { again(until: limit) }
+                return
+            }
+            fill(field, in: window, pid: pid, submit: submit, originalKeys: LockScreenInput.keyPressCount, retries: retries - 1)
+        }
         var settable: DarwinBoolean = false
+        let writable = AXUIElementIsAttributeSettable(field, kAXValueAttribute as CFString, &settable) == .success && settable.boolValue
+        if initialCount > 0 {
+            guard clearing else { return }
+            written()
+            // Seen empty before the password goes in: it is never added to other characters.
+            if !writable || AXUIElementSetAttributeValue(field, kAXValueAttribute as CFString, "" as CFString) != .success {
+                guard LockScreenUnlockCoordinator.erase(initialCount, in: pid, canContinue: live) else { return again() }
+            }
+            let limit = DispatchTime.now() + .milliseconds(400)
+            func awaitEmpty() {
+                guard shared.generation == epoch, pointerButtonCount == clicks else { return }
+                guard LockScreenInput.keyPressCount == keys else { return again() }
+                if characterCount(field) == 0 {
+                    return fill(field, in: window, pid: pid, submit: submit, originalKeys: keys, retries: retries, clearing: false)
+                }
+                guard DispatchTime.now() < limit else { return }
+                DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(15)) { awaitEmpty() }
+            }
+            return awaitEmpty()
+        }
         var placed = false
-        if AXUIElementIsAttributeSettable(field, kAXValueAttribute as CFString, &settable) == .success, settable.boolValue,
-           let text: CFString = password.withUnsafeBytes({ raw in
+        if writable, let text: CFString = password.withUnsafeBytes({ raw in
                guard let base = raw.bindMemory(to: UInt8.self).baseAddress else { return nil }
                return CFStringCreateWithBytes(nil, base, raw.count, CFStringBuiltInEncodings.UTF8.rawValue, false)
            }) {
-            guard live(), LockScreenInput.keyPressCount == keys, characterCount(field) == initialCount else { return }
-            if let token = shared.pendingScan.token { _ = shared.pendingScan.finish(token) }
+            guard live(), DialogSignals.untouched(count: characterCount(field), originalKeys: keys,
+                                                  currentKeys: LockScreenInput.keyPressCount) else { return }
+            written()
             let set = AXUIElementSetAttributeValue(field, kAXValueAttribute as CFString, text)
             // Whatever the call answered, only a field that still reads empty may be typed into:
             // keystrokes on top of a value already there would double it.
@@ -1018,11 +1087,11 @@ final class SecurityDialogFace {
             ) else { return }
         }
         if !placed {
-            if let token = shared.pendingScan.token { _ = shared.pendingScan.finish(token) }
-            guard initialCount == 0, characterCount(field) == 0,
-                  LockScreenUnlockCoordinator.postPassword(password, to: pid, submit: false, canContinue: {
+            written()
+            guard characterCount(field) == 0 else { return }
+            guard LockScreenUnlockCoordinator.postPassword(password, to: pid, submit: false, canContinue: {
                       live() && LockScreenInput.keyPressCount == keys
-                  }) else { return }
+                  }) else { return again() }
         }
         guard submit else { return }
         func mayConfirm() -> Bool {
@@ -1033,6 +1102,7 @@ final class SecurityDialogFace {
         }
         let deadline = DispatchTime.now() + .milliseconds(300)
         func checkConfirmation(previous: Int) {
+            if LockScreenInput.keyPressCount != keys { return again() }
             // The whole tree is only walked for the press itself (`mayConfirm`), not on every wait.
             guard shared.generation == epoch, DispatchTime.now() <= deadline, submits,
                   isFocused(field), pointerButtonCount == clicks, LockScreenInput.keyPressCount == keys, let n = characterCount(field),
@@ -1089,7 +1159,7 @@ final class SecurityDialogFace {
         "com.apple.LoginItems-Settings.extension",
     ]
 
-    /// The focused element, when it is the only, empty password field of its window in one of
+    /// The focused element, when it is the only password field of its window in one of
     /// those Apple processes (checked by code signature, not by name).
     static func focusedSystemField() -> (AXUIElement, pid_t)? {
         var value: CFTypeRef?
@@ -1296,9 +1366,12 @@ final class SecurityDialogFace {
         if !value.isEmpty { return value == NSUserName() || value == NSFullUserName() }
         guard stringValue(field) == "", sessionAllowsTyping, LockScreenInput.keyPressCount == keys else { return false }
         if let token = shared.pendingScan.token { _ = shared.pendingScan.finish(token) }
+        // As macOS itself fills it: the full name, if the system finds this account by it.
+        let full = NSFullUserName()
+        let name = !full.isEmpty && getpwnam(full)?.pointee.pw_uid == getuid() ? full : NSUserName()
         guard AXUIElementSetAttributeValue(field, kAXValueAttribute as CFString,
-              NSUserName() as CFString) == .success else { return false }
-        return stringValue(field) == NSUserName()
+              name as CFString) == .success else { return false }
+        return stringValue(field) == name
     }
 
     private static let keychainWords = ["keychain", "schlüsselbund", "llavero", "trousseau", "portachiavi",
@@ -1310,6 +1383,13 @@ final class SecurityDialogFace {
 
     static func isSecureField(_ element: AXUIElement) -> Bool {
         role(element) == kAXTextFieldRole as String && subrole(element) == kAXSecureTextFieldSubrole as String
+    }
+
+    /// Unless the element says it is disabled.
+    private static func isEnabled(_ element: AXUIElement) -> Bool {
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, kAXEnabledAttribute as CFString, &value) == .success else { return true }
+        return (value as? Bool) ?? true
     }
 
     static func secureField(in window: AXUIElement) -> AXUIElement? {

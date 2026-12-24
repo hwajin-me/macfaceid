@@ -505,8 +505,7 @@ final class LockScreenUnlockCoordinator {
     }
 
     /// `protectingKeyPressCount`: the key counter while the password field was known untouched.
-    /// By default that is now: a key pressed during the scan always keeps the stored password
-    /// from being typed after the user's own characters.
+    /// By default that is now: what is typed during the scan is erased before the stored password.
     private func scan(_ attempt: UInt64, protectingKeyPressCount: UInt32? = nil, tries: Int = 0) {
         let keys = protectingKeyPressCount ?? LockScreenInput.keyPressCount
         stopStandby()
@@ -538,26 +537,52 @@ final class LockScreenUnlockCoordinator {
         refresh()
         let current = policy.isCurrent(attempt)
         if current, matched {
-            LockScreenPasswordDelivery.deliver(load: Self.loadUnlessRejected, target: {
-                guard self.policy.isCurrent(attempt), !self.systemSleeping, self.sessionCanScan,
-                      FusionDisplay.hasAwakeScreen else { return nil }
-                return LockScreenDestination.current()
-            }, canDeliver: {
-                LockScreenInput.keyPressCount == protectingKeyPressCount
-                    && Self.erasures(from: self.keysAtLock, to: protectingKeyPressCount) <= Self.mostErasures
-            }, post: { data, pid in
-                // Stop typing the moment the screen is no longer locked or the user types. (Keys
-                // posted to one process do not move the hardware counter.)
-                guard Self.postPassword(data, to: pid, erasing: Self.erasures(from: self.keysAtLock, to: protectingKeyPressCount), canContinue: {
-                    LockScreenDestination.sessionIsEligible && LockScreenInput.keyPressCount == protectingKeyPressCount
-                })
-                else { return }
-                StalePasswordGuard.delivered { [weak self] in self?.policy.isLocked ?? false }
-            })
+            return deliver(attempt, scanKeys: protectingKeyPressCount,
+                           until: ProcessInfo.processInfo.systemUptime + DialogSignals.typingPatience)
         }
         // No second scan as a "peer fallback": a sealed peer requirement is handled by the
         // engine inside VERIFY_LOCK (PEER_UNLOCK on the daemon stream), and the engine has no
         // peer-only unlock. Another `verify --lock` was only a second face scan.
+        finishScan(attempt, current: current)
+    }
+
+    /// Types the password once the user pauses. What they typed is erased first, and a key pressed
+    /// meanwhile stops this one and starts it over, a few times at most.
+    private func deliver(_ attempt: UInt64, scanKeys: UInt32, until limit: TimeInterval, tries: Int = 0) {
+        let current = policy.isCurrent(attempt)
+        guard running, current, !systemSleeping, tries < 3, ProcessInfo.processInfo.systemUptime < limit else {
+            return finishScan(attempt, current: current)
+        }
+        guard !DialogSignals.stillTyping() else {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
+                self.deliver(attempt, scanKeys: scanKeys, until: limit, tries: tries)
+            }
+            return
+        }
+        let keys = LockScreenInput.keyPressCount
+        let typedDuringScan = keys != scanKeys || tries > 0
+        var interrupted = false
+        LockScreenPasswordDelivery.deliver(load: Self.loadUnlessRejected, target: {
+            guard self.policy.isCurrent(attempt), !self.systemSleeping, self.sessionCanScan,
+                  FusionDisplay.hasAwakeScreen else { return nil }
+            return LockScreenDestination.current()
+        }, canDeliver: {
+            LockScreenInput.keyPressCount == keys
+                && Self.erasures(from: self.keysAtLock ?? scanKeys, to: keys) <= Self.mostErasures
+        }, post: { data, pid in
+            // Stop typing the moment the screen is no longer locked or the user types. (Keys
+            // posted to one process do not move the hardware counter.)
+            let erasing = typedDuringScan ? Self.mostErasures + (tries > 0 ? Self.utf16Count(data) : 0)
+                : Self.erasures(from: self.keysAtLock, to: keys)
+            guard Self.postPassword(data, to: pid, erasing: erasing, canContinue: {
+                LockScreenDestination.sessionIsEligible && LockScreenInput.keyPressCount == keys
+            }) else {
+                interrupted = LockScreenInput.keyPressCount != keys
+                return
+            }
+            StalePasswordGuard.delivered { [weak self] in self?.policy.isLocked ?? false }
+        })
+        if interrupted { return deliver(attempt, scanKeys: scanKeys, until: limit, tries: tries + 1) }
         finishScan(attempt, current: current)
     }
 
@@ -618,6 +643,19 @@ final class LockScreenUnlockCoordinator {
         CGEvent(keyboardEventSource: source, virtualKey: 36, keyDown: false)?.postToPid(destination)
     }
 
+    /// Backspaces; in an empty field they do nothing. Returns whether all were posted.
+    static func erase(_ count: Int, in destination: pid_t, canContinue: () -> Bool) -> Bool {
+        guard count > 0 else { return true }
+        guard let source = CGEventSource(stateID: .hidSystemState) else { return false }
+        for _ in 0..<count {
+            guard canContinue() else { return false }
+            CGEvent(keyboardEventSource: source, virtualKey: 51, keyDown: true)?.postToPid(destination)
+            CGEvent(keyboardEventSource: source, virtualKey: 51, keyDown: false)?.postToPid(destination)
+            usleep(2_000)
+        }
+        return true
+    }
+
     /// Types the password and Return into `destination`. `canContinue` is asked again before
     /// every chunk and before Return: a dialog that closed, a screen that unlocked or a field
     /// that lost focus stops the typing at once (no stray characters, no Return elsewhere).
@@ -634,13 +672,7 @@ final class LockScreenUnlockCoordinator {
                                 stoppingOnError: true) { characters.append($0) }
         guard !invalid, !characters.isEmpty else { return false }
 
-        // Backspace in an empty field does nothing.
-        for _ in 0..<erasing {
-            guard canContinue() else { return false }
-            CGEvent(keyboardEventSource: source, virtualKey: 51, keyDown: true)?.postToPid(destination)
-            CGEvent(keyboardEventSource: source, virtualKey: 51, keyDown: false)?.postToPid(destination)
-            usleep(2_000)
-        }
+        guard erase(erasing, in: destination, canContinue: canContinue) else { return false }
         // A keyboard event carries at most 20 UTF-16 units; longer passwords were cut short.
         // Send them in chunks, never splitting a surrogate pair.
         var start = 0

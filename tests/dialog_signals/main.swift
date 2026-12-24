@@ -8,8 +8,8 @@ func check(_ ok: Bool, _ name: String) {
     if !ok { failures += 1 }
 }
 
-check(!DialogSignals.untouched(count: 2, originalKeys: 1, currentKeys: 1), "preserve existing input")
-check(!DialogSignals.untouched(count: 0, originalKeys: 1, currentKeys: 2), "typing and clearing cancels")
+check(!DialogSignals.untouched(count: 2, originalKeys: 1, currentKeys: 1), "never added to existing input")
+check(!DialogSignals.untouched(count: 0, originalKeys: 1, currentKeys: 2), "a key pressed since interrupts the write")
 check(!DialogSignals.untouched(count: nil, originalKeys: 1, currentKeys: 1), "unknown field never filled")
 check(DialogSignals.untouched(count: 0, originalKeys: 1, currentKeys: 1), "unchanged empty field")
 check(!DialogSignals.canTypeAfterWrite(unsupported: false, initial: 0, current: 0, sameInput: true),
@@ -32,7 +32,7 @@ for other in ["", "Password:", "PIN", "User Name: someone", "Account balance"] {
 }
 for mask in 0..<32 {
     let allowed = DialogSignals.canFillKeychainAdmin(admin: mask & 1 != 0, keychain: mask & 2 != 0,
-        focused: mask & 4 != 0, emptyPassword: mask & 8 != 0, unchangedInput: mask & 16 != 0)
+        focused: mask & 4 != 0, readablePassword: mask & 8 != 0, unchangedInput: mask & 16 != 0)
     check(allowed == (mask == 31), "keychain administrator delivery conditions \(mask)")
 }
 
@@ -43,10 +43,10 @@ for kind in [Prompt.keychain, .keychainAdmin] {
 }
 check(DialogSignals.knownEmpty(nil) == nil && DialogSignals.knownEmpty(-1) == nil, "unknown count retries")
 check(DialogSignals.knownEmpty(0) == true && DialogSignals.knownEmpty(1) == false, "known entry state")
-check(Prompt.keychainAdmin.supersedes(.admin, unchanged: true, empty: true), "late keychain label")
-check(!Prompt.admin.supersedes(.keychainAdmin, unchanged: true, empty: true), "no downgrade")
-check(!Prompt.keychainAdmin.supersedes(.admin, unchanged: false, empty: true), "no rescan after typing")
-check(!Prompt.keychainAdmin.supersedes(.admin, unchanged: true, empty: false), "no rescan of filled prompt")
+check(Prompt.keychainAdmin.supersedes(.admin, written: false), "late keychain label")
+check(!Prompt.admin.supersedes(.keychainAdmin, written: false), "no downgrade")
+check(DialogSignals.stillTyping(0.1) && !DialogSignals.stillTyping(0.5), "a match waits for a pause in the typing")
+check(!Prompt.keychainAdmin.supersedes(.admin, written: true), "no rescan of filled prompt")
 check(DialogSignals.pollInterval(hot: true, settled: true, scanning: false) == 0.5, "filled prompt slows down")
 check(DialogSignals.pollInterval(hot: true, settled: false, scanning: true) == 0.12, "active scan stays responsive")
 check(DialogSignals.pollInterval(hot: false, settled: false, scanning: false) == 1, "idle poll interval")

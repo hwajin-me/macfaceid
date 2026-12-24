@@ -17,6 +17,12 @@ enum DialogSignals {
         unsupported && initial == 0 && current == 0 && sameInput
     }
 
+    /// A match waits for a pause in the typing, so that no key lands inside the password, but
+    /// only so long: later the face that matched may have left.
+    static let typingPause: TimeInterval = 0.4
+    static let typingPatience: TimeInterval = 5
+    static func stillTyping(_ sinceLastKey: TimeInterval = secondsSinceHardwareKey()) -> Bool { sinceLastKey < typingPause }
+
     static func untouched(count: Int?, originalKeys: UInt32, currentKeys: UInt32) -> Bool {
         count == 0 && originalKeys == currentKeys
     }
@@ -34,8 +40,9 @@ enum DialogSignals {
 
         // A late, more specific keychain label can supersede an administrator
         // classification. A missing label must never relax the decision.
-        func supersedes(_ previous: Self, unchanged: Bool, empty: Bool) -> Bool {
-            self == .keychainAdmin && previous == .admin && unchanged && empty
+        // Nor once the password was written there.
+        func supersedes(_ previous: Self, written: Bool) -> Bool {
+            self == .keychainAdmin && previous == .admin && !written
         }
         func grace(touchID: Bool, delay: Double, keychainMinimum: Double) -> Double {
             if self == .system { return 0 }
@@ -67,8 +74,8 @@ enum DialogSignals {
     }
 
     static func canFillKeychainAdmin(admin: Bool, keychain: Bool, focused: Bool,
-                                     emptyPassword: Bool, unchangedInput: Bool) -> Bool {
-        admin && keychain && focused && emptyPassword && unchangedInput
+                                     readablePassword: Bool, unchangedInput: Bool) -> Bool {
+        admin && keychain && focused && readablePassword && unchangedInput
     }
 
     struct Window: Equatable {

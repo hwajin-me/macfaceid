@@ -14,6 +14,7 @@ All notable changes to this project are documented here. The format is based on
 - Diagnostics shows whether each feature is set up and working, and can repair it. Touch ID for sudo can be turned on there.
 - Answer administrator prompts when a sandboxed app saves into a protected folder. Install the signed package to refresh the system components.
 - Feel a light tap when the pointer reaches the notch, and change the notch texts. Long texts shrink before they are cut off.
+- Password dialogs and the lock screen are now filled after a face match even if you typed something meanwhile: Mugshot waits for a pause, then replaces it. An empty account name gets your full name, as macOS shows it.
 - Smart-card PIN panels, preference sync through iCloud Drive and paired-Mac approval are more reliable.
 - A pause after failed attempts, or a head turn asked for, now also applies to a request that was waiting for the camera.
 - After a changed login password is refused twice, password dialogs are no longer filled with the old one. Settings asks you to save the new one.
