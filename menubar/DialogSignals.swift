@@ -27,7 +27,7 @@ enum DialogSignals {
     }
 
     enum PromptKind: String {
-        case admin, keychain, keychainAdmin, system, panel
+        case admin, keychain, keychainAdmin, system, panel, pinPanel
         var needsAccount: Bool { self == .admin || self == .keychainAdmin }
         var isKeychain: Bool { self == .keychain || self == .keychainAdmin }
         var isAgent: Bool { needsAccount || isKeychain }
@@ -39,7 +39,7 @@ enum DialogSignals {
         }
         func grace(touchID: Bool, delay: Double, keychainMinimum: Double) -> Double {
             if self == .system { return 0 }
-            if self == .panel { return max(1, delay) }
+            if self == .panel || self == .pinPanel { return max(1, delay) }
             return max(touchID ? delay : 0, isKeychain ? keychainMinimum : 0)
         }
     }
@@ -125,6 +125,75 @@ enum DialogSignals {
         }.filter(isDialogSized)
     }
 
+    /// No arbitrary first-window fallback. A second window can belong to
+    /// another client of the same system process.
+    static func focusedIndex(_ matches: [Bool]) -> Int? {
+        guard let index = matches.firstIndex(of: true), index == matches.lastIndex(of: true) else { return nil }
+        return index
+    }
+
+    /// Re-arm only work interrupted before a write. Never repeat an uncertain
+    /// submission, a rejected face or a user cancellation.
+    struct PendingScan {
+        private(set) var token: UUID?
+        private(set) var matched = false
+        mutating func begin(_ id: UUID) { token = id; matched = false }
+        mutating func markMatched(_ id: UUID) -> Bool {
+            guard token == id, !matched else { return false }
+            matched = true
+            return true
+        }
+        mutating func finish(_ id: UUID) -> Bool {
+            guard token == id else { return false }
+            token = nil
+            matched = false
+            return true
+        }
+        mutating func interrupt() -> UUID? {
+            defer { token = nil; matched = false }
+            return token
+        }
+    }
+
+    static func retryableScan(_ reply: String?, attempt: Int) -> Bool {
+        // A peer approval or another live scan can legitimately occupy the
+        // camera longer than one second. Never retry a negative decision.
+        if reply == "ERR camera-busy" || reply == "ERR busy" { return attempt < 25 }
+        return reply == nil && attempt < 2
+    }
+
+    // A system process can host consecutive dialogs for unrelated apps. Process
+    // equality alone never establishes continuity across a panel transition.
+    static func samePasswordTarget(sameWindow: Bool, sameField: Bool, focused: Bool,
+                                   secure: Bool, pin: Bool, unchanged: Bool) -> Bool {
+        sameWindow && sameField && focused && secure && !pin && unchanged
+    }
+
+    static func administratorMode(stored: String?, legacy: Bool?) -> String {
+        if let stored, ["together", "face-first", "off"].contains(stored) { return stored }
+        if let legacy { return legacy ? "together" : "face-first" }
+        return "together"
+    }
+
+    // Only the switch to PIN entry, never a confirmation or a retry button.
+    static func isPINChoice(_ label: String) -> Bool {
+        let title = label.trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: ".…")))
+        return ["use pin", "pin 사용", "pin 사용하기", "pin을 사용", "pinを使用"].contains(title.lowercased())
+    }
+
+    static func pinChoiceIndex(labels: [String], messages: [String], hasPasswordChoice: Bool) -> Int? {
+        guard !hasPasswordChoice, messages.contains(where: mentionsPIN) else { return nil }
+        let choices = labels.indices.filter { isPINChoice(labels[$0]) }
+        return choices.count == 1 ? choices.first : nil
+    }
+
+    // A paired account alone cannot identify the selected card. Never submit
+    // another card's PIN or send a key event to a newly focused prompt.
+    static func mayRequestTokenMatch(labels: [String], count: Int?, unchanged: Bool, autoConfirm: Bool) -> Bool {
+        autoConfirm && unchanged && count == 0 && labels.contains(where: mentionsPIN)
+            && labels.contains { $0.trimmingCharacters(in: .whitespacesAndNewlines) == "Mugshot Face ID" }
+    }
+
     /// "PIN" as a word (smart cards), not as letters inside "typing" or "Pinterest". No `\b`:
     /// Korean or Japanese particles follow the word directly and count as word characters.
     static func mentionsPIN(_ text: String) -> Bool {
@@ -150,6 +219,7 @@ enum DialogSignals {
                          mentionsKeychain: (String) -> Bool) -> Verdict {
         guard let window = windows.first else { return .none }
         guard windows.count == 1 else { return .unknown(window.id) }
+        if let title = window.title, mentionsPIN(title) { return .unknown(window.id) }
         if let title = window.title, mentionsKeychain(title) { return .dialog(window.id, .keychain) }
         if let hint = authorizationHint, let seen = firstSeen(window.id),
            hintWindow.contains(seen.timeIntervalSince(hint)) {

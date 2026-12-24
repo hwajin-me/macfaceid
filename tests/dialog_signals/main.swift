@@ -51,6 +51,37 @@ check(DialogSignals.pollInterval(hot: true, settled: true, scanning: false) == 0
 check(DialogSignals.pollInterval(hot: true, settled: false, scanning: true) == 0.12, "active scan stays responsive")
 check(DialogSignals.pollInterval(hot: false, settled: false, scanning: false) == 1, "idle poll interval")
 
+check(DialogSignals.focusedIndex([false, true, false]) == 1, "second of three windows owns focus")
+check(DialogSignals.focusedIndex([false, false]) == nil, "another app has focus")
+check(DialogSignals.focusedIndex([true, true]) == nil, "ambiguous focus")
+var work = DialogSignals.PendingScan()
+let first = UUID(), secondApp = UUID(), resumed = UUID()
+work.begin(first)
+check(work.interrupt() == first, "interrupted scan is eligible for a fresh scan")
+work.begin(secondApp)
+check(!work.finish(first) && work.token == secondApp, "late A cannot consume B")
+check(work.finish(secondApp) && work.interrupt() == nil, "never repeat an attempted input")
+work.begin(resumed)
+check(!work.finish(first) && work.finish(resumed) && !work.finish(resumed), "A resumes with a new scan once")
+work.begin(first)
+check(work.markMatched(first) && work.interrupt() == first, "focus interrupted after match before write")
+work.begin(secondApp)
+check(!work.markMatched(first) && work.markMatched(secondApp), "stale callback after rescheduling")
+check(work.finish(secondApp) && work.interrupt() == nil, "action disarms retry even if outcome unknown")
+check(DialogSignals.retryableScan("ERR camera-busy", attempt: 10), "wait for concurrent auth")
+check(!DialogSignals.retryableScan(nil, attempt: 2), "exhaust transport retries")
+for mask in 0..<64 {
+    let accepted = DialogSignals.samePasswordTarget(sameWindow: mask & 1 != 0, sameField: mask & 2 != 0,
+        focused: mask & 4 != 0, secure: mask & 8 != 0, pin: mask & 16 != 0, unchanged: mask & 32 != 0)
+    check(accepted == (mask == 47), "same window, same password field, focus, no PIN or input: \(mask)")
+}
+for response in ["ERR busy", "ERR camera-busy", nil] {
+    check(DialogSignals.retryableScan(response, attempt: 0) && !DialogSignals.retryableScan(response, attempt: 25),
+          "bounded retry for interrupt")
+}
+for response in ["FAIL", "FAIL paused", "CANCEL", "OK", "ERR forbidden"] {
+    check(!DialogSignals.retryableScan(response, attempt: 0), "no retry after decision: \(response)")
+}
 let t0 = Date(timeIntervalSince1970: 1_000_000)
 let dialog = DialogSignals.Window(id: 7, bounds: CGRect(x: 0, y: 0, width: 440, height: 300), title: nil)
 let keychainWords = { (s: String) in s.lowercased().contains("keychain") }
@@ -66,6 +97,8 @@ check(verdict([dialog], seen: t0.addingTimeInterval(-0.5), hint: t0) == .unknown
 check(verdict([dialog], seen: t0.addingTimeInterval(3), hint: t0) == .unknown(7), "window long after the hint")
 check(verdict([dialog], seen: t0.addingTimeInterval(30), hint: t0) == .unknown(7), "old hint ignored")
 check(verdict([dialog], seen: t0.addingTimeInterval(-5), hint: t0) == .unknown(7), "window older than hint ignored")
+let pinWindow = DialogSignals.Window(id: 10, bounds: dialog.bounds, title: "Enter PIN for keychain")
+check(verdict([pinWindow], hint: t0) == .unknown(10), "PIN beats admin hint and keychain label")
 let titled = DialogSignals.Window(id: 8, bounds: dialog.bounds, title: "Keychain Access wants to use the login keychain")
 check(verdict([titled], hint: nil) == .dialog(8, .keychain), "keychain title")
 check(verdict([titled], seen: t0, hint: t0) == .dialog(8, .keychain), "keychain title wins over hint")
@@ -73,6 +106,33 @@ let second = DialogSignals.Window(id: 9, bounds: dialog.bounds, title: nil)
 check(verdict([dialog, second], seen: t0, hint: t0) == .unknown(7), "two windows: never filled")
 check(!DialogSignals.isDialogSized(.init(id: 1, bounds: CGRect(x: 0, y: 0, width: 40, height: 40), title: nil)), "tiny window ignored")
 check(!DialogSignals.isDialogSized(.init(id: 1, bounds: CGRect(x: 0, y: 0, width: 3000, height: 2000), title: nil)), "full-screen window ignored")
+check(DialogSignals.administratorMode(stored: nil, legacy: nil) == "together", "default with or without a card")
+for mode in ["off", "face-first", "together"] {
+    check(DialogSignals.administratorMode(stored: mode, legacy: false) == mode, "keep explicit mode: \(mode)")
+}
+check(DialogSignals.administratorMode(stored: nil, legacy: false) == "face-first", "legacy order")
+let privacy = ["Privacy & Security is trying to unlock system settings.", "Touch ID or enter your PIN"]
+for label in ["Use PIN…", "Use PIN...", "PIN 사용…", "PIN을 사용", "PINを使用"] {
+    check(DialogSignals.pinChoiceIndex(labels: ["Cancel", label], messages: privacy, hasPasswordChoice: false) == 1,
+          "PIN selector: \(label)")
+}
+for labels in [["Use Password…"], ["Cancel", "Verify PIN"], ["Use PIN", "Use PIN…"], ["Reset PIN"], []] {
+    check(DialogSignals.pinChoiceIndex(labels: labels, messages: privacy, hasPasswordChoice: false) == nil,
+          "reject ambiguous or unrelated PIN action")
+}
+check(DialogSignals.pinChoiceIndex(labels: ["Use PIN"], messages: privacy, hasPasswordChoice: true) == nil, "mixed methods")
+check(DialogSignals.pinChoiceIndex(labels: ["Use PIN"], messages: [], hasPasswordChoice: false) == nil, "missing context")
+check(Prompt.pinPanel.grace(touchID: true, delay: 0, keychainMinimum: 0) == 1, "Touch ID grace on PIN panel")
+let mugshot = ["Mugshot Face ID", "Enter PIN"]
+check(DialogSignals.mayRequestTokenMatch(labels: mugshot, count: 0, unchanged: true, autoConfirm: true), "identified blank token request")
+for labels in [["Enter PIN"], ["Other Card", "PIN"], ["Mugshot Face ID"], ["Mugshot Face ID backup", "PIN"]] {
+    check(!DialogSignals.mayRequestTokenMatch(labels: labels, count: 0, unchanged: true, autoConfirm: true), "identity required")
+}
+for count: Int? in [nil, 1] {
+    check(!DialogSignals.mayRequestTokenMatch(labels: mugshot, count: count, unchanged: true, autoConfirm: true), "no unknown or typed PIN")
+}
+check(!DialogSignals.mayRequestTokenMatch(labels: mugshot, count: 0, unchanged: false, autoConfirm: true), "focus or input changed")
+check(!DialogSignals.mayRequestTokenMatch(labels: mugshot, count: 0, unchanged: true, autoConfirm: false), "manual confirmation")
 for text in ["Enter the PIN for the keychain", "키체인의 PIN을 입력하십시오.", "Voer de pincode in", "PIN-Code"] {
     check(DialogSignals.mentionsPIN(text), "smart card PIN: \(text)")
 }

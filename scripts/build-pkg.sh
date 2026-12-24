@@ -13,11 +13,18 @@
 # Signature : réclame un certificat « Developer ID Installer » (distinct du « Developer
 # ID Application » qui signe l'app). Sans lui, la construction est refusée. Pour les
 # tests locaux uniquement, ALLOW_UNSIGNED_PKG=1 permet un paquet non signé.
+# MUGSHOT_STAGE_FOR_PRODUCTSIGN=1 keeps distribution checks and version rules.
+# It writes only a .unsigned.pkg intermediate for a separate productsign invocation.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 APP="${1:?usage: build-pkg.sh <App.app> <out.pkg>}"
 OUT="${2:?usage: build-pkg.sh <App.app> <out.pkg>}"
+STAGE_SIGNING="${MUGSHOT_STAGE_FOR_PRODUCTSIGN:-0}"
+if [[ "$STAGE_SIGNING" == 1 && ( "$OUT" != *.unsigned.pkg || "${ALLOW_UNSIGNED_PKG:-0}" == 1 ) ]]; then
+  echo "Deferred signing requires a .unsigned.pkg path and distribution checks." >&2
+  exit 1
+fi
 PKGDIR="$HERE/packaging/pkg"
 VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' \
            "$APP/Contents/Info.plist" 2>/dev/null || echo 1.0)"
@@ -35,14 +42,14 @@ fi
 # A local package stays unsigned unless an identity is named: productbuild waits without a word
 # on a keychain dialog nobody may be there to answer.
 IDENTITY=""
-if [ "${ALLOW_UNSIGNED_PKG:-0}" != "1" ]; then
+if [ "$STAGE_SIGNING" != 1 ] && [ "${ALLOW_UNSIGNED_PKG:-0}" != "1" ]; then
   IDENTITY="$(security find-identity -v 2>/dev/null \
               | sed -n 's/.*"\(Developer ID Installer: [^"]*\)".*/\1/p' | head -1)"
 fi
 if [ -n "${MUGSHOT_INSTALLER_IDENTITY:-}" ]; then
   IDENTITY="$MUGSHOT_INSTALLER_IDENTITY"
 fi
-if [ -z "$IDENTITY" ] && [ "${ALLOW_UNSIGNED_PKG:-0}" != "1" ]; then
+if [ "$STAGE_SIGNING" != 1 ] && [ -z "$IDENTITY" ] && [ "${ALLOW_UNSIGNED_PKG:-0}" != "1" ]; then
   echo "Distribution requires a Developer ID Installer certificate (local tests: ALLOW_UNSIGNED_PKG=1)." >&2
   exit 1
 fi
@@ -125,7 +132,9 @@ rm -rf "$HELPER"
 echo "== Assemblage =="
 cp "$PKGDIR/welcome.html" "$PKGDIR/conclusion.html" "$COMPONENTS/"
 SIGN=()
-if [ -n "$IDENTITY" ]; then
+if [ "$STAGE_SIGNING" = 1 ]; then
+  echo "Preparing unsigned intermediate for productsign. Do not install."
+elif [ -n "$IDENTITY" ]; then
   echo "   signé par : $IDENTITY"
   SIGN=(--sign "$IDENTITY")
 else
@@ -138,12 +147,20 @@ BUILD_NUMBER="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$APP/Conten
 case "$BUILD_NUMBER" in ''|*[!0-9]*) echo "CFBundleVersion must be an integer: $BUILD_NUMBER" >&2; exit 1;; esac
 sed "s/__MUGSHOT_BUILD__/$BUILD_NUMBER/" "$PKGDIR/distribution.xml" > "$COMPONENTS/distribution.xml"
 
-rm -f "$OUT"
+# Preserve any previously verified product if productbuild or signing fails.
 productbuild --distribution "$COMPONENTS/distribution.xml" \
              --package-path "$COMPONENTS" \
              --resources "$COMPONENTS" \
              "${SIGN[@]+"${SIGN[@]}"}" \
-             "$OUT" >/dev/null
+             "$COMPONENTS/product.pkg" >/dev/null
+if [ "${#SIGN[@]}" -gt 0 ]; then
+  pkgutil --check-signature "$COMPONENTS/product.pkg" >/dev/null
+fi
+mv -f "$COMPONENTS/product.pkg" "$OUT"
+if [ "$STAGE_SIGNING" = 1 ]; then
+  echo "Pending Developer ID Installer signature: $OUT"
+  exit 0
+fi
 
 echo
 echo "✅ $OUT  ($(du -h "$OUT" | cut -f1))"

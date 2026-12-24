@@ -10,6 +10,7 @@ final class Camera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
     // Only the newest camera buffer is kept; it is converted when a reader takes it, so the
     // capture queue does no pixel work for frames nobody reads.
     private var latest: CVPixelBuffer?
+    private var presentationTime: TimeInterval = .nan
     private var acceptingFrames = true
     private var closed = false
     private var delivered: TimeInterval = 0
@@ -216,7 +217,8 @@ final class Camera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
         }
         return latest != nil && !closed
     }
-    func read(timeout: TimeInterval = 2) -> BGRImage? {
+    func read(timeout: TimeInterval = 2) -> BGRImage? { readTimed(timeout: timeout)?.0 }
+    func readTimed(timeout: TimeInterval) -> (BGRImage, TimeInterval, TimeInterval)? {
         let deadline = Date(timeIntervalSinceNow: timeout)
         condition.lock()
         while latest == nil && !closed {
@@ -226,9 +228,11 @@ final class Camera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
             }
         }
         let buffer = latest
+        let arrived = delivered, timestamp = presentationTime
         latest = nil
         condition.unlock()
-        return buffer.flatMap(Self.frame)  // converted outside the lock
+        guard let frame = buffer.flatMap(Self.frame) else { return nil }
+        return (frame, arrived, timestamp)
     }
     /// Centre 4:3 crop, scale to 640x480 and BGRA to BGR with vImage; other formats take the
     /// portable path in BGRImage.
@@ -297,6 +301,7 @@ final class Camera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
             delivered = ProcessInfo.processInfo.systemUptime
             if acceptingFrames {
                 latest = buffer
+                presentationTime = CMSampleBufferGetPresentationTimeStamp(sampleBuffer).seconds
                 condition.signal()
             }
         }

@@ -70,12 +70,26 @@ enum Helpers {
 }
 
 protocol DaemonHUDSession: AnyObject {
+    var illuminationCount: Int { get }
+    var colorCheckEnabled: Bool { get }
+    var displayedTone: (String, TimeInterval)? { get }
     var cancelled: Bool { get }
     func prompt(_ value: String)
     func finish(_ value: String)
 }
 
+extension DaemonHUDSession {
+    var illuminationCount: Int { 1 }
+    var colorCheckEnabled: Bool { false }
+    var displayedTone: (String, TimeInterval)? { nil }
+}
+
 final class DaemonHUD: DaemonHUDSession {
+    let colorCheckEnabled = UserDefaults(suiteName: "us.myong.mugshot")?.bool(forKey: "faceid.darkScreenFill") == true
+    private var screens = 0
+    var illuminationCount: Int { lock.withLock { screens } }
+    private var tone: (String, TimeInterval)?
+    var displayedTone: (String, TimeInterval)? { lock.withLock { tone } }
     private let process = Process(), input = Pipe(), output = Pipe(), lock = NSLock()
     private var buffer = Data(), stopped = false
     private var cancelValue = false
@@ -100,9 +114,14 @@ final class DaemonHUD: DaemonHUDSession {
             defer { self.lock.unlock() }
             self.buffer.append(bytes)
             while let end = self.buffer.firstIndex(of: 10) {
-                if String(decoding: self.buffer[..<end], as: UTF8.self).trimmingCharacters(
+                let reply = String(decoding: self.buffer[..<end], as: UTF8.self).trimmingCharacters(
                     in: .whitespacesAndNewlines
-                ).uppercased() == "CANCEL" {
+                ).uppercased()
+                if reply.hasPrefix("SCREENS "), let count = Int(reply.dropFirst(8)), count > 0 {
+                    self.screens = count
+                } else if ["AMBER", "MINT", "SKY"].contains(reply) {
+                    self.tone = (reply, ProcessInfo.processInfo.systemUptime)
+                } else if reply == "CANCEL" {
                     self.cancelValue = true
                 }
                 self.buffer.removeSubrange(...end)
@@ -137,7 +156,8 @@ final class DaemonHUD: DaemonHUDSession {
     private func sendPrompt(_ value: String) {
         guard !stopped, shown != "QUIT" else { return }
         // Called per frame ("TURN" while the head is still): only changes are sent.
-        guard value != shown else { return }
+        // A second wrong shape is news, though the word is the same.
+        guard value != shown || value == "SHAPE_WRONG" else { return }
         shown = value
         try? input.fileHandleForWriting.write(contentsOf: Data((value + "\n").utf8))
     }
@@ -150,7 +170,8 @@ final class DaemonHUD: DaemonHUDSession {
         }
         guard first else { return }
         try? input.fileHandleForWriting.close()
-        let end = ProcessInfo.processInfo.systemUptime + 1
+        // Run off the response path. Allow the longest 1.5 s status plus the return motion.
+        let end = ProcessInfo.processInfo.systemUptime + (value == "QUIT" ? 1 : 2.1)
         while process.isRunning && ProcessInfo.processInfo.systemUptime < end {
             Thread.sleep(forTimeInterval: 0.01)
         }

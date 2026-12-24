@@ -83,10 +83,10 @@ enum PeerSigningKey {
     private var key = PeerSigningKey.loadOrCreate()
     private var browser: NWBrowser?
     @Published private var discovered: Set<NWBrowser.Result> = []
-    private var ready = false
+    @Published private var ready = false
     private var listener: NWListener?
     private var started = false
-    private var connection: NWConnection?
+    @Published private var connection: NWConnection?
     private var generation = UUID()
     private var expires = ContinuousClock.now
     /// An incoming peer must prove a paired key quickly; until then it holds the single
@@ -132,6 +132,7 @@ enum PeerSigningKey {
     func togglePairingWindow() {
         guard enabled else { return }
         if pairingUntil != nil { pairingUntil = nil; return }
+        guard canReceive else { return }
         let limit = ContinuousClock.now + .seconds(120)
         pairingUntil = limit
         DispatchQueue.main.asyncAfter(deadline: .now() + 120) { [weak self] in
@@ -139,7 +140,16 @@ enum PeerSigningKey {
         }
     }
 
-    @Published var status = L("ui.off")
+    // A browser can run solely for outgoing requests. Its readiness alone says
+    // nothing about this Mac accepting incoming requests.
+    @Published private var listenerReady = false
+    @Published private(set) var availabilityIssue: String?
+    @Published private(set) var status = ""
+    var canReceive: Bool { enabled && ready && listenerReady && availabilityIssue == nil }
+    var incomingStatus: String {
+        L(SettingsPolicy.incomingStatus(enabled: enabled, browsing: ready, listening: listenerReady,
+                                        failure: availabilityIssue))
+    }
     @Published var enabled = UserDefaults.standard.bool(forKey: "peer.enabled") {
         didSet { defaults.set(enabled, forKey: "peer.enabled"); configure() }
     }
@@ -147,7 +157,10 @@ enum PeerSigningKey {
         didSet { defaults.set(unlockEnabled, forKey: "faceid.peerUnlock"); finish(false) }
     }
     @Published var required = UserDefaults.standard.bool(forKey: "peer.required") {
-        didSet { defaults.set(required, forKey: "peer.required"); finish(false) }
+        didSet {
+            defaults.set(required, forKey: "peer.required")
+            if required != oldValue { configure() }
+        }
     }
     @Published var address = UserDefaults.standard.string(forKey: "peer.bonjourService") ?? "" {
         didSet { defaults.set(address, forKey: "peer.bonjourService"); finish(false) }
@@ -204,6 +217,7 @@ enum PeerSigningKey {
         addressDefaultsChanged()
         NotificationCenter.default.addObserver(self, selector: #selector(addressDefaultsChanged),
                                                name: UserDefaults.didChangeNotification, object: defaults)
+        NotificationCenter.default.addObserver(self, selector: #selector(sealUpdated), name: HelperManager.sealChanged, object: nil)
         let ws = NSWorkspace.shared.notificationCenter
         for name in [NSWorkspace.willSleepNotification, NSWorkspace.screensDidSleepNotification,
                      NSWorkspace.sessionDidResignActiveNotification] {
@@ -229,7 +243,9 @@ enum PeerSigningKey {
         browser = nil
         discovered.removeAll()
         ready = false
-        status = enabled ? L("ui.paused") : L("ui.off")
+        listenerReady = false
+        availabilityIssue = nil
+        status = ""
     }
 
     /// Tries again later after a failure (a login item often starts before the network is up):
@@ -239,7 +255,10 @@ enum PeerSigningKey {
         let token = generation, delay = retryDelay
         retryDelay = min(delay * 2, 600)
         DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
-            guard let self, token == self.generation, self.connection == nil else { return }
+            // While locked, unlocking or the next request starts it again.
+            guard let self, token == self.generation, LockScreenDestination.peerSessionActive else { return }
+            // Not in the middle of a request, but not forgotten either.
+            guard self.connection == nil else { self.retryLater(); return }
             self.configure()
         }
     }
@@ -248,8 +267,8 @@ enum PeerSigningKey {
         suspend()
         guard active else { return }
         if key == nil { key = PeerSigningKey.loadOrCreate() }
-        guard key != nil else { status = L("ui.listener-unavailable"); retryLater(); return }
-        guard available else { status = L("ui.waiting-session"); return }
+        guard key != nil else { availabilityIssue = "ui.listener-unavailable"; retryLater(); return }
+        guard available else { availabilityIssue = "ui.waiting-session"; return }
         let token = generation
         let discovery = NWBrowser(for: .bonjour(type: Self.serviceType, domain: "local."),
                                   using: Self.parameters())
@@ -266,10 +285,13 @@ enum PeerSigningKey {
                 case .ready:
                     self.ready = true
                     self.retryDelay = 15
-                    self.status = L("ui.ready-local")
+                case .waiting:
+                    self.ready = false
+                    self.discovered.removeAll()
+                    self.pairingUntil = nil
                 case .failed:
                     self.suspend()
-                    self.status = L("ui.listener-unavailable")
+                    self.availabilityIssue = "ui.listener-unavailable"
                     self.retryLater()
                 default: break
                 }
@@ -277,7 +299,17 @@ enum PeerSigningKey {
         }
         browser = discovery
         discovery.start(queue: .main)
+        // From the lock screen only this Mac's own request goes out: nothing is accepted there.
         guard enabled else { return }
+        guard LockScreenDestination.peerSessionActive else {
+            // The unlock notification can come just before the session reads as unlocked.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
+                guard let self, token == self.generation, self.connection == nil, self.waitingNonce == nil,
+                      LockScreenDestination.peerSessionActive else { return }
+                self.configure()
+            }
+            return
+        }
         do {
             let server = try NWListener(using: Self.parameters(), on: Self.port)
             let name = Self.serviceName(ownPublicKey)
@@ -291,10 +323,16 @@ enum PeerSigningKey {
             server.stateUpdateHandler = { [weak self] state in
                 MainActor.assumeIsolated {
                     guard let self, token == self.generation else { return }
-                    if case .failed = state {
+                    switch state {
+                    case .ready:
+                        self.listenerReady = true
+                    case .failed:
                         self.suspend()
-                        self.status = L("ui.listener-unavailable")
+                        self.availabilityIssue = "ui.listener-unavailable"
                         self.retryLater()
+                    default:
+                        self.listenerReady = false
+                        self.pairingUntil = nil
                     }
                 }
             }
@@ -302,7 +340,7 @@ enum PeerSigningKey {
             server.start(queue: .main)
         } catch {
             suspend()
-            status = L("ui.listener-unavailable")
+            availabilityIssue = "ui.listener-unavailable"
             retryLater()
         }
     }
@@ -365,7 +403,7 @@ enum PeerSigningKey {
     /// restart the peer stack, then PeerProof.lifetime (30 s) for the approval itself.
     private static let reconnectBudget: Double = 5
     /// The request still waiting for the peer stack: withdrawn, it is never sent.
-    private var waitingNonce: Data?
+    @Published private var waitingNonce: Data?
 
     func request(nonce: Data, purpose requestedPurpose: PeerProof.Purpose = .sudo,
                  onStarted: (() -> Void)? = nil, _ reply: @escaping (Bool) -> Void) {
@@ -378,10 +416,10 @@ enum PeerSigningKey {
               connection == nil else { reply(false); return }
         waitingNonce = nonce
         whenConnected(within: Self.reconnectBudget) { [weak self] ready in
-            guard let self, self.waitingNonce == nonce else { reply(false); return }
+            guard let self, self.waitingNonce == nonce else { reply(false); self?.restWhileLocked(); return }
             self.waitingNonce = nil
             guard ready, self.available, self.ready, self.connection == nil,
-                  let target = self.endpoint() else { reply(false); return }
+                  let target = self.endpoint() else { reply(false); self.restWhileLocked(); return }
             self.engineNonce = nonce
             self.engineProof = nil
             self.purpose = requestedPurpose
@@ -391,16 +429,46 @@ enum PeerSigningKey {
         }
     }
 
-    /// Settings › Pair: proves the approving Mac's key over the same handshake, then
-    /// seals it. Turning on "Require another Mac" stays disabled until this succeeds.
+    private static func nameKey(_ service: String) -> String { "peer.label." + service }
+
+    func localName(for service: String) -> Binding<String> {
+        let key = Self.nameKey(service)
+        return Binding(get: { self.defaults.string(forKey: key) ?? "" }, set: { value in
+            self.objectWillChange.send()
+            self.defaults.set(String(value.prefix(64)), forKey: key)
+        })
+    }
+
+    var pairedService: String? { pairedKey.map(Self.serviceName) }
+    var busy: Bool { pairing || connection != nil || waitingNonce != nil }
+    var discovering: Bool { ready }
+
+    // A short, independent browse never replaces the listener or starts an approval.
+    static func discover(_ name: String) async -> String {
+        let scan = NWBrowser(for: .bonjour(type: serviceType, domain: "local."), using: parameters())
+        scan.start(queue: .main)
+        defer { scan.cancel() }
+        for _ in 0..<20 {
+            do { try await Task.sleep(for: .milliseconds(200)) } catch { return "" }
+            if case .failed = scan.state { return L("ui.listener-unavailable") }
+            if scan.browseResults.contains(where: {
+                if case let .service(found, _, _, _) = $0.endpoint { return found == name }
+                return false
+            }) { return L("prefs.found") }
+        }
+        if case .ready = scan.state { return L("prefs.absent") }
+        return L("ui.listener-unavailable")
+    }
+
     func pair() {
         addressDefaultsChanged()
-        guard !pairing, enabled, connection == nil else { return }
+        guard !busy, enabled, Self.sealedPeerKey == nil, nearby.contains(address) else { return }
+        let selected = address
         pairing = true
         status = L("ui.checking-peer")
         whenConnected(within: 10) { [weak self] ready in
             guard let self else { return }
-            guard ready, self.available, self.ready, self.connection == nil,
+            guard ready, self.available, self.ready, self.connection == nil, self.address == selected, Self.sealedPeerKey == nil,
                   let target = self.endpoint() else {
                 self.pairing = false
                 self.status = L("peer.pair.unreachable")
@@ -420,19 +488,24 @@ enum PeerSigningKey {
                     return
                 }
                 // Not from inside finish(): the alert runs a nested event loop.
-                DispatchQueue.main.async { self.confirmPairing(candidate.key, host: candidate.host) }
+                DispatchQueue.main.async { self.confirmPairing(candidate.key, host: candidate.host, selected: selected) }
             }
             self.begin(NWConnection(to: target, using: Self.parameters()), incoming: false)
         }
     }
 
-    private func confirmPairing(_ peer: Data, host: String) {
+    private func confirmPairing(_ peer: Data, host: String, selected: String) {
+        func current() -> Bool {
+            enabled && selected == address && Self.sealedPeerKey == nil &&
+                selected == Self.serviceName(peer.base64EncodedString())
+        }
+        guard current() else { pairing = false; status = L("ui.closed"); return }
         let alert = NSAlert()
         alert.messageText = String(format: L("peer.trust.title"), host)
         alert.informativeText = String(format: L("peer.trust.body"), Self.fingerprint(peer.base64EncodedString()))
         alert.addButton(withTitle: L("peer.trust.confirm"))
         alert.addButton(withTitle: L("ui.cancel-action"))
-        guard alert.runModal() == .alertFirstButtonReturn else { pairing = false; status = L("ui.closed"); return }
+        guard alert.runModal() == .alertFirstButtonReturn, current() else { pairing = false; status = L("ui.closed"); return }
         HelperManager.shared.sealEnrollment(threshold: Settings.shared.threshold, peerKey: peer.base64EncodedString()) { [weak self] ok, message in
             guard let self else { return }
             self.pairing = false
@@ -441,19 +514,23 @@ enum PeerSigningKey {
         }
     }
 
-    /// Reseals with an empty key; the requirement is turned off first because the
-    /// installer refuses a required peer without a key.
-    func forget() {
-        guard !pairing else { return }
+    func forget(_ expected: String, apply: @escaping () -> Void) {
+        guard !busy, expected == Self.sealedPeerKey else { refreshPairing(); return }
         pairing = true
-        let wasRequired = required
-        required = false
         HelperManager.shared.sealEnrollment(threshold: Settings.shared.threshold, peerKey: "") { [weak self] ok, message in
             guard let self else { return }
             self.pairing = false
             self.refreshPairing()
-            if !ok || self.pairedKey != nil { self.required = wasRequired }
-            self.status = ok && self.pairedKey == nil ? L("peer.forgotten") : message
+            if ok && self.pairedKey == nil {
+                self.defaults.removeObject(forKey: Self.nameKey(Self.serviceName(expected)))
+                self.address = ""
+                self.configure()
+                self.status = L("peer.forgotten")
+                self.pairingUntil = nil
+                apply()
+            } else {
+                self.status = message.isEmpty ? L("peer.pair.failed") : message
+            }
         }
     }
 
@@ -544,6 +621,22 @@ enum PeerSigningKey {
         let reply = completion
         completion = nil
         reply?(approved)
+        restWhileLocked()
+    }
+
+    /// A request from the lock screen started discovery: it ends with that request.
+    private func restWhileLocked() {
+        DispatchQueue.main.async { [self] in
+            guard !LockScreenDestination.peerSessionActive, connection == nil, waitingNonce == nil, browser != nil else { return }
+            suspend()
+        }
+    }
+
+    /// The seal can start or end the need for discovery without any setting changing here.
+    @objc private func sealUpdated() {
+        refreshPairing()
+        guard !busy, LockScreenDestination.peerSessionActive, active != (browser != nil || availabilityIssue != nil) else { return }
+        configure()
     }
 
     private func receive(_ count: Int, _ c: NWConnection) async throws -> Data {
@@ -680,94 +773,129 @@ struct PeerOptions: View {
     @ObservedObject private var peer = PeerApproval.shared
     let apply: () -> Void
     @State private var copied = false
+    @State private var removing: String?
+    @State private var checking = false
+    @State private var discovery: (result: String, date: Date)?
+
     var body: some View {
         Group {
             Section {
+                if let key = peer.pairedKey, let name = peer.pairedService {
+                    Label(L("peer.paired"), systemImage: "checkmark.seal.fill")
+                        .foregroundStyle(Brand.statusGreen)
+                    TextField(L("prefs.alias"), text: peer.localName(for: name))
+                    Text(String(format: L("peer.own-key.fingerprint"), PeerApproval.fingerprint(key)))
+                        .font(.callout.monospaced()).textSelection(.enabled)
+                    if peer.discovering {
+                        Label(L(peer.nearby.contains(name) ? "prefs.found" : "prefs.absent"),
+                              systemImage: "network")
+                    }
+                    HStack {
+                        Button(L("prefs.browse")) { checking = true }
+                            .disabled(checking)
+                        if checking { ProgressView().controlSize(.small) }
+                        Spacer()
+                        Button(L("peer.forget"), role: .destructive) { removing = key }
+                    }
+                    .task(id: checking) {
+                        guard checking else { return }
+                        discovery = nil
+                        let result = await PeerApproval.discover(name)
+                        guard !Task.isCancelled else { return }
+                        discovery = (result, Date())
+                        checking = false
+                    }
+                    if let discovery {
+                        LabeledContent(L("prefs.lastCheck")) {
+                            Text(discovery.result)
+                            Text(discovery.date, style: .time).monospacedDigit()
+                        }.font(.callout).foregroundStyle(.secondary)
+                    }
+                    Text(L("prefs.browseHelp")).font(.caption).foregroundStyle(.secondary)
+                } else if peer.enabled {
+                    Picker("Bonjour", selection: $peer.address) {
+                        Text(L("ui.mugshot-select-mac")).tag("")
+                        ForEach(peer.nearby, id: \.self) { name in Text(name).tag(name) }
+                        if !peer.address.isEmpty && !peer.nearby.contains(peer.address) {
+                            Text(peer.address + " · " + L("prefs.absent")).tag(peer.address)
+                        }
+                    }
+                    Button(L("peer.pair")) { peer.pair() }
+                        .disabled(!peer.nearby.contains(peer.address))
+                } else {
+                    Text(L("prefs.enable"))
+                }
+                if peer.pairedKey != nil || peer.required {
+                    Toggle(isOn: $peer.required.onChange {
+                        HelperManager.shared.scheduleSeal(threshold: Settings.shared.threshold)
+                        apply()
+                    }) {
+                        SettingLabel(title: L("prefs.required"), detail: L("prefs.scope"))
+                    }.disabled(peer.pairedKey == nil && !peer.required)
+                }
+                if !peer.status.isEmpty {
+                    Text(peer.status).font(.callout).foregroundStyle(.secondary)
+                }
+                if !peer.enabled, let issue = peer.availabilityIssue {
+                    Text(L(issue)).font(.callout).foregroundStyle(.secondary)
+                }
+                if peer.pairing { ProgressView().controlSize(.small) }
+                if peer.enabled || peer.required || PeerApproval.sealRequiresPeer {
+                    Button(L("ui.retry-connection-setup")) { peer.configure() }.buttonStyle(.link)
+                }
+            } header: { Text(L("diag.peer")) } footer: {
+                Text(L(peer.pairedKey == nil ? "ui.mugshot-pair-help" : "prefs.single"))
+            }
+
+            Section {
                 Toggle(isOn: $peer.enabled) {
-                    SettingLabel(title: L("ui.allow-approval-requests-from-my-macs"),
-                                 detail: peer.status)
+                    SettingLabel(title: L("ui.allow-approval-requests-from-my-macs"), detail: peer.incomingStatus)
                 }
                 if peer.enabled {
-                    Button(peer.pairingUntil == nil ? L("ui.mugshot-allow-pair") : L("ui.mugshot-stop-pair")) {
-                        peer.togglePairingWindow()
-                    }
-                }
-            }
-            if peer.enabled || peer.required {
-                Section {
-                    // The engine treats a required peer without a sealed key as unsealed:
-                    // the requirement can only be turned on once a Mac is paired.
-                    Toggle(isOn: $peer.required.onChange(apply)) {
-                        SettingLabel(title: L("ui.require-another-mac-after-local-sudo-verification"),
-                                     detail: peer.pairedKey == nil
-                                        ? String(format: L("peer.required.needs-pair"), "sudo mugshotctl seal --peer-key <key>")
-                                        : nil)
-                            .textSelection(.enabled)
-                    }
-                    .disabled(peer.pairedKey == nil && !peer.required)
-                    // Approver side only: answers PEER_UNLOCK from a paired, locked Mac.
-                    Toggle(isOn: $peer.unlockEnabled.onChange(apply)) {
+                    Toggle(isOn: $peer.unlockEnabled) {
                         SettingLabel(title: L("peer.unlock.approve"), detail: L("peer.unlock.approve.help"))
                     }
-                    if peer.pairedKey == nil {
-                        Picker("Bonjour", selection: $peer.address) {
-                            Text(L("ui.mugshot-select-mac")).tag("")
-                            ForEach(peer.nearby, id: \.self) { name in Text(name).tag(name) }
-                            if !peer.address.isEmpty && !peer.nearby.contains(peer.address) {
-                                Text(peer.address + " · offline").tag(peer.address)
+                    HStack {
+                        Button(peer.pairingUntil == nil ? L("ui.mugshot-allow-pair") : L("ui.mugshot-stop-pair")) {
+                            peer.togglePairingWindow()
+                        }.disabled(!peer.canReceive && peer.pairingUntil == nil)
+                        if let limit = peer.pairingUntil {
+                            TimelineView(.periodic(from: .now, by: 1)) { _ in
+                                let seconds = max(0, ContinuousClock.now.duration(to: limit).components.seconds)
+                                Text(String(format: "%d:%02d", Int(seconds / 60), Int(seconds % 60)))
+                                    .monospacedDigit().foregroundStyle(.secondary)
                             }
                         }
                     }
-                    if let paired = peer.pairedKey {
-                        LabeledContent {
-                            Button(L("peer.forget"), role: .destructive) { peer.forget() }.disabled(peer.pairing)
-                        } label: {
-                            Label(String(format: L("peer.paired.with"), PeerApproval.fingerprint(paired)),
-                                  systemImage: "checkmark.seal.fill")
-                                .foregroundStyle(Brand.statusGreen)
-                        }
-                    } else {
-                        HStack {
-                            Button(L("ui.retry-connection-setup")) { peer.configure() }
-                                .buttonStyle(.link)
-                            Spacer()
-                            if peer.pairing { ProgressView().controlSize(.small) }
-                            Button(L("peer.pair")) { peer.pair() }
-                                .disabled(peer.pairing || peer.address.isEmpty || !peer.enabled)
-                        }
-                    }
-                } footer: {
-                    Text(L("ui.mugshot-pair-help"))
                 }
-                // Shown on the approving Mac: what the other Mac pairs with.
+            } header: { Text(L("prefs.receive")) }
+
+            if !peer.ownPublicKey.isEmpty {
                 Section {
-                    LabeledContent {
+                    DisclosureGroup(L("peer.own-key")) {
+                        Text(peer.ownPublicKey).font(.caption.monospaced()).textSelection(.enabled)
                         Button(copied ? L("peer.copied") : L("peer.copy-key")) {
                             NSPasteboard.general.clearContents()
-                            NSPasteboard.general.setString(peer.ownPublicKey, forType: .string)
-                            copied = true
-                        }
-                    } label: {
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(L("peer.own-key"))
-                            Text(peer.ownPublicKey)
-                                .font(.caption.monospaced())
-                                .foregroundStyle(.secondary)
-                                .textSelection(.enabled)
-                                .lineLimit(2)
-                                .fixedSize(horizontal: false, vertical: true)
-                            Text(String(format: L("peer.own-key.fingerprint"), PeerApproval.fingerprint(peer.ownPublicKey)))
-                                .font(.subheadline)
-                                .foregroundStyle(.secondary)
+                            copied = NSPasteboard.general.setString(peer.ownPublicKey, forType: .string)
                         }
                     }
-                    if peer.pairedKey != nil {
-                        Button(L("ui.retry-connection-setup")) { peer.configure() }
-                            .buttonStyle(.link)
-                    }
+                    Text(String(format: L("peer.own-key.fingerprint"), PeerApproval.fingerprint(peer.ownPublicKey)))
+                        .font(.caption.monospaced()).textSelection(.enabled)
                 }
             }
         }
+        .disabled(peer.busy)
+        .confirmationDialog(L("peer.forget"), isPresented: Binding(
+            get: { removing != nil }, set: { if !$0 { removing = nil } }
+        ), titleVisibility: .visible, presenting: removing) { key in
+            Button(L("peer.forget"), role: .destructive) { peer.forget(key, apply: apply) }
+            Button(L("ui.cancel-action"), role: .cancel) {}
+        } message: { key in
+            Text(String(format: L("peer.paired.with"), PeerApproval.fingerprint(key)) + "\n" + L("prefs.remove"))
+        }
+        .onChange(of: peer.nearby) { _, _ in discovery = nil }
+        .onChange(of: peer.discovering) { _, _ in discovery = nil }
+        .onChange(of: peer.pairedKey) { _, _ in checking = false; discovery = nil; removing = nil }
         .onAppear { peer.refreshPairing() }
         .onReceive(NotificationCenter.default.publisher(for: HelperManager.sealChanged)) { _ in peer.refreshPairing() }
     }

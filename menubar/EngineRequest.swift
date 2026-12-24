@@ -24,14 +24,37 @@ final class EngineRequest: @unchecked Sendable {
     /// Sends `command` and calls `done` (on a background queue) with the engine's reply line,
     /// or nil on any failure, timeout or cancellation.
     func start(_ command: String, timeout: Double, done: @escaping @Sendable (String?) -> Void) {
-        DispatchQueue.global(qos: .userInteractive).async { [self] in
-            let reply = run(command, timeout: timeout)
+        let end = ProcessInfo.processInfo.systemUptime + timeout
+        // A blocked connect or a slow signing check must not strand the UI.
+        // Only the worker closes the fd; its late result cannot complete twice.
+        lock.withLock { completion = done }
+        let queue = DispatchQueue.global(qos: .userInteractive)
+        queue.asyncAfter(deadline: .now() + timeout) { [weak self] in
+            self?.complete(nil, timedOut: true)
+        }
+        queue.async { [self] in
+            let reply = run(command, end: end)
             lock.withLock {
                 if fd >= 0 { close(fd); fd = -1 }
-                finished = true
             }
-            done(reply)
+            complete(reply, timedOut: ProcessInfo.processInfo.systemUptime >= end)
         }
+    }
+
+    private var completion: (@Sendable (String?) -> Void)?
+
+    private func complete(_ reply: String?, timedOut: Bool) {
+        let callback = lock.withLock { () -> (@Sendable (String?) -> Void)? in
+            guard !finished else { return nil }
+            if timedOut {
+                cancelled = true
+                if fd >= 0 { shutdown(fd, SHUT_RDWR) }
+            }
+            finished = true
+            defer { completion = nil }
+            return completion
+        }
+        callback?(isCancelled ? nil : reply)
     }
 
     func cancel() {
@@ -41,7 +64,7 @@ final class EngineRequest: @unchecked Sendable {
         }
     }
 
-    private func run(_ command: String, timeout: Double) -> String? {
+    private func run(_ command: String, end: Double) -> String? {
         let socket = Darwin.socket(AF_UNIX, SOCK_STREAM, 0)
         guard socket >= 0 else { return nil }
         let proceed: Bool = lock.withLock {
@@ -65,13 +88,13 @@ final class EngineRequest: @unchecked Sendable {
             }
         }
         // A cancel that came while connecting found no connection to shut down: honour it here.
-        guard connected == 0, !isCancelled, Self.peerIsEngine(socket) else { return nil }
+        guard connected == 0, !isCancelled, Self.peerIsEngine(socket), !isCancelled,
+              ProcessInfo.processInfo.systemUptime < end else { return nil }
 
         let line = Array((command + "\n").utf8)
         let sent = line.withUnsafeBytes { send(socket, $0.baseAddress, $0.count, 0) }
         guard sent == line.count else { return nil }
 
-        let end = ProcessInfo.processInfo.systemUptime + timeout
         var bytes: [UInt8] = []
         while bytes.count < 1024 {
             let left = end - ProcessInfo.processInfo.systemUptime

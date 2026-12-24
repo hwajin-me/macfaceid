@@ -446,6 +446,39 @@ enum SystemInstaller {
         } catch { report.fail("Could not update sudo_local: \(error.localizedDescription)") }
     }
 
+    /// Settings › Diagnostics: Touch ID for sudo, when neither sudo file has it.
+    static func enableTouchID(_ paths: InstallerPaths, report: InstallReport) {
+        guard let lock = lockPAM(paths, report: report) else { return }
+        defer { close(lock) }
+        guard let sudo = read((paths.pamDir as NSString).appendingPathComponent("sudo")) else {
+            return report.fail("missing or unreadable sudo profile")
+        }
+        guard !PAMConfig.hasTouchID(sudo) else { return }
+        // Without the include, sudo never reads the file changed here.
+        guard PAMConfig.hasSudoLocalInclude(sudo) else {
+            return report.fail("sudo does not read sudo_local; no changes made")
+        }
+        let path = (paths.pamDir as NSString).appendingPathComponent("sudo_local")
+        do {
+            let snapshot = try FileSnapshot(path)
+            var text: String?
+            if let bytes = snapshot.bytes {
+                guard let decoded = String(data: bytes, encoding: .utf8) else {
+                    return report.fail("sudo_local is not readable text; no changes made")
+                }
+                text = decoded
+            }
+            guard let updated = PAMConfig.addTouchID(text) else { return }
+            do { try writeInPlace(updated, to: path, mode: 0o644) }
+            catch {
+                let writeError = error
+                do { try snapshot.restore() }
+                catch { report.fail("Could not restore sudo_local: \(error.localizedDescription)") }
+                throw writeError
+            }
+        } catch { report.fail("Could not update sudo_local: \(error.localizedDescription)") }
+    }
+
     static func installSudo(_ paths: InstallerPaths, report: InstallReport) {
         guard let lock = lockPAM(paths, report: report) else { return }
         defer { close(lock) }

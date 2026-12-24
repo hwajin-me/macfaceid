@@ -12,6 +12,7 @@ struct ScanRecord {
     /// `test`, `lock`, `sudo`, `admin`, `token`, or the kind of dialog.
     var kind: String {
         switch verb {
+        case "DIAGNOSE": return "test"
         case "VERIFY_LOCK": return "lock"
         case "VERIFY_SUDO": return "sudo"
         case "VERIFY_AUTHZ": return "admin"
@@ -49,8 +50,10 @@ enum ScanHistory {
         guard Config.historyEnabled else { return }
         var row: [String: Any] = ["date": date.timeIntervalSince1970.rounded(), "kind": record.kind,
                                   "outcome": record.outcome, "seconds": (record.seconds * 100).rounded() / 100]
+        if record.verb == "DIAGNOSE", let mode = record.dialog { row["diagnostic"] = mode }
         if let score = record.score, score >= 0 { row["score"] = (score * 1000).rounded() / 1000 }
         if record.reason.contains("head-turn") { row["turn"] = true }
+        if record.ok && record.reason == "finger-shape" { row["shape"] = true }
         try? LogicStorage.locked("history.lock") {
             try store(Array((read() + [row]).suffix(limit)))
         }

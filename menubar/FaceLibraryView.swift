@@ -544,11 +544,12 @@ struct SyncOptions: Codable, Equatable {
     let appearance: [String: String]
     var notchText: [String: String]?
     var notchSpeed: Double?
+    var notchHaptics: Bool?
     var notchIcon: String?
     var notchLift: [String]?
     var notchGlowColor, notchBorderColor: String?
     var notchGlowRadius, notchGlowBrightness: Double?
-    static let notchTextStates = ["scan", "success", "failure", "turn", "look", "blink", "light", "peer"]
+    var additionalNotchText: [String: String]?
     static let choices = [
         "notchStyle": ["fusion", "glow", "faceid", "ice"],
         "notchSize": ["standard", "compact", "large"],
@@ -574,19 +575,17 @@ struct SyncOptions: Codable, Equatable {
         backupCameraID = s.backupCameraID
         standby = s.standby
         menuIcon = d.string(forKey: "faceid.menuIcon") ?? "default"
-        camera = s.cameraIndex; limits = s.limits.dictionary; shortcut = s.lockScreenShortcut
+        camera = s.cameraIndex; limits = s.limits.withoutShape.dictionary; shortcut = s.lockScreenShortcut
         notchSpeed = d.object(forKey: "faceid.notchSpeed") as? Double ?? 1
         notchIcon = d.string(forKey: "faceid.notchIcon") ?? "theme"
+        notchHaptics = NotchHaptics.enabled(d)
         notchGlowColor = d.string(forKey: "faceid.notchGlowColor") ?? ""
         notchBorderColor = d.string(forKey: "faceid.notchBorderColor") ?? ""
         notchGlowRadius = d.object(forKey: "faceid.notchGlowRadius") as? Double ?? 16
         notchGlowBrightness = d.object(forKey: "faceid.notchGlowBrightness") as? Double ?? 0.85
-        notchText = Dictionary(uniqueKeysWithValues: Self.notchTextStates.flatMap { state in
-            ["title", "message"].compactMap { field in
-                let key = "notchText." + state + "." + field
-                return d.string(forKey: "faceid." + key).map { (key, $0) }
-            }
-        })
+        let labels = HUDText.read(d)
+        notchText = labels.filter { HUDText.legacyKeys.contains($0.key) }
+        additionalNotchText = labels.filter { HUDText.additionalKeys.contains($0.key) }
         let motionKeys = ["successMotion", "warningMotion", "errorMotion"]
         notchLift = motionKeys.filter { d.string(forKey: "faceid." + $0) == "lift" }
         appearance = Dictionary(uniqueKeysWithValues: Self.choices.map { key, values in
@@ -616,16 +615,15 @@ struct SyncOptions: Codable, Equatable {
             && (notchGlowRadius.map { (0...40).contains($0) } ?? true)
             && (notchGlowBrightness.map { (0...1).contains($0) } ?? true)
             && (notchLift?.allSatisfy { ["successMotion", "warningMotion", "errorMotion"].contains($0) } ?? true)
-            && (notchText?.allSatisfy { key, value in
-                Self.notchTextStates.contains { state in
-                    key == "notchText." + state + ".title" || key == "notchText." + state + ".message"
-                } && value.count <= 64 && value.utf8.count <= 256 && !value.contains(where: \.isNewline)
-            } ?? true)
+            && HUDText.valid(notchText, keys: HUDText.legacyKeys, legacy: true)
+            && HUDText.valid(additionalNotchText, keys: HUDText.additionalKeys)
             && appearance.allSatisfy { Self.choices[$0.key]?.contains($0.value) == true }
     }
 
     @MainActor func apply(sameDevice: Bool) {
-        guard valid, let security = SealLimits(limits) else { return }
+        guard valid, var security = SealLimits(limits) else { return }
+        // Patterns stay on the Mac they were recorded on, whatever the profile.
+        security.patterns = Settings.shared.limits.patterns
         let s = Settings.shared, d = UserDefaults.standard
         s.timeout = timeout; s.faceWait = faceWait; s.lockWait = lockWait
         s.threshold = threshold; s.dialogGrace = dialogGrace; s.keychainGrace = keychainGrace
@@ -643,19 +641,14 @@ struct SyncOptions: Codable, Equatable {
             s.lockHUDDisplay = display
         }
         if let notchSpeed { d.set(notchSpeed, forKey: "faceid.notchSpeed") }
+        if let notchHaptics { d.set(notchHaptics, forKey: NotchHaptics.key) }
         if let notchIcon { d.set(notchIcon, forKey: "faceid.notchIcon") }
         if let notchGlowColor { d.set(notchGlowColor, forKey: "faceid.notchGlowColor") }
         if let notchBorderColor { d.set(notchBorderColor, forKey: "faceid.notchBorderColor") }
         if let notchGlowRadius { d.set(notchGlowRadius, forKey: "faceid.notchGlowRadius") }
         if let notchGlowBrightness { d.set(notchGlowBrightness, forKey: "faceid.notchGlowBrightness") }
-        if let notchText {
-            for state in Self.notchTextStates {
-                for field in ["title", "message"] {
-                    let key = "notchText." + state + "." + field
-                    d.set(notchText[key], forKey: "faceid." + key)
-                }
-            }
-        }
+        HUDText.restore(notchText, keys: HUDText.legacyKeys, to: d)
+        HUDText.restore(additionalNotchText, keys: HUDText.additionalKeys, to: d)
         for (key, value) in appearance { d.set(value, forKey: "faceid." + key) }
         for key in notchLift ?? [] { d.set("lift", forKey: "faceid." + key) }
         if let menuIcon {

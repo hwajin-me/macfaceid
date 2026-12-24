@@ -226,11 +226,8 @@ final class Settings: ObservableObject {
     /// Stored dialog order; a 1.4.3 pre-release toggle set to off carries over.
     static var dialogModeStored: String {
         let d = UserDefaults.standard
-        if let mode = d.string(forKey: "faceid.dialogMode"), ["together", "face-first", "off"].contains(mode) { return mode }
-        if let legacy = d.object(forKey: "faceid.dialogAdmin") as? Bool {
-            return legacy ? "together" : "face-first"
-        }
-        return Status.tokenActive ? "off" : "together"
+        return DialogSignals.administratorMode(stored: d.string(forKey: "faceid.dialogMode"),
+                                               legacy: d.object(forKey: "faceid.dialogAdmin") as? Bool)
     }
 
     @Published var faceWait: Double { didSet { d.set(faceWait, forKey: "faceid.faceWait") } }
@@ -262,14 +259,8 @@ final class Settings: ObservableObject {
     /// Face ID inside Apple's administrator and login-keychain dialogs (SecurityDialogFace).
     /// Administrator and other authorization dialogs: "together" (Face ID while the dialog is open),
     /// "face-first" (scan before the dialog) or "off".
-    private var applyingDefaultDialogMode = false
     @Published var dialogMode: String {
-        didSet { if !applyingDefaultDialogMode { d.set(dialogMode, forKey: "faceid.dialogMode") } }
-    }
-    func applyDefaultDialogMode(_ mode: String) {
-        applyingDefaultDialogMode = true
-        defer { applyingDefaultDialogMode = false }
-        dialogMode = mode
+        didSet { d.set(dialogMode, forKey: "faceid.dialogMode") }
     }
     /// sudo: "together", "face-first", "touchid-first" or "off".
     @Published var sudoMode: String { didSet { d.set(sudoMode, forKey: "faceid.sudoMode") } }
@@ -288,7 +279,7 @@ final class Settings: ObservableObject {
     /// Scan by itself when the lid opens on a locked screen.
     @Published var scanOnLidOpen: Bool { didSet { d.set(scanOnLidOpen, forKey: "faceid.scanOnLidOpen") } }
     /// Sealed for the engine (HelperManager): these are only the wanted values.
-    @Published var limits: SealLimits { didSet { d.set(limits.dictionary, forKey: "faceid.limits") } }
+    @Published var limits: SealLimits { didSet { d.set(limits.withoutShape.dictionary, forKey: "faceid.limits") } }
     @Published var lockScreenShortcut: LockScreenShortcut {
         didSet { d.set(try? JSONEncoder().encode(lockScreenShortcut), forKey: "faceid.lockScreenShortcut") }
     }
@@ -339,6 +330,8 @@ final class Settings: ObservableObject {
         keychainGrace = d.object(forKey: "faceid.keychainGrace") as? Double ?? 0
         scanOnLidOpen = d.object(forKey: "faceid.scanOnLidOpen") as? Bool ?? true
         var wanted = SealLimits(d.dictionary(forKey: "faceid.limits")) ?? SealLimits()
+        // Never from the preferences, which any program can write: only what was confirmed.
+        wanted.patterns = HelperManager.sealedLimits.patterns
         wanted.skipKeychain = !(d.object(forKey: "faceid.dialogKeychain") as? Bool ?? true)
         wanted.skipSystem = !(d.object(forKey: "faceid.autofillSystem") as? Bool ?? true)
         wanted.confirmDialogs = d.bool(forKey: "faceid.dialogConfirm")

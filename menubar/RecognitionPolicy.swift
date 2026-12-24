@@ -1,4 +1,5 @@
 import Foundation
+import CoreLocation
 
 struct RecognitionRules: Codable, Equatable {
     var enabled = true
@@ -22,11 +23,13 @@ struct RecognitionRules: Codable, Equatable {
         get { ssids ?? (ssid.isEmpty ? [] : [ssid]) }
         set { ssids = newValue }
     }
+    private static let legacyPlace = UUID(uuidString: "6D756773-686F-4000-8000-000000000001")!
     var places: [RecognitionLocation] {
         get {
             if let locations { return locations }
             guard let latitude, let longitude else { return [] }
-            return [RecognitionLocation(name: "Location", latitude: latitude,
+            // The same one each time: distances are matched to places by it.
+            return [RecognitionLocation(id: Self.legacyPlace, name: "Location", latitude: latitude,
                                         longitude: longitude, radius: radius)]
         }
         set { locations = newValue }
@@ -34,6 +37,63 @@ struct RecognitionRules: Codable, Equatable {
     var phones: [String] {
         get { addresses ?? (address.isEmpty ? [] : [address]) }
         set { addresses = newValue }
+    }
+
+    enum Scenario: String, CaseIterable, Identifiable {
+        case match = "prefs.match", mac = "prefs.noMac", wifi = "prefs.noWifi"
+        case location = "prefs.noLocation", phone = "prefs.noPhone"
+        var id: String { rawValue }
+    }
+
+    var previewScenarios: [Scenario] {
+        Scenario.allCases.filter {
+            switch $0 {
+            case .match: return true
+            case .mac: return macIDs != nil
+            case .wifi: return wifi
+            case .location: return location
+            case .phone: return phone
+            }
+        }
+    }
+
+    // One synthetic environment shared by all candidates. Use one network and
+    // one physical position, never a separate successful reading per profile.
+    struct Sample {
+        let network: String?
+        let position: RecognitionLocation?
+        let signals: [String: Int]
+        let mac: UUID?
+
+        func distances(_ rules: RecognitionRules) -> [UUID: Double] {
+            guard rules.location, let position else { return [:] }
+            let fix = CLLocation(latitude: position.latitude, longitude: position.longitude)
+            var result: [UUID: Double] = [:]
+            for place in rules.places where place.isValid {
+                result[place.id] = fix.distance(from: CLLocation(latitude: place.latitude, longitude: place.longitude))
+            }
+            return result
+        }
+
+        func denial(_ rules: RecognitionRules) -> String? {
+            var stable = rules
+            stable.locations = rules.places // materialize legacy coordinates once
+            return stable.denial(network: network, distances: distances(stable), signals: signals, macID: mac)
+        }
+    }
+
+    func sample(_ scenario: Scenario, on mac: UUID) -> Sample {
+        var signals: [String: Int] = [:]
+        if phone && scenario != .phone {
+            for address in phones where !address.isEmpty { signals[address] = -50 }
+        }
+        return Sample(network: wifi && scenario != .wifi ? networks.first { !$0.isEmpty } : nil,
+                      position: location && scenario != .location ? places.first(where: \.isValid) : nil,
+                      signals: signals, mac: scenario == .mac ? nil : mac)
+    }
+
+    func preview(_ scenario: Scenario, on mac: UUID) -> String? {
+        sample(scenario, on: mac).denial(self)
     }
 
     /// Alternatives within each condition are OR; enabled condition types remain AND.
@@ -90,6 +150,26 @@ struct RecognitionProfile: Codable, Equatable, Identifiable {
     var automatic: Bool?
 }
 
+/// Two evaluations can choose the same profile before the main queue drains.
+/// A callback may consume only its own evaluation, even when the target is unchanged.
+struct ProfileSwitchQueue {
+    private var pending: UUID?
+
+    mutating func schedule() -> UUID {
+        let ticket = UUID()
+        pending = ticket
+        return ticket
+    }
+
+    mutating func cancel() { pending = nil }
+
+    mutating func consume(_ ticket: UUID) -> Bool {
+        guard pending == ticket else { return false }
+        pending = nil
+        return true
+    }
+}
+
 /// Local to one Mac; deliberately excluded from PortablePreferences.
 struct RecognitionProfiles: Codable, Equatable {
     var version = 1
@@ -105,18 +185,42 @@ struct RecognitionProfiles: Codable, Equatable {
         }
     }
 
-    func matchingProfile(network: String?, distances: (RecognitionRules) -> [UUID: Double], signals: [String: Int], macID: UUID) -> UUID? {
-        let matches = candidates.filter {
-            $0.rules.denial(network: network, distances: distances($0.rules), signals: signals, macID: macID) == nil
+    enum Selection: Equatable {
+        case noCandidates, noMatch, ambiguous, unavailable(UUID), selected(UUID)
+    }
+
+    // Check all matches before looking at presets. A missing preset must never
+    // turn two matching profiles into a single, seemingly unambiguous match.
+    private func selection(canRestore: (Data) -> Bool, matching accepts: (RecognitionRules) -> Bool) -> Selection {
+        let eligible = candidates
+        guard !eligible.isEmpty else { return .noCandidates }
+        let matches = eligible.filter { accepts($0.rules) }
+        guard let first = matches.first else { return .noMatch }
+        guard matches.count == 1 else { return .ambiguous }
+        if first.id != selectedID {
+            guard let data = first.savedSettings, canRestore(data) else { return .unavailable(first.id) }
         }
-        return matches.count == 1 ? matches[0].id : nil
+        return .selected(first.id)
+    }
+
+    func previewSelection(_ sample: RecognitionRules.Sample, canRestore: (Data) -> Bool) -> Selection {
+        selection(canRestore: canRestore) { sample.denial($0) == nil }
+    }
+
+    func automaticSelectionResult(network: String?, distances: (RecognitionRules) -> [UUID: Double],
+                                  signals: [String: Int], macID: UUID, canRestore: (Data) -> Bool) -> Selection {
+        selection(canRestore: canRestore) { rules in
+            rules.denial(network: network, distances: distances(rules), signals: signals, macID: macID) == nil
+        }
     }
 
     init(migrating rules: RecognitionRules = RecognitionRules()) {
         // Materialize legacy coordinates once so their identity is stable.
         var migrated = rules
         migrated.networks = rules.networks
-        migrated.places = rules.places
+        migrated.places = rules.locations ?? rules.places.map {
+            RecognitionLocation(name: $0.name, latitude: $0.latitude, longitude: $0.longitude, radius: $0.radius)
+        }
         migrated.phones = rules.phones
         let profile = RecognitionProfile(name: "Default", rules: migrated)
         profiles = [profile]
@@ -142,4 +246,7 @@ struct PortablePreferences: Codable, Equatable {
     let modal: Bool
     let scanOnHover: Bool
     let scanOnLockInput: Bool
+    // nil is a pre-label document. An empty map explicitly restores defaults.
+    var notchText: [String: String]? = nil
+
 }

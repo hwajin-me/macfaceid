@@ -332,6 +332,7 @@ extension AppController: SPUUpdaterDelegate {
             HelperManager.shared.scheduleSeal()
         }
         SecurityDialogFace.shared.start()
+        NotchHaptics.shared.start()
         _ = updater   // starts the scheduled checks
         environment.start()
         // iCloud can deliver several changes in a row, often ones that do not touch the engine:
@@ -395,6 +396,7 @@ extension AppController: SPUUpdaterDelegate {
         pendingRestart?.cancel()
         pendingSyncRestart?.cancel()
         SecurityDialogFace.shared.stop()
+        NotchHaptics.shared.stop()
         stopServices()
         func waitForExit(_ remaining: Int) {
             guard daemon.isStopping else { ready(true); return }
@@ -411,6 +413,7 @@ extension AppController: SPUUpdaterDelegate {
         daemon.uninstalling = false
         PeerApproval.shared.configure()
         SecurityDialogFace.shared.start()
+        NotchHaptics.shared.start()
         if RecognitionEnvironment.shared.allowed {
             lockScreenUnlock.start()
             if daemon.isStopping { startWhenStopped(attempts: 30) }

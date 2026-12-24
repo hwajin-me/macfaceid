@@ -23,11 +23,13 @@ struct SettingsView: View {
     @AppStorage("faceid.notchGlowColor") private var glowColor = ""
     @AppStorage("faceid.notchBorderColor") private var borderColor = ""
     @AppStorage("faceid.notchGlowRadius") private var glowRadius = 16.0
+
     @AppStorage("faceid.notchGlowBrightness") private var glowBrightness = 0.85
     @AppStorage("faceid.adminRestoreFocusAfterClick") private var adminRestoreFocusAfterClick = false
     @AppStorage("faceid.notchSize") private var notchSize = "standard"
     @AppStorage("faceid.notchMotion") private var notchMotion = "smooth"
     @State private var previewState = "scan"
+    @State private var hudLabels = HUDText.read(.standard)
     @AppStorage("faceid.warningStyle") private var warningStyle = "outline"
     @AppStorage("faceid.errorStyle") private var errorStyle = "glow"
     @AppStorage("faceid.successStyle") private var successStyle = "standard"
@@ -35,6 +37,7 @@ struct SettingsView: View {
     @AppStorage("faceid.errorMotion") private var errorMotion = "shake"
     @AppStorage("faceid.successMotion") private var successMotion = "bounce"
     @AppStorage("faceid.notchSpeed") private var notchSpeed = 1.0
+    @AppStorage(NotchHaptics.key) private var notchHaptics = true
     @AppStorage("faceid.notchIcon") private var notchIcon = "theme"
     @AppStorage("faceid.notchStyle") private var notchStyle = "fusion"
     @State private var preview: Process?
@@ -71,51 +74,64 @@ struct SettingsView: View {
     // et ré-interroger AVFoundation à chaque rendu réveillerait le téléphone.
     @State private var cameras = Cameras.list()
     @State private var fusionDisplays = FusionDisplay.available()
+    @State private var hasNotch = !NotchHaptics.connectedNotches().isEmpty
 
     struct TestResult { let ok: Bool; let detail: String; var failure: String? = nil }
 
     private enum Page: String, Hashable, CaseIterable {
-        case overview, general, update, face, session, terminal, security, notch, conditions, devices
+        case overview, diagnostics, general, update, face, patterns, session, terminal, security, notch, conditions, devices, cloud, components
         var title: String {
             switch self {
             case .overview: return L("ui.overview")
+            case .diagnostics: return L("diag.title")
             case .general: return L("settings.general")
             case .update: return L("settings.update")
             case .face: return L("home.face")
+            case .patterns: return "Patterns"
             case .session: return L("home.session")
-            case .terminal: return L("page.prompts")
-            case .security: return L("page.security")
+            case .terminal: return "Terminal · sudo"
+            case .security: return L("prefs.prompts")
             case .notch: return L("ui.notch-motion")
             case .conditions: return L("ui.access-conditions")
-            case .devices: return L("ui.icloud-macs")
+            case .devices: return L("prefs.macs")
+            case .cloud: return "iCloud"
+            case .components: return L("prefs.components")
             }
         }
         var symbol: String {
             switch self {
             case .overview: return "rectangle.grid.2x2"
+            case .diagnostics: return "stethoscope"
             case .general: return "gearshape"
             case .update: return "arrow.clockwise"
             case .face: return "faceid"
+            case .patterns: return "hand.draw"
             case .session: return "lock.display"
             case .terminal: return "terminal"
             case .security: return "checkmark.shield"
             case .notch: return "macbook"
             case .conditions: return "location"
-            case .devices: return "icloud"
+            case .devices: return "desktopcomputer"
+            case .cloud: return "icloud"
+            case .components: return "puzzlepiece.extension"
             }
         }
         var color: Color {
             switch self {
             case .overview: return .gray
+            case .diagnostics: return .orange
             case .general: return .gray
             case .update: return .blue
             case .face: return .green
+            case .patterns: return .pink
             case .session: return .indigo
             case .terminal: return Color(white: 0.28)
             case .security: return .blue
             case .conditions: return .teal
             case .notch: return .purple
-            case .devices: return .cyan
+            case .devices: return .indigo
+            case .components: return .gray
+            case .cloud: return .cyan
             }
         }
     }
@@ -126,6 +142,9 @@ struct SettingsView: View {
         let keys: [String]
         let aliases: String
         switch destination {
+        case .diagnostics:
+            keys = ["diag.title", "diag.privacy", "diag.test", "feature.checkAll", "feature.reinstallAll"]
+            aliases = "repair reinstall check features 복구 재설치 점검 기능 diagnostics test order priority lock PIN sudo Touch ID system.preferences.security 진단 테스트 순서 우선순위 잠금 인증"
         case .overview:
             keys = ["settings.overview.status", "settings.version", "set.diagnose", "uninstall.action"]
             aliases = "overview status diagnostics uninstall 개요 상태 진단 제거"
@@ -140,31 +159,40 @@ struct SettingsView: View {
             keys = ["face.tab.faces", "ui.recognition", "face.tab.data", "set.face.setup",
                     "set.face.append", "set.face.reenroll", "camera.primary", "camera.backup",
                     "set.behavior.camera", "set.behavior.camera.auto", "face.turn.title",
-                    "face.attention.title", "face.blink.title", "face.gaze.title", "face.history.clear",
+                    "face.attention.title", "face.blink.title", "face.gaze.title", "face.history.clear", "face.history.keep", "face.tab.data",
                     "ui.mugshot-wait", "ui.mugshot-lock-limit", "ui.mugshot-timing",
                     "camera.noBackup", "camera.disconnected"]
-            aliases = "face enrollment library recognition camera primary backup threshold sensitivity model confidence head turn blink gaze history images privacy data timing wait timeout 얼굴 등록 라이브러리 인식 카메라 기본 보조 임계값 민감도 모델 정확도 고개 깜박임 시선 기록 이미지 개인정보 데이터 시간 대기 제한"
+            aliases = "face enrollment library recognition threshold sensitivity model confidence head turn blink gaze history images privacy data timing wait timeout 얼굴 등록 라이브러리 인식 임계값 민감도 모델 정확도 고개 깜박임 시선 기록 이미지 개인정보 데이터 시간 대기 제한 " + SettingsPolicy.cameraTerms.joined(separator: " ")
+        case .patterns:
+            keys = ["shape.title", "path.title", "patterns.methods", "patterns.unlock.title", "patterns.visible.title"]
+            aliases = "patterns finger shape draw path trackpad gesture beta unlock 패턴 손가락 모양 위치 그리기 트랙패드 제스처 베타 잠금 해제"
         case .session:
             keys = ["set.lockscreen.configure", "set.lockscreen.accessibility", "set.lockscreen.hover",
-                    "set.lockscreen.input", "set.lockscreen.triggers"]
+                    "set.lockscreen.input", "set.lockscreen.triggers", "security.lid.title"]
             aliases = "session lock screen unlock password accessibility lid hover keyboard 세션 잠금 화면 해제 암호 손쉬운 사용 덮개 마우스 키보드"
         case .terminal:
-            keys = ["order.sudo.title", "order.reattach.title", "dialog.admin.title",
-                    "dialog.restoreFocus", "dialog.keychain.title", "autofill.title", "components.section", "components.guard.title", "token.title"]
-            aliases = "terminal sudo touch id administrator prompts keychain autofill pam authorization 터미널 관리자 인증 키체인 자동 완성"
+            keys = ["order.sudo.title", "order.reattach.title", "components.sudo.title"]
+            aliases = "terminal sudo touch id pam 터미널 인증"
         case .security:
-            keys = ["token.title", "security.token.idle.title"]
-            aliases = "security smart card token lid password 보안 스마트 카드 토큰 덮개 암호"
+            keys = ["dialog.admin.title", "dialog.restoreFocus", "dialog.keychain.title", "autofill.title",
+                    "security.confirm.title", "security.keychain.title", "dialog.grace.title"]
+            aliases = "security administrator prompts keychain autofill password 관리자 보안 암호 키체인 자동 완성"
+        case .components:
+            keys = ["components.section", "components.guard.title", "token.title", "security.token.idle.title", "security.token.liveness.title"]
+            aliases = "install pam sudo smart card token 설치 스마트 카드 토큰"
         case .notch:
-            keys = ["ui.preview", "notch.messages", "notch.defaultText"]
-            aliases = "notch motion animation glow color border brightness radius speed icon style success warning error 노치 움직임 애니메이션 발광 색상 테두리 밝기 반경 속도 아이콘 스타일 성공 경고 오류"
+            keys = ["ui.preview", "notch.messages", "notch.defaultText", "notch.haptics", "notch.haptics.help"]
+            aliases = "haptic haptics vibration trackpad hover 햅틱 진동 트랙패드 호버 notch motion animation glow color border brightness radius speed icon style success warning error 노치 움직임 애니메이션 발광 색상 테두리 밝기 반경 속도 아이콘 스타일 성공 경고 오류"
         case .conditions:
             keys = ["ui.mugshot-profiles", "profiles.automatic", "profiles.include", "profiles.mac",
                     "cond.wifi", "cond.location", "cond.phone", "ui.mugshot-radius"]
             aliases = "conditions profiles automatic location place mac device wifi network ssid iphone proximity bluetooth 조건 프로필 자동 장소 위치 기기 와이파이 네트워크 아이폰 근접 블루투스"
         case .devices:
-            keys = ["ui.icloud-macs"]
-            aliases = "devices icloud mac sync synchronization approval 기기 맥 동기화 승인"
+            keys = ["prefs.alias", "prefs.browse", "prefs.required", "diag.peer", "peer.forget", "peer.unlock.approve", "peer.pair"]
+            aliases = "devices mac pairing approval bonjour 기기 맥 페어링 승인 연결 해제"
+        case .cloud:
+            keys = ["prefs.drive", "ui.sync-preferences-via-icloud-drive", "ui.manage-encrypted-face-sync"]
+            aliases = "icloud sync synchronization 동기화"
         }
         return ([destination.title, aliases] + keys.map { L($0) }).joined(separator: " ")
     }
@@ -183,21 +211,17 @@ struct SettingsView: View {
 
     private func openSearchResult(_ destination: Page) {
         if destination == .face {
-            let recognitionTerms = ["camera", "카메라", L("camera.primary"), L("camera.backup"), L("ui.recognition"),
-                                    "recognition", "threshold", "sensitivity", "임계값", "민감도", "model", "모델", "인식",
-                                    "timing", "wait", "timeout", "시간", "대기", "제한"]
-            let securityTerms = ["head", "turn", "blink", "gaze", "attention", "고개", "깜박임", "시선",
-                                 L("face.turn.title"), L("face.attention.title"), L("face.blink.title"), L("face.gaze.title")]
-            let dataTerms = ["data", "history", "images", "privacy", "데이터", "기록", "이미지", "개인정보",
-                             L("face.tab.data"), L("face.history.clear")]
-            if recognitionTerms.contains(where: { settingsSearch.localizedStandardContains($0) }) {
-                faceSection = .recognition
-            } else if securityTerms.contains(where: { settingsSearch.localizedStandardContains($0) }) {
-                faceSection = .security
-            } else if dataTerms.contains(where: { settingsSearch.localizedStandardContains($0) }) {
-                faceSection = .data
-            } else {
-                faceSection = .faces
+            let target = SettingsPolicy.faceDestination(settingsSearch,
+                data: [L("face.tab.data"), L("face.history.clear"), L("face.history.keep")],
+                security: [L("face.turn.title"), L("face.attention.title"), L("face.blink.title"), L("face.gaze.title")],
+                recognition: [L("camera.primary"), L("camera.backup"), L("ui.recognition"),
+                              "recognition", "threshold", "sensitivity", "임계값", "민감도", "model", "모델", "인식",
+                              "timing", "wait", "timeout", "시간", "대기", "제한"])
+            switch target {
+            case .data: faceSection = .data
+            case .security: faceSection = .security
+            case .recognition: faceSection = .recognition
+            case .faces: faceSection = .faces
             }
         }
         page = destination
@@ -261,8 +285,8 @@ struct SettingsView: View {
                         }
                     } else {
                         links([.overview, .face])
-                        Section(L("ui.authentication")) { links([.session, .terminal, .security, .conditions]) }
-                        Section(L("ui.settings")) { links([.general, .notch, .devices, .update]) }
+                        Section(L("ui.authentication")) { links([.session, .terminal, .security, .conditions, .devices]) }
+                        Section(L("ui.settings")) { links([.general, .notch, .cloud, .components, .update, .diagnostics]) }
                     }
                 }
                 .listStyle(.sidebar)
@@ -280,18 +304,21 @@ struct SettingsView: View {
         .onChange(of: settings.backupCameraID) { _, _ in sealHelper.scheduleSeal(threshold: settings.threshold) }
         .onChange(of: settings.cameraIndex) { _, _ in sealHelper.scheduleSeal(threshold: settings.threshold) }
         .onChange(of: settings.parallax) { _, _ in sealHelper.scheduleSeal(threshold: settings.threshold) }
-        .onReceive(PeerApproval.shared.$required.dropFirst().removeDuplicates()) { _ in
-            sealHelper.scheduleSeal(threshold: settings.threshold)
-        }
         .onChange(of: page) { _, _ in note = ""; stopPreview() }
         .onDisappear { stopPreview() }
         .onAppear {
             refreshStatus()
             resumeLockSetup()
             fusionDisplays = FusionDisplay.available()
+            hasNotch = !NotchHaptics.connectedNotches().isEmpty
         }
         .onReceive(Timer.publish(every: 1, on: .main, in: .common).autoconnect()) { _ in
             accessibilityTrusted = LockScreenAccessibility.isTrusted
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)
+            .receive(on: RunLoop.main)) { _ in
+            let latest = HUDText.read(.standard)
+            if latest != hudLabels { hudLabels = latest }
         }
         .onReceive(NotificationCenter.default.publisher(for: .mugshotContinueSetup)) { _ in
             refreshStatus()
@@ -306,6 +333,7 @@ struct SettingsView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)) { _ in
             fusionDisplays = FusionDisplay.available()
+            hasNotch = !NotchHaptics.connectedNotches().isEmpty
         }
         .sheet(isPresented: $showingSetup) {
             SetupSheet(flow: setup) {
@@ -332,16 +360,31 @@ struct SettingsView: View {
                 if destination != .overview || !privilegedBlocked { attentionSection }
                 switch destination {
                 case .overview: overviewPage
+                case .diagnostics: AuthenticationDiagnostics(restart: applyDaemon) { page = Page(rawValue: $0) ?? page }
                 case .general: generalPage
                 case .update: updatePage
-                case .face: facePage
-                case .session: lockScreenPage
+                case .face:
+                    facePage
+                    AuthenticationDiagnostics(probes: [.face])
+                case .patterns: PatternsPage()
+                case .session:
+                    lockScreenPage
+                    AuthenticationDiagnostics(probes: [.lock])
                 case .terminal: terminalPage
                 case .security:
-                    SecurityOptions(token: Status.tokenAvailable || tokenActive)
+                    dialogsSection
+                    SecurityOptions(token: false)
+                    AuthenticationDiagnostics(probes: [.admin, .keychain, .system, .privacy])
+                case .components:
+                    componentsSection
+                    if Status.tokenAvailable || tokenActive {
+                        SecurityOptions(token: true)
+                        AuthenticationDiagnostics(probes: [.token])
+                    }
                 case .notch: notchPage
                 case .conditions: RecognitionOptions()
-                case .devices: devicesPage
+                case .cloud: cloudPage
+                case .devices: PeerOptions(apply: applyDaemon)
                 }
                 if !note.isEmpty {
                     Section { Text(note).foregroundStyle(.secondary).textSelection(.enabled) }
@@ -413,7 +456,7 @@ struct SettingsView: View {
     @ViewBuilder private var overviewPage: some View {
         Section {
             ForEach([Page.face, .session, .terminal], id: \.self) { item in
-                Button { page = item } label: {
+                Button { page = item == .terminal && !sudoActive ? .components : item } label: {
                     HStack(spacing: 10) {
                         SidebarTile(symbol: item.symbol, color: item.color)
                         Text(item.title)
@@ -505,8 +548,12 @@ struct SettingsView: View {
             if lockConfigured { return (L("set.lockscreen.permission"), .secondary) }
             return (L("menu.capability.setup"), .secondary)
         case .terminal:
-            if sudoActive && !privilegedReady { return (L("home.privileged.paused"), mugshotWarning) }
-            return sudoActive ? (L("home.terminal.on"), Brand.statusGreen) : (L("menu.capability.setup"), .secondary)
+            let key = SettingsPolicy.sudoStatus(installed: sudoActive, mode: settings.sudoMode, ready: privilegedReady)
+            switch key {
+            case "home.terminal.on": return (L(key), Brand.statusGreen)
+            case "home.privileged.paused": return (L(key), mugshotWarning)
+            default: return (L(key), .secondary)
+            }
         default: return ("", .secondary)
         }
     }
@@ -648,6 +695,9 @@ struct SettingsView: View {
 
         if lockConfigured {
             Section {
+                Toggle(isOn: $settings.scanOnLidOpen) {
+                    SettingLabel(title: L("security.lid.title"), detail: L("security.lid.desc"))
+                }
                 if settings.hud {
                     Toggle(isOn: $settings.scanOnHover) {
                         SettingLabel(title: L("set.lockscreen.hover"), detail: L("set.lockscreen.hover.help"))
@@ -699,11 +749,16 @@ struct SettingsView: View {
     }
 
     // ---- terminal ----
-    // No chooser and no switch: Face ID replaces the sudo password prompt and macOS
-    // continues with its own prompt when the face is not recognized.
     @ViewBuilder private var terminalPage: some View {
-        componentsSection
-        dialogsSection
+        if !sudoActive {
+            Section {
+                Button { page = .components } label: {
+                    Label(L("components.sudo.title") + " · " + L("menu.capability.setup"), systemImage: "puzzlepiece.extension")
+                }
+            }
+        }
+        sudoSection
+        AuthenticationDiagnostics(probes: [.sudo, .touch])
     }
 
     private var sudoOrderDetail: String {
@@ -716,7 +771,7 @@ struct SettingsView: View {
     }
 
     // ---- Face ID inside Apple's password dialogs, alongside Touch ID and the password ----
-    private var dialogsSection: some View {
+    private var sudoSection: some View {
         Section {
             Picker(selection: $settings.sudoMode.onChange(applyDaemon)) {
                 Text(L("order.together")).tag("together")
@@ -736,6 +791,11 @@ struct SettingsView: View {
                 Button(L("onb.retry")) { setReattachFirst(true) }
                     .disabled(!sudoActive || componentBusy != nil || busy)
             }
+        } header: { Text(L("order.sudo.title")) }
+    }
+
+    private var dialogsSection: some View {
+        Section {
             Picker(selection: $settings.dialogMode.onChange(applyDaemon)) {
                 Text(L("order.together")).tag("together")
                 Text(L("order.faceFirst")).tag("face-first")
@@ -860,17 +920,6 @@ struct SettingsView: View {
         HelperManager.shared.withHelper({ HelperManager.shared.setComponent(component, enabled: enabled, $0) }) { ok, msg in
             componentBusy = nil
             refreshStatus()
-            if ok, component == 3 {
-                let defaults = UserDefaults.standard
-                if defaults.object(forKey: "faceid.dialogMode") == nil,
-                   defaults.object(forKey: "faceid.dialogAdmin") == nil {
-                    let defaultMode = Settings.dialogModeStored
-                    if settings.dialogMode != defaultMode {
-                        settings.applyDefaultDialogMode(defaultMode)
-                        applyDaemon()
-                    }
-                }
-            }
             guard !ok else { return }
             if enabled { note = msg } else { removalFailed(msg, component) }
         }
@@ -968,7 +1017,12 @@ struct SettingsView: View {
                                 }
                         }
                     }
-                Text(scan ? "Face ID" : L("ui.mugshot-" + previewState)).font(.headline).foregroundStyle(.white)
+                let scene = previewState == "warning" ? "light" : previewState == "error" ? "mismatch" : previewState
+                let copy = HUDText.resolve(scene, request: "Mugshot", values: hudLabels)
+                VStack(alignment: .leading) {
+                    Text(verbatim: copy.title).font(.headline)
+                    Text(verbatim: copy.message).font(.caption)
+                }.foregroundStyle(.white).lineLimit(1).frame(maxWidth: 170, alignment: .leading)
             }
             .padding(.horizontal, 24).padding(.vertical, 14)
             .background(.black, in: Capsule())
@@ -977,7 +1031,7 @@ struct SettingsView: View {
             .scaleEffect(notchSize == "compact" ? 0.84 : notchSize == "large" ? 1.18 : 1)
             .frame(maxWidth: .infinity, minHeight: 118)
             .background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 12))
-            .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: notchSize)
+            .animation(reduceMotion || notchMotion == "reduced" ? nil : .easeInOut(duration: 0.18), value: notchSize)
             if !scan {
                 Picker(L("ui.mugshot-appearance"), selection: eventStyle) {
                     Text(L("ui.standard")).tag("standard")
@@ -1003,6 +1057,7 @@ struct SettingsView: View {
                 SettingLabel(title: L("set.behavior.hud"), detail: L("set.behavior.hud.help"))
             }
         }
+        ScreenFillControls()
         // Always shown: sudo, the lock screen and administrator prompts use the HUD whatever
         // the switch above says.
         Section {
@@ -1050,6 +1105,11 @@ struct SettingsView: View {
             Slider(value: $notchSpeed, in: 0.75...2, step: 0.25)
                 .accessibilityLabel(L("notch.speed"))
                 .disabled(reduceMotion || notchMotion == "reduced")
+            // Turning it on gives a sample right away: the finger is still on the trackpad.
+            Toggle(isOn: $notchHaptics.onChange { if notchHaptics { NotchHaptics.tap() } }) {
+                SettingLabel(title: L("notch.haptics"),
+                             detail: L("notch.haptics.help") + (hasNotch ? "" : "\n" + L("notch.haptics.none")))
+            }
         }
         Section(L("notch.effects")) {
             notchColor(L("notch.border.color"), selection: $borderColor)
@@ -1063,14 +1123,7 @@ struct SettingsView: View {
                     .accessibilityLabel(L("notch.glow.brightness"))
             }
         }
-        Section(L("notch.messages")) {
-            ForEach(["scan", "success", "failure", "turn", "look", "blink", "light", "peer"], id: \.self) { state in
-                DisclosureGroup(L("notch.state." + state)) {
-                    NotchTextField(state: state, field: "title")
-                    NotchTextField(state: state, field: "message")
-                }
-            }
-        }
+        NotchMessageEditor(hudLabels: hudLabels)
     }
 
     private func previewTint(_ hex: String, fallback: Color) -> Color {
@@ -1263,8 +1316,11 @@ struct SettingsView: View {
         }
     }
 
-    // ---- iCloud et Macs ----
-    @ViewBuilder private var devicesPage: some View {
+    @State private var checkingDrive = false
+    @State private var driveAvailable: Bool?
+
+    // ---- iCloud ----
+    @ViewBuilder private var cloudPage: some View {
         Section {
             Toggle(isOn: $sync.enabled) {
                 SettingLabel(title: L("ui.sync-preferences-via-icloud-drive"), detail: sync.status)
@@ -1274,7 +1330,30 @@ struct SettingsView: View {
         } footer: {
             Text(L("ui.sync.desc"))
         }
-        PeerOptions(apply: applyDaemon)
+        Section {
+            HStack {
+                Button(L("prefs.drive")) { checkingDrive = true }
+                    .disabled(checkingDrive)
+                Spacer()
+                if checkingDrive {
+                    ProgressView().controlSize(.small)
+                } else if let driveAvailable {
+                    Label(L(driveAvailable ? "diag.ready" : "diag.blocked"),
+                          systemImage: driveAvailable ? "checkmark.circle" : "exclamationmark.triangle")
+                }
+            }
+            .task(id: checkingDrive) {
+                guard checkingDrive else { return }
+                let available = await Task.detached(priority: .utility) {
+                    let fm = FileManager.default
+                    let drive = fm.homeDirectoryForCurrentUser.appendingPathComponent("Library/Mobile Documents/com~apple~CloudDocs")
+                    return fm.ubiquityIdentityToken != nil && fm.isUbiquitousItem(at: drive)
+                }.value
+                guard !Task.isCancelled else { return }
+                driveAvailable = available
+                checkingDrive = false
+            }
+        } footer: { Text(L("prefs.driveHelp")) }
     }
 
     private var primaryCameraStatus: String {
@@ -1847,21 +1926,119 @@ var mugshotWarning: Color {
     })
 }
 
+private struct NotchMessageEditor: View {
+    @ObservedObject private var sync = PreferenceSync.shared
+    @State private var state = "scan"
+    @State private var source = "generic"
+    @State private var byRequest = false
+    let hudLabels: [String: String]
+
+    var body: some View {
+        let key = byRequest ? source : state
+        let scene = byRequest ? "scan" : state
+        let request = HUDText.samples[source] ?? "Mugshot"
+        let defaults = HUDText.defaults(scene, request: request)
+        let lines = HUDText.resolve(scene, request: request, values: hudLabels)
+        Section(L("notch.messages")) {
+            Picker(L("notch.scope"), selection: $byRequest) {
+                Text(L("notch.state")).tag(false)
+                Text(L("notch.source")).tag(true)
+            }.pickerStyle(.segmented).labelsHidden()
+            if !byRequest {
+                Picker(L("notch.state"), selection: $state) {
+                    ForEach(HUDText.states, id: \.self) { Text(L("notch.state." + $0)).tag($0) }
+                }
+            }
+            if scene != "unlock" {
+                Picker(L("notch.source"), selection: $source) {
+                    ForEach(HUDText.contexts, id: \.self) { Text(L("notch.source." + $0)).tag($0) }
+                }
+            }
+            VStack(alignment: .leading, spacing: 10) {
+                Text(L("ui.preview")).font(.headline)
+                Group {
+                    if scene == "unlock" {
+                        Text(verbatim: lines.title).font(.system(size: 12)).foregroundStyle(.green)
+                            .lineLimit(1).frame(width: 198).padding(.vertical, 8)
+                    } else {
+                        HStack(spacing: 14) {
+                            Image(systemName: icon(scene)).font(.title).foregroundStyle(tint(scene))
+                                .accessibilityHidden(true)
+                            VStack(alignment: .leading, spacing: 2) {
+                                if source != "generic" && request != lines.title {
+                                    Text(verbatim: request).font(.system(size: 10)).foregroundStyle(.gray)
+                                }
+                                Text(verbatim: lines.title).font(.system(size: 18, weight: .semibold))
+                                HStack(spacing: 5) {
+                                    Circle().fill(tint(scene)).frame(width: 4, height: 4)
+                                    Text(verbatim: lines.message).font(.system(size: 11))
+                                }
+                            }.lineLimit(1).frame(width: 164, alignment: .leading)
+                        }.foregroundStyle(.white).padding(.horizontal, 24).padding(.vertical, 14)
+                    }
+                }
+                .background(.black, in: RoundedRectangle(cornerRadius: 26))
+                .frame(maxWidth: .infinity).accessibilityElement(children: .combine)
+                if !byRequest && scene == "scan" &&
+                    (hudLabels["notchText." + source + ".title"] != nil || hudLabels["notchText." + source + ".message"] != nil) {
+                    Text(L("notch.override")).font(.caption).foregroundStyle(.orange)
+                }
+                Text(L(scene == "unlock" ? "notch.standbyHelp" : "notch.priority"))
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }.padding(.vertical, 6)
+            NotchTextField(state: key, field: "title", original: defaults.title).id(key + ".title")
+            NotchTextField(state: key, field: "message", original: defaults.message).id(key + ".message")
+            Toggle(L("ui.sync-preferences-via-icloud-drive"), isOn: $sync.enabled)
+            Text(L("notch.syncHelp") + " · " + sync.status)
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func icon(_ state: String) -> String {
+        switch state {
+        case "success", "waiting": return "checkmark.circle"
+        case "failure", "mismatch", "attention", "dark", "unlock": return "lock"
+        default: return "faceid"
+        }
+    }
+
+    private func tint(_ state: String) -> Color {
+        switch state {
+        case "turn": return .white
+        case "mismatch": return .red
+        case "failure", "dark", "light": return .orange
+        case "attention", "look", "blink", "peer": return .cyan
+        default: return .green
+        }
+    }
+}
+
 private struct NotchTextField: View {
     @AppStorage private var text: String
     let field: String
+    let original: String
 
-    init(state: String, field: String) {
+    init(state: String, field: String, original: String) {
         self.field = field
+        self.original = original
         _text = AppStorage(wrappedValue: "", "faceid.notchText." + state + "." + field)
     }
 
     var body: some View {
-        TextField(L("notch.field." + field), text: $text, prompt: Text(L("notch.defaultText")))
-            .onChange(of: text) { _, value in
-                let bounded = String(value.prefix(64)).components(separatedBy: .newlines).joined(separator: " ")
-                if value != bounded { text = bounded }
+        VStack(alignment: .leading, spacing: 5) {
+            HStack {
+                Text(L("notch.field." + field)).fontWeight(.medium)
+                Spacer()
+                Text("\(text.count)/64 · \(text.utf8.count)/256 B").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                Button(L("notch.defaultText")) { text = "" }.disabled(text.isEmpty)
+                    .accessibilityLabel(L("notch.field." + field) + " · " + L("notch.defaultText"))
             }
+            TextField(L("notch.field." + field), text: Binding(get: { text }, set: { text = HUDText.bounded($0) }),
+                      prompt: Text(verbatim: original))
+                .labelsHidden().textFieldStyle(.roundedBorder)
+            Text(L("notch.original") + " · " + original).font(.caption).foregroundStyle(.secondary)
+                .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+        }.padding(.vertical, 4)
     }
 }
 
@@ -1958,5 +2135,101 @@ private struct StandbyOptions: View {
     private func otherMacs(_ rule: CameraStandby.Rule) -> [UUID] {
         let ids = monitor.configuration.profiles.flatMap { $0.rules.macIDs ?? [] } + [rule.mac].compactMap { $0 }
         return Set(ids).subtracting([monitor.macID]).sorted { $0.uuidString < $1.uuidString }
+    }
+}
+
+
+/// A local preview only. It never opens a camera, launches a HUD, or changes the opt-in.
+private struct ScreenFillControls: View {
+    @AppStorage("faceid.darkScreenFill") private var enabled = false
+    @AppStorage("faceid.fillStyle") private var style = "notch"
+    @AppStorage("faceid.fillSpeed") private var speed = 1.0
+    @AppStorage("faceid.notchMotion") private var motion = "smooth"
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    @Environment(\.accessibilityReduceTransparency) private var opaque
+    @Environment(\.colorSchemeContrast) private var contrast
+    @State private var start: Date?
+    @State private var order = [0, 1, 2]
+    private var simple: Bool { reduced || opaque || contrast == .increased || motion == "reduced" }
+    private var rate: Double { speed.isFinite && (0.75...1.5).contains(speed) ? speed : 1 }
+    private var effective: String { simple ? "fade" : style }
+
+    var body: some View {
+        Section {
+            Toggle(isOn: $enabled) {
+                Label {
+                    SettingLabel(title: L("set.behavior.fill"), detail: L("set.behavior.fill.help"))
+                } icon: {
+                    Image(systemName: "sun.max.fill").foregroundStyle(.orange)
+                }
+            }
+            HStack(spacing: 18) {
+                TimelineView(.animation(paused: start == nil)) { tick in
+                    illustration(elapsed: start.map { max(0, tick.date.timeIntervalSince($0)) })
+                }
+                .frame(width: 142, height: 86)
+                .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(L("ui.animation")).font(.headline)
+                    Picker(L("ui.animation"), selection: simple ? .constant("fade") : $style) {
+                        Text(L("fill.notch")).tag("notch")
+                        Text(L("fill.curtain")).tag("curtain")
+                        Text(L("fill.fade")).tag("fade")
+                    }
+                    .labelsHidden().pickerStyle(.segmented).disabled(simple)
+                    HStack {
+                        Slider(value: $speed, in: 0.75...1.5, step: 0.25) {
+                            Text(L("notch.speed"))
+                        }.labelsHidden().disabled(simple)
+                        Text(simple ? "—" : String(format: "%.2f×", rate)).monospacedDigit()
+                        Button { order.shuffle(); start = Date() } label: {
+                            Label(L("ui.preview"), systemImage: "play.fill")
+                        }
+                    }
+                }
+            }.padding(.vertical, 4)
+            .task(id: start) {
+                guard start != nil else { return }
+                try? await Task.sleep(for: .seconds(2.9))
+                if !Task.isCancelled { start = nil }
+            }
+            .onChange(of: style) { _, _ in start = Date() }
+            .onChange(of: speed) { _, _ in start = Date() }
+            if simple { Text(L("fill.accessibility")).font(.caption).foregroundStyle(.secondary) }
+        } footer: {
+            Text(L("fill.displays"))
+        }
+    }
+
+    private func illustration(elapsed: Double?) -> some View {
+        let opening = simple ? 0.14 : 0.34 / rate
+        let closing = simple ? 0.14 : 0.24 / rate
+        let t = elapsed ?? opening
+        let phase = t - opening
+        let extent = max(0, min(1, t / opening, (1.96 + closing - phase) / closing))
+        let fraction = 1 - pow(1 - extent, 3)
+        let tones = [Color(red: 1, green: 0.86, blue: 0.62), Color(red: 0.76, green: 0.94, blue: 0.76),
+                     Color(red: 0.63, green: 0.92, blue: 1)]
+        let fade = effective == "fade"
+        return ZStack(alignment: .top) {
+            Color(white: 0.10)
+            LinearGradient(colors: tones, startPoint: .leading, endPoint: .trailing)
+                .overlay {
+                    if elapsed != nil {
+                        ForEach(0..<4, id: \.self) { i in
+                            tones[order[i % 3]].opacity(max(0, min(1, (phase - Double(i) * 0.44) / 0.13)))
+                        }
+                    }
+                }
+                .overlay(Color(white: 0.92).opacity(elapsed == nil ? 0 : max(0, min(1, (phase - 1.76) / 0.13))))
+                .opacity(0.8 * extent)
+                .frame(width: effective == "notch" ? 36 + 106 * fraction : 142,
+                       height: fade ? 86 : 10 + 76 * fraction)
+                .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+            Capsule().fill(.black).frame(width: 38, height: 12).offset(y: -3)
+        }
+        .frame(width: 142, height: 86)
+        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 10).stroke(.secondary.opacity(0.4)))
     }
 }

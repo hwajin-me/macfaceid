@@ -26,10 +26,26 @@ final class SecurityDialogFace {
     static let shared = SecurityDialogFace()
 
     /// admin/keychain: SecurityAgent dialogs. system: a focused system password field.
-    /// panel: the Touch ID panel (LocalAuthentication) before its password field is shown.
+    /// panel and pinPanel: LocalAuthentication before password or smart-card PIN entry.
     typealias Kind = DialogSignals.PromptKind
     private var generation = UUID()
     private var pendingAdmin: AXUIElement?
+    private var activePrompt: (element: AXUIElement, kind: Kind, pid: pid_t)?
+    private var matchedAdmin: AXUIElement?
+    private var pendingScan = DialogSignals.PendingScan()
+    private var rechecks = 0
+
+    private func invalidateDelivery() {
+        if let token = pendingScan.interrupt() {
+            handled.removeAll { $0.token == token }
+        }
+        generation = UUID()
+        activePrompt = nil
+        rechecks = 0
+        panelHandoff = nil
+        earlyMatch = nil
+        matchedAdmin = nil
+    }
 
     private var timer: Timer?
     private var scanning: EngineRequest?
@@ -66,15 +82,22 @@ final class SecurityDialogFace {
     /// ready by the time the dialog appears and is typed at once (used once, within
     /// `earlyMatchLifetime`, for an administrator dialog only).
     func noteAuthorizationDeferred() {
+        // A second authorization request cannot inherit a match from the first, nor give its own
+        // to a dialog that was already open.
+        let open = Self.agentWindows()
+        earlierDialogs = (open ?? []) + (activePrompt.map { [$0.element] } ?? [])
+        invalidateDelivery()
+        cancelScan()
         authorizationHint = Date()
-        earlyMatch = nil
         let eligible = currentEligibility()
-        if eligible.admin, eligible.ready, !LockScreenDestination.sessionIsEligible, scanning == nil, stopping == nil {
+        if open != nil, eligible.admin, eligible.ready, !LockScreenDestination.sessionIsEligible, scanning == nil, stopping == nil {
             prescanning = true
             Self.log.info("administrator right deferred: scanning ahead of the dialog")
             scan(kind: .admin) { [weak self] ok in
                 guard let self, self.prescanning else { return }
                 self.prescanning = false
+                // Without a dialog yet, the one about to open takes the match (`bindEarlyMatch`).
+                self.matchedAdmin = ok ? self.prescanDialog : nil
                 self.prescanDialog = nil
                 if ok { self.earlyMatch = Date() }
                 self.tick()
@@ -85,6 +108,29 @@ final class SecurityDialogFace {
     /// A Face ID match from the scan started by the engine's note, not yet used.
     private var earlyMatch: Date?
     private var prescanning = false
+    /// The prompts that were open before the engine's latest note: never the one the note is about.
+    private var earlierDialogs: [AXUIElement] = []
+    private func isEarlier(_ id: AXUIElement) -> Bool { earlierDialogs.contains { CFEqual($0, id) } }
+    /// Nil when some are on screen but cannot be read: then nothing can be told apart.
+    private static func agentWindows() -> [AXUIElement]? {
+        guard let pid = agentPID() else { return [] }
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, 0.25)
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &value) == .success else {
+            return DialogSignals.windows(of: pid).isEmpty ? [] : nil
+        }
+        return value as? [AXUIElement] ?? []
+    }
+    /// A match made before any dialog was seen goes to the first administrator dialog, only if it
+    /// opened when the noted one should. Decided once: any other dialog gets its own scan.
+    private func bindEarlyMatch(to id: AXUIElement) {
+        // An earlier dialog still in front neither takes the match nor uses it up.
+        guard earlyMatch != nil, matchedAdmin == nil, !isEarlier(id) else { return }
+        guard let hint = authorizationHint, DialogSignals.hintWindow.contains(Date().timeIntervalSince(hint))
+        else { earlyMatch = nil; return }
+        matchedAdmin = id
+    }
     /// The administrator dialog that opened while the scan ahead of it was still running.
     private var prescanDialog: AXUIElement?
     /// The Touch ID panel's process while its password field is being filled (`deliverPanel`):
@@ -92,8 +138,6 @@ final class SecurityDialogFace {
     private var panelHandoff: (pid: pid_t, until: Date)?
     /// Windows the signals path typed into: the tree path never fills them a second time.
     private var blindFilled: Set<CGWindowID> = []
-    /// Consecutive polls that did not see the prompt being scanned.
-    private var targetMisses = 0
     /// The last poll found its prompt already handled or typed into, with nothing pending.
     private var settled = false
     private static let earlyMatchLifetime: TimeInterval = 6
@@ -186,8 +230,7 @@ final class SecurityDialogFace {
     }
 
     func stop() {
-        generation = UUID()
-        earlyMatch = nil
+        invalidateDelivery()
         pendingAdmin = nil
         authorizationHint = nil
         timer?.invalidate()
@@ -236,19 +279,22 @@ final class SecurityDialogFace {
 
     /// What may be filled, refreshed every 2 s: reading whether a password is stored touches the
     /// keychain, and the install check reads the file system; neither belongs in every tick.
-    private var eligibility: (admin: Bool, keychain: Bool, system: Bool, ready: Bool, at: TimeInterval)?
-    private func currentEligibility() -> (admin: Bool, keychain: Bool, system: Bool, ready: Bool) {
+    private var eligibility: (admin: Bool, keychain: Bool, system: Bool, pin: Bool, ready: Bool, at: TimeInterval)?
+    private func currentEligibility() -> (admin: Bool, keychain: Bool, system: Bool, pin: Bool, ready: Bool) {
         let now = ProcessInfo.processInfo.systemUptime
-        if let e = eligibility, now - e.at < 2 { return (e.admin, e.keychain, e.system, e.ready) }
+        if let e = eligibility, now - e.at < 2 { return (e.admin, e.keychain, e.system, e.pin, e.ready) }
         let usable = LockScreenAccessibility.controlsAllApps && passwordStored(now)
         let defaults = UserDefaults.standard
         let admin = usable && Settings.dialogModeStored == "together" && Self.userIsAdminCached
         let sealed = HelperManager.sealedLimits   // off there stays off, whatever the preference says
         let keychain = usable && !sealed.skipKeychain && (defaults.object(forKey: "faceid.dialogKeychain") as? Bool ?? true)
-        let system = usable && !sealed.skipSystem && (defaults.object(forKey: "faceid.autofillSystem") as? Bool ?? true)
+        let enabled = !sealed.skipSystem && (defaults.object(forKey: "faceid.autofillSystem") as? Bool ?? true)
+        let system = usable && enabled
+        let pin = enabled && LockScreenAccessibility.controlsAllApps && Settings.dialogModeStored == "together"
+            && Status.tokenActive
         let ready = Status.enrolled && InstallIntegrity.isProtected()
-        eligibility = (admin, keychain, system, ready, now)
-        return (admin, keychain, system, ready)
+        eligibility = (admin, keychain, system, pin, ready, now)
+        return (admin, keychain, system, pin, ready)
     }
 
     /// Whether a password is stored, asked of the keychain (which decrypts it) once a minute or
@@ -267,28 +313,31 @@ final class SecurityDialogFace {
             // A cancelled request ends within a poll interval; never wait on one for long.
             if !s.request.isRunning || Date().timeIntervalSince(s.since) > 1 { stopping = nil }
         }
-        let (admin, keychain, system, ready) = currentEligibility()
+        let (admin, keychain, system, pin, ready) = currentEligibility()
         // The lock state is one cheap session lookup: checked every time.
         // The dialog that confirms the seal is for a person to read: Face ID never answers it.
-        guard admin || keychain || system, ready, !HelperManager.shared.sealPending, !LockScreenDestination.sessionIsEligible else {
+        guard admin || keychain || system || pin, ready, !HelperManager.shared.sealPending, !LockScreenDestination.sessionIsEligible else {
             settled = true
-            cancelScan(); earlyMatch = nil; return
+            invalidateDelivery(); cancelScan(); return
         }
         let target: (element: AXUIElement, kind: Kind, pid: pid_t)
-        if let (window, kind, pid) = Self.openDialog(),
+        if admin || keychain, let (window, kind, pid) = Self.openDialog(),
            kind == .keychainAdmin ? (admin && keychain) : (kind == .admin ? admin : keychain) {
             target = (window, kind, pid)
         } else if system, let (field, pid) = Self.focusedSystemField() {
             target = (field, .system, pid)
-        } else if system, let (panel, pid) = Self.touchIDPanel() {
-            target = (panel, .panel, pid)
+        } else if system || pin, let panel = Self.touchIDPanel(),
+                  panel.kind == .pinPanel ? pin : system {
+            target = (panel.window, panel.kind, panel.pid)
         } else {
             pendingAdmin = nil
             prune()
-            // One Accessibility read that timed out is not a closed prompt: the scan for a prompt
-            // that still exists survives a few misses (it is already in `handled`: a cancel
-            // here would end it for good).
-            if let t = scanningTarget, !Self.isGone(t), targetMisses < 3 { targetMisses += 1; return }
+            // No focused target. Discard its result immediately. Re-discovery
+            // starts a new scan only if no input or submission has begun.
+            if pendingScan.token != nil || (prescanning && prescanDialog != nil) {
+                invalidateDelivery()
+                cancelScan()
+            }
             if pollBlind(admin: admin, keychain: keychain) { return }
             // A scan started ahead of the dialog lives until the dialog is due.
             // or, once it opened, until it closes.
@@ -298,18 +347,34 @@ final class SecurityDialogFace {
             return
         }
         let (id, kind, pid) = target
+        if let h = panelHandoff {
+            if Date() >= h.until { panelHandoff = nil }
+            else if kind == .system, h.pid == pid, let original = activePrompt,
+                    Self.window(of: id).map({ CFEqual($0, original.element) }) == true { return }
+        }
+        // The scan ahead, or its match, is for the dialog that replaces the earlier one.
+        let awaited = (kind == .admin || isEarlier(id)) && pendingScan.token == nil && (prescanning || earlyMatch != nil)
+            && prescanDialog == nil && matchedAdmin == nil
+            && activePrompt.map { isEarlier($0.element) } == true
+        if !awaited, let old = activePrompt, old.pid != pid || old.kind != kind || !CFEqual(old.element, id) {
+            // Preserve the first key baseline for a late keychain classification.
+            if old.kind == .admin && kind == .keychainAdmin && old.pid == pid && CFEqual(old.element, id) {
+                _ = pendingScan.interrupt()
+            }
+            invalidateDelivery()
+            cancelScan()
+        }
+        activePrompt = (id, kind, pid)
         prune()
-        targetMisses = 0
         if blindScanning != nil { cancelScan() }
-        if prescanning, kind != .admin { cancelScan() }
+        if prescanning, kind != .admin, !isEarlier(id) { cancelScan() }
         // A scan for another prompt that went away: stop its camera.
         if let t = scanningTarget, !CFEqual(t, id) { cancelScan() }
-        if let h = panelHandoff {
-            if Date() >= h.until { panelHandoff = nil } else if kind == .system, h.pid == pid { return }
-        }
         if kind.isAgent, !blindFilled.isEmpty,
            DialogSignals.windows(of: pid).contains(where: { blindFilled.contains($0.id) }) { settled = true; return }
-        if prescanning, prescanDialog == nil {
+        // One that opens later than the noted dialog should is some other request's: it gets its own scan.
+        if prescanning, prescanDialog == nil, !isEarlier(id),
+           let hint = authorizationHint, DialogSignals.hintWindow.contains(Date().timeIntervalSince(hint)) {
             prescanDialog = id
             claimAgentWindows(pid)
         }
@@ -329,6 +394,7 @@ final class SecurityDialogFace {
         // Account fields sometimes arrive one poll before the dialog text.
         if kind == .admin, pendingAdmin.map({ CFEqual($0, id) }) != true {
             pendingAdmin = id
+            bindEarlyMatch(to: id)
             return
         }
         pendingAdmin = nil
@@ -339,6 +405,8 @@ final class SecurityDialogFace {
             let eligible = previous.map {
                 kind.supersedes(handled[$0].kind, unchanged: handled[$0].keys == keys, empty: empty)
             } ?? empty
+            // The first key baseline is kept until this dialog can really be scanned.
+            if eligible { guard scanning == nil, stopping == nil else { return } }
             if let previous { handled.remove(at: previous) }
             guard eligible else {
                 handled.append(Handled(element: id, kind: kind, keys: keys))
@@ -352,21 +420,64 @@ final class SecurityDialogFace {
         // first) only holds back the typing, so a match is filled the instant it ends.
         let clickBaseline = Self.pointerButtonCount
         let keyBaseline = LockScreenInput.keyPressCount
+        let originalField = kind.isAgent ? Self.secureField(in: id) : nil
+        if kind.isAgent && !Self.isEmpty(originalField) { return }
+        if kind == .system && !Self.isEmpty(id) { return }
+        let epoch = generation
         let entry = Handled(element: id, kind: kind, keys: keyBaseline)
         let appeared = entry.at
         let grace = Self.graceDelay(for: kind, touchID: touchIDAvailable)
         let fill: @MainActor () -> Void = { [weak self] in
-            guard let self, LockScreenInput.keyPressCount == keyBaseline, self.handled.contains(where: { $0.token == entry.token }) else { return }
+            guard let self, self.generation == epoch, self.pendingScan.token == entry.token,
+                  self.handled.contains(where: { $0.token == entry.token }) else { return }
+            let focused = kind == .system ? Self.isFocused(id) : Self.focusIsIn(id)
+            let restore = kind.needsAccount && UserDefaults.standard.bool(forKey: "faceid.adminRestoreFocusAfterClick")
+            guard focused || restore else { self.invalidateDelivery(); return }
+            guard !HelperManager.shared.sealPending, LockScreenInput.keyPressCount == keyBaseline else {
+                _ = self.pendingScan.finish(entry.token)
+                return
+            }
+            guard self.pendingScan.markMatched(entry.token) else { return }
+            // A transient AX failure before the first mutating call can be retried.
+            // The first write or button attempt disarms this timer permanently.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { [weak self] in
+                guard let self, self.generation == epoch, self.pendingScan.token == entry.token,
+                      self.pendingScan.matched else { return }
+                guard self.rechecks < 2, LockScreenInput.keyPressCount == keyBaseline,
+                      Self.pointerButtonCount == clickBaseline else {
+                    _ = self.pendingScan.finish(entry.token)
+                    return
+                }
+                let n = self.rechecks + 1
+                self.invalidateDelivery()
+                self.rechecks = n
+                self.tick()
+            }
             switch kind {
             case .system: self.deliverSystem(to: id, pid: pid, keys: keyBaseline)
-            case .panel: self.deliverPanel(to: id, pid: pid, keys: keyBaseline)
+            case .pinPanel:
+                // Only CryptoTokenKit can authenticate the signature. A panel
+                // transition or a successful AX press is never an auth result.
+                guard self.currentEligibility().pin, Self.sessionAllowsTyping, !HelperManager.shared.sealPending,
+                      Settings.dialogModeStored == "together", Status.tokenActive,
+                      !HelperManager.sealedLimits.skipSystem, Settings.shared.autofillSystem,
+                      let panel = Self.touchIDPanel(), panel.kind == .pinPanel, panel.pid == pid,
+                      CFEqual(panel.window, id), Self.focusIsIn(id),
+                      Self.pointerButtonCount == clickBaseline, LockScreenInput.keyPressCount == keyBaseline else { return }
+                guard self.pendingScan.finish(entry.token) else { return }
+                if AXUIElementPerformAction(panel.button, kAXPressAction as CFString) == .success {
+                    self.requestTokenMatch(in: id, pid: pid, keys: keyBaseline, clicks: clickBaseline, token: entry.token)
+                }
+            case .panel: self.deliverPanel(to: id, pid: pid, keys: keyBaseline, clicks: clickBaseline)
             case .admin, .keychain, .keychainAdmin:
-                self.deliver(to: id, kind: kind, pid: pid, clickBaseline: clickBaseline, keyBaseline: keyBaseline)
+                guard let originalField else { return }
+                self.deliver(to: id, originalField: originalField, kind: kind, pid: pid, clickBaseline: clickBaseline, keyBaseline: keyBaseline)
             }
         }
-        if kind == .admin, freshEarlyMatch {
+        if kind == .admin, freshEarlyMatch, matchedAdmin.map({ CFEqual($0, id) }) == true {
             earlyMatch = nil
             handled.append(entry)
+            pendingScan.begin(entry.token)
             if kind.isAgent { claimAgentWindows(pid) }
             Self.log.info("administrator dialog: matched ahead, filling")
             after(grace: grace, since: appeared, fill)
@@ -374,12 +485,13 @@ final class SecurityDialogFace {
         }
         guard scanning == nil, stopping == nil else { return }
         handled.append(entry)
+        pendingScan.begin(entry.token)
         if kind.isAgent { claimAgentWindows(pid) }
         scanningTarget = id
         scan(kind: kind) { [weak self] ok in
-            guard let self else { return }
+            guard let self, self.generation == epoch, self.pendingScan.token == entry.token else { return }
             self.scanningTarget = nil
-            guard ok else { return }
+            guard ok else { _ = self.pendingScan.finish(entry.token); return }
             self.after(grace: grace, since: appeared, fill)
         }
     }
@@ -395,17 +507,38 @@ final class SecurityDialogFace {
         }
     }
 
-    private func scan(kind: Kind, _ done: @escaping @MainActor (Bool) -> Void) {
+    private func scan(kind: Kind, attempt: Int = 0, _ done: @escaping @MainActor (Bool) -> Void) {
         // Straight to the engine socket: no client process to launch before the camera starts.
         let request = EngineRequest()
+        let epoch = generation
         scanning = request
         let timeout: Double = PeerApproval.sealRequiresPeer ? 50 : 12
-        let purpose: Kind = kind == .keychainAdmin ? .keychain : (kind == .panel ? .system : kind)
-        request.start("VERIFY_DIALOG \(purpose.rawValue)", timeout: timeout) { [weak self] reply in
+        let purpose: Kind = kind == .pinPanel ? .admin :
+            (kind == .keychainAdmin ? .keychain : (kind == .panel ? .system : kind))
+        // The PIN sheet asks as an administrator dialog, but never for a finger shape.
+        // Nor for a Touch ID panel or the iCloud Keychain approval: these can show saved passwords.
+        let shapeless = kind == .panel || (kind == .system && activePrompt.map {
+            ["com.apple.LocalAuthentication.UIAgent", "com.apple.security.Keychain-Circle-Notification"]
+                .contains(Self.appleIdentifier($0.pid) ?? "") } != false)
+        request.start("VERIFY_DIALOG \(purpose.rawValue)\(kind == .pinPanel ? "-pin" : shapeless ? "-panel" : "")", timeout: timeout) { [weak self] reply in
             let ok = reply == "OK"
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
                     guard let self, self.scanning === request else { return }
+                    if let token = self.pendingScan.token, DialogSignals.retryableScan(reply, attempt: attempt) {
+                        let delay = min(2.0, 0.3 * Double(attempt + 1))
+                        DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+                            guard self.scanning === request, self.generation == epoch else { return }
+                            guard self.pendingScan.token == token,
+                                  self.handled.contains(where: { $0.token == token && $0.keys == LockScreenInput.keyPressCount }) else {
+                                self.scanning = nil
+                                done(false)
+                                return
+                            }
+                            self.scan(kind: kind, attempt: attempt + 1, done)
+                        }
+                        return
+                    }
                     self.scanning = nil
                     done(ok)
                 }
@@ -492,7 +625,8 @@ final class SecurityDialogFace {
     /// Returns whether a signals-only SecurityAgent dialog is being handled (its scan must live).
     /// State is only ever dropped for windows that are gone, never on a transient failure.
     private func pollBlind(admin: Bool, keychain: Bool) -> Bool {
-        guard Self.blindEnabled, admin || keychain, let pid = Self.agentPID() else {
+        // With a paired card an opaque secure field could be a PIN. Never guess.
+        guard Self.blindEnabled, admin || keychain, !Status.tokenActive, let pid = Self.agentPID() else {
             if blindScanning != nil { cancelScan() }
             // SecurityAgent quit: its windows are gone for certain. Kept, they would hold the
             // timer at its fast rate for good.
@@ -523,6 +657,13 @@ final class SecurityDialogFace {
         }
         // A live scan may finish while the user types. The delivery guard below still
         // requires an untouched field when Accessibility cannot identify it.
+        if windows.count > 1 {
+            invalidateDelivery()
+            cancelScan()
+            authorizationHint = nil
+            for window in windows { blindDone.insert(window.id) }
+            return false
+        }
         if let id = blindScanning, blindSeen[id] != nil { return true }
 
         // A dialog just drawn may not have its Accessibility tree yet. Signals only decide once
@@ -545,7 +686,7 @@ final class SecurityDialogFace {
         if kind == .keychain, prescanning { cancelScan() }
         // The engine's note names one dialog: used up by the window that gets it (below). While
         // the scan ahead of it still runs, the window waits; its first-seen time keeps it valid.
-        if !(kind == .admin && freshEarlyMatch), scanning != nil || stopping != nil { return false }
+        guard scanning == nil, stopping == nil else { return false }
         blindDone.insert(id)
         if kind == .admin { authorizationHint = nil }
         let faceKind: Kind = kind == .admin ? .admin : .keychain
@@ -556,12 +697,6 @@ final class SecurityDialogFace {
                   DialogSignals.secondsSinceHardwareKey() >= Date().timeIntervalSince(seen) else { return }
             self.blindFilled.insert(id)
             Self.deliverBlind(to: id, pid: pid, seen: seen)
-        }
-        if kind == .admin, freshEarlyMatch {
-            earlyMatch = nil
-            Self.log.info("dialog window \(id, privacy: .public): matched ahead, filling")
-            after(grace: grace, since: seen, fill)
-            return false
         }
         blindScanning = id
         Self.log.info("dialog window \(id, privacy: .public): \(faceKind.rawValue, privacy: .public) from signals, scanning")
@@ -581,8 +716,12 @@ final class SecurityDialogFace {
     /// Nothing can be read back from the field, so the outcome (window closed or not) is logged.
     private static func deliverBlind(to id: CGWindowID, pid: pid_t, seen: Date) {
         func live() -> Bool {
-            sessionAllowsTyping && agentPID() == pid
-                && DialogSignals.windows(of: pid).map(\.id) == [id]
+            let windows = DialogSignals.windows(of: pid)
+            return sessionAllowsTyping && agentPID() == pid
+                && !Status.tokenActive && !HelperManager.shared.sealPending
+                && !agentTreeReadable(pid, fresh: true)
+                && windows.count == 1 && windows.first?.id == id
+                && !DialogSignals.mentionsPIN(windows.first?.title ?? "")
                 && DialogSignals.secureInputPID() == pid
                 && DialogSignals.secondsSinceHardwareKey() >= Date().timeIntervalSince(seen)
         }
@@ -626,13 +765,33 @@ final class SecurityDialogFace {
             && now.map { CFGetTypeID($0) == AXUIElementGetTypeID() && CFEqual($0, field) } == true
     }
 
-    private static func focusIsIn(_ window: AXUIElement) -> Bool {
+    private static func focusedWindow() -> AXUIElement? {
         var focused: CFTypeRef?
         guard AXUIElementCopyAttributeValue(AXUIElementCreateSystemWide(),
                                            kAXFocusedUIElementAttribute as CFString, &focused) == .success,
-              let focused, CFGetTypeID(focused) == AXUIElementGetTypeID(),
-              let focusedWindow = Self.window(of: focused as! AXUIElement) else { return false }
-        return CFEqual(window, focusedWindow)
+              let focused, CFGetTypeID(focused) == AXUIElementGetTypeID() else { return nil }
+        let element = focused as! AXUIElement
+        return Self.window(of: element) ?? (role(element) == kAXWindowRole as String ? element : nil)
+    }
+
+    private static func focusedIndex(in windows: [AXUIElement]) -> Int? {
+        guard let current = focusedWindow() else { return nil }
+        return DialogSignals.focusedIndex(windows.map { CFEqual($0, current) })
+    }
+
+    /// The optional focus-recovery preference applies after an ordinary
+    /// click away, never while a second authentication panel owns focus.
+    private static func anotherPromptHasFocus() -> Bool {
+        guard let current = focusedWindow() else { return true }
+        var pid: pid_t = 0
+        guard AXUIElementGetPid(current, &pid) == .success,
+              let app = NSRunningApplication(processIdentifier: pid),
+              let identifier = app.bundleIdentifier else { return true }
+        return systemPrompts.contains(identifier) || promptApps.contains(identifier)
+    }
+
+    private static func focusIsIn(_ window: AXUIElement) -> Bool {
+        focusedWindow().map { CFEqual(window, $0) } == true
     }
 
     private static var pointerButtonCount: UInt32 {
@@ -641,15 +800,15 @@ final class SecurityDialogFace {
             &+ CGEventSource.counterForEventType(.hidSystemState, eventType: .otherMouseDown)
     }
 
-    private func deliver(to id: AXUIElement, kind: Kind, pid: pid_t, clickBaseline: UInt32, keyBaseline: UInt32) {
+    private func deliver(to id: AXUIElement, originalField: AXUIElement, kind: Kind, pid: pid_t, clickBaseline: UInt32, keyBaseline: UInt32) {
         let keys = keyBaseline
         let epoch = generation
         // Reacquire only the original dialog and only while the user has not started
         // interacting again. A failed focus attempt never writes credentials.
         func attempt(_ remaining: Int) {
             guard self.generation == epoch, Self.sessionAllowsTyping, LockScreenInput.keyPressCount == keys,
-                  let (window, current, owner) = Self.openDialog(), CFEqual(window, id),
-                  current == kind, owner == pid, let field = Self.secureField(in: window), Self.isEmpty(field) else { return }
+                  let (window, current, owner) = Self.openDialog(allowRestore: true), CFEqual(window, id),
+                  current == kind, owner == pid, let field = Self.secureField(in: window), CFEqual(originalField, field), Self.isEmpty(field) else { return }
             if kind.isKeychain {
                 guard Settings.shared.dialogKeychain,
                       !HelperManager.shared.sealPending, !HelperManager.sealedLimits.skipKeychain else { return }
@@ -677,7 +836,9 @@ final class SecurityDialogFace {
                     emptyPassword: Self.isEmpty(field), unchangedInput: LockScreenInput.keyPressCount == keys
                 ) else { return }
             }
-            if kind.needsAccount, !Self.fillAdministratorName(in: window) { return }
+            if kind.needsAccount {
+                guard Self.fillAdministratorName(in: window) else { return }
+            }
             guard Self.isFocused(field), LockScreenInput.keyPressCount == keys else { return }
             // System keychain access always leaves Allow / Deny to the user.
             if kind == .keychainAdmin {
@@ -697,21 +858,70 @@ final class SecurityDialogFace {
         Self.fill(field, in: Self.window(of: field), pid: pid, submit: false, originalKeys: keys)
     }
 
+    /// A blank PIN asks the Mugshot extension for a fresh, one-signature face check.
+    /// Never type anything, press Return, retry a submission or select another card.
+    private func requestTokenMatch(in window: AXUIElement, pid: pid_t, keys: UInt32, clicks: UInt32, token: UUID) {
+        let epoch = generation
+        let deadline = DispatchTime.now() + .seconds(2)
+        func stillCurrent() -> Bool {
+            self.generation == epoch && DispatchTime.now() < deadline
+                && self.handled.contains(where: { $0.token == token && $0.kind == .pinPanel })
+                && LockScreenInput.keyPressCount == keys && Self.pointerButtonCount == clicks
+                && !HelperManager.shared.sealPending && Settings.dialogModeStored == "together"
+                && Settings.shared.autofillSystem && Self.sessionAllowsTyping && Self.submits
+                && !HelperManager.sealedLimits.skipSystem && Status.tokenActive
+                && Self.appleIdentifier(pid) == "com.apple.LocalAuthentication.UIAgent"
+        }
+        func check() {
+            guard stillCurrent(), !Self.isGone(window) else { return }
+            let all = Self.descendants(of: window, requireComplete: true)
+            let fields = all.filter { Self.role($0) == kAXTextFieldRole as String }
+            // AX can publish the field, its label and the default button on different ticks.
+            guard fields.count <= 1, !all.contains(where: {
+                Self.role($0) == kAXPopUpButtonRole as String || Self.role($0) == kAXComboBoxRole as String
+            }) else { return }
+            if let field = fields.first {
+                guard Self.isSecureField(field), Self.characterCount(field) == 0 else { return }
+                let labels = Self.promptMessages(window, all)
+                if let button = Self.defaultButton(of: window),
+                   all.contains(where: { CFEqual($0, button) }), Self.role(button) == kAXButtonRole as String,
+                   Self.window(of: field).map({ CFEqual($0, window) }) == true,
+                   Self.window(of: button).map({ CFEqual($0, window) }) == true,
+                   DialogSignals.mayRequestTokenMatch(labels: labels, count: Self.characterCount(field),
+                       unchanged: Self.isFocused(field), autoConfirm: Self.submits) {
+                    guard stillCurrent(), Self.isFocused(field), Self.isEmpty(field),
+                          Self.defaultButton(of: window).map({ CFEqual($0, button) }) == true,
+                          LockScreenInput.keyPressCount == keys, Self.pointerButtonCount == clicks else { return }
+                    _ = AXUIElementPerformAction(button, kAXPressAction as CFString)
+                    return
+                }
+            }
+            guard Self.focusIsIn(window) else { return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { check() }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { check() }
+    }
+
     /// Touch ID panel (LocalAuthentication): on a match, switch it to its password field and
     /// fill and submit that, as an administrator dialog. Touch ID had the grace period first.
-    private func deliverPanel(to id: AXUIElement, pid: pid_t, keys: UInt32) {
-        guard Self.sessionAllowsTyping, let (panel, owner) = Self.touchIDPanel(), CFEqual(panel, id), owner == pid,
-              let button = Self.usePasswordButton(in: panel),
-              AXUIElementPerformAction(button, kAXPressAction as CFString) == .success else { return }
+    private func deliverPanel(to id: AXUIElement, pid: pid_t, keys: UInt32, clicks: UInt32) {
+        guard Self.sessionAllowsTyping, let panel = Self.touchIDPanel(), panel.kind == .panel,
+              CFEqual(panel.window, id), panel.pid == pid, Self.focusIsIn(id),
+              Self.pointerButtonCount == clicks, LockScreenInput.keyPressCount == keys,
+              let token = pendingScan.token, pendingScan.finish(token),
+              AXUIElementPerformAction(panel.button, kAXPressAction as CFString) == .success else { return }
         let epoch = generation
         let until = Date().addingTimeInterval(2)
         panelHandoff = (pid, until)
         // The password field appears and takes focus a moment later.
         func attempt(_ left: Int) {
             guard self.generation == epoch, self.panelHandoff?.until == until else { return }
-            guard left > 0, Date() < until, LockScreenInput.keyPressCount == keys, Self.sessionAllowsTyping else { self.panelHandoff = nil; return }
-            if let (field, owner) = Self.focusedSystemField(), owner == pid, Self.isEmpty(field) {
+            guard left > 0, Date() < until, LockScreenInput.keyPressCount == keys, Self.pointerButtonCount == clicks, Self.sessionAllowsTyping, Self.focusIsIn(id) else { self.panelHandoff = nil; return }
+            if let (field, owner) = Self.focusedSystemField(), owner == pid, Self.isEmpty(field),
+               Self.window(of: field).map({ CFEqual($0, id) }) == true {
                 self.handled.append(Handled(element: field, kind: .system, keys: LockScreenInput.keyPressCount))
+                // The field is now the prompt: the next poll must not take it for a new one.
+                self.activePrompt = (field, .system, pid)
                 self.panelHandoff = nil
                 Self.fill(field, in: Self.window(of: field), pid: pid, submit: Self.submits, originalKeys: keys)
                 return
@@ -730,15 +940,33 @@ final class SecurityDialogFace {
     /// dialog's default button itself (Return only when it has none, with the field focused).
     private static func fill(_ field: AXUIElement, in window: AXUIElement?, pid: pid_t, submit: Bool,
                              originalKeys keys: UInt32) {
-        guard let initialCount = characterCount(field),
+        let epoch = shared.generation
+        let clicks = pointerButtonCount
+        guard let window, isSecureField(field), isFocused(field),
+              let initialCount = characterCount(field),
               DialogSignals.untouched(count: initialCount, originalKeys: keys, currentKeys: LockScreenInput.keyPressCount),
-              var password = LoginPasswordStore.load() else { return }
+              var password = LoginPasswordStore.load() else {
+            // Without a stored password another scan would change nothing.
+            if !LoginPasswordStore.isConfigured, let token = shared.pendingScan.token { _ = shared.pendingScan.finish(token) }
+            return
+        }
         defer { password.resetBytes(in: 0..<password.count) }
         let expected = LockScreenUnlockCoordinator.utf16Count(password)
         guard expected > 0 else { return }
         // A focused password field holds secure input: another owner means the keyboard went elsewhere.
-        let secure = isSecureField(field)
-        let live = { sessionAllowsTyping && isFocused(field) && (!secure || DialogSignals.secureInputPID().map { $0 == pid } ?? true) }
+        let live = {
+            guard shared.generation == epoch, sessionAllowsTyping, !HelperManager.shared.sealPending,
+                  pointerButtonCount == clicks, LockScreenInput.keyPressCount == keys,
+                  DialogSignals.secureInputPID().map({ $0 == pid }) ?? true else { return false }
+            let all = descendants(of: window, requireComplete: true)
+            let fields = all.filter(isSecureField)
+            let pin = promptMessages(window, all).contains(where: DialogSignals.mentionsPIN)
+            return DialogSignals.samePasswordTarget(
+                sameWindow: Self.window(of: field).map { CFEqual($0, window) } == true,
+                sameField: fields.count == 1 && CFEqual(fields[0], field), focused: isFocused(field),
+                secure: isSecureField(field), pin: pin,
+                unchanged: pointerButtonCount == clicks && LockScreenInput.keyPressCount == keys)
+        }
 
         // Recheck after loading: input may have arrived during the lookup.
         guard live(), LockScreenInput.keyPressCount == keys, characterCount(field) == initialCount else { return }
@@ -750,6 +978,7 @@ final class SecurityDialogFace {
                return CFStringCreateWithBytes(nil, base, raw.count, CFStringBuiltInEncodings.UTF8.rawValue, false)
            }) {
             guard live(), LockScreenInput.keyPressCount == keys, characterCount(field) == initialCount else { return }
+            if let token = shared.pendingScan.token { _ = shared.pendingScan.finish(token) }
             let set = AXUIElementSetAttributeValue(field, kAXValueAttribute as CFString, text)
             // Whatever the call answered, only a field that still reads empty may be typed into:
             // keystrokes on top of a value already there would double it.
@@ -763,6 +992,7 @@ final class SecurityDialogFace {
             ) else { return }
         }
         if !placed {
+            if let token = shared.pendingScan.token { _ = shared.pendingScan.finish(token) }
             guard initialCount == 0, characterCount(field) == 0,
                   LockScreenUnlockCoordinator.postPassword(password, to: pid, submit: false, canContinue: {
                       live() && LockScreenInput.keyPressCount == keys
@@ -771,20 +1001,18 @@ final class SecurityDialogFace {
         guard submit else { return }
         func mayConfirm() -> Bool {
             let count = characterCount(field)
-            let sameTarget = live() && (window.map { original in
-                Self.window(of: field).map { CFEqual(original, $0) } == true
-            } ?? true)
+            let sameTarget = live()
             return DialogSignals.canConfirm(expected: expected, current: count, originalKeys: keys,
                                             currentKeys: LockScreenInput.keyPressCount, sameTarget: sameTarget)
         }
-        let epoch = shared.generation
         let deadline = DispatchTime.now() + .milliseconds(300)
         func checkConfirmation(previous: Int) {
+            // The whole tree is only walked for the press itself (`mayConfirm`), not on every wait.
             guard shared.generation == epoch, DispatchTime.now() <= deadline, submits,
-                  live(), LockScreenInput.keyPressCount == keys, let n = characterCount(field),
+                  isFocused(field), pointerButtonCount == clicks, LockScreenInput.keyPressCount == keys, let n = characterCount(field),
                   n >= previous, n <= expected else { return }
             if n == expected {
-                let button = window.flatMap(defaultButton)
+                let button = defaultButton(of: window)
                 guard mayConfirm() else { return }
                 let pressed = button.map { AXUIElementPerformAction($0, kAXPressAction as CFString) }
                 if pressed == nil || pressed == .actionUnsupported, mayConfirm() {
@@ -846,13 +1074,35 @@ final class SecurityDialogFace {
         var window: CFTypeRef?
         guard AXUIElementCopyAttributeValue(field, kAXWindowAttribute as CFString, &window) == .success,
               let window, CFGetTypeID(window) == AXUIElementGetTypeID(),
-              descendants(of: window as! AXUIElement).filter(isSecureField).count == 1 else { return nil }
+              !isGone(window as! AXUIElement) else { return nil }
+        let all = descendants(of: window as! AXUIElement, requireComplete: true)
+        let secure = all.filter(isSecureField)
+        guard secure.count == 1, CFEqual(secure[0], field) else { return nil }
+        let messages = promptMessages(window as! AXUIElement, all)
+        guard !messages.contains(where: DialogSignals.mentionsPIN) else { return nil }
+        // A PIN sheet may drop the label when switching to its secure field.
+        if identifier == "com.apple.LocalAuthentication.UIAgent", Status.tokenActive,
+           !messages.contains(where: { text in passwordWords.contains { text.lowercased().contains($0) } }) {
+            return nil
+        }
         return (field, pid)
     }
 
-    /// The Touch ID panel of LocalAuthentication while it shows Touch ID (no password field
-    /// yet) and offers its password button.
-    static func touchIDPanel() -> (AXUIElement, pid_t)? {
+    private static func promptMessages(_ window: AXUIElement, _ elements: [AXUIElement]) -> [String] {
+        var texts = [string(window, kAXTitleAttribute)].compactMap { $0 }
+        for element in elements {
+            let type = role(element)
+            if type == kAXStaticTextRole as String, let text = stringValue(element) { texts.append(text) }
+            if type == kAXTextFieldRole as String || type == kAXButtonRole as String {
+                for attribute in [kAXTitleAttribute, kAXDescriptionAttribute, kAXPlaceholderValueAttribute] {
+                    if let label = string(element, attribute) { texts.append(label) }
+                }
+            }
+        }
+        return texts
+    }
+
+    private static func touchIDPanel() -> (window: AXUIElement, pid: pid_t, kind: Kind, button: AXUIElement)? {
         guard let agent = NSRunningApplication.runningApplications(
                 withBundleIdentifier: "com.apple.LocalAuthentication.UIAgent").first(where: { !$0.isTerminated })
         else { return nil }
@@ -863,31 +1113,42 @@ final class SecurityDialogFace {
         guard AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &value) == .success,
               let windows = value as? [AXUIElement], !windows.isEmpty,
               appleIdentifier(pid) == "com.apple.LocalAuthentication.UIAgent" else { return nil }
-        for window in windows {
-            let all = descendants(of: window)
-            guard !all.isEmpty, !all.contains(where: isSecureField), usePasswordButton(among: all) != nil else { continue }
-            return (window, pid)
+        guard let index = focusedIndex(in: windows) else { return nil }
+        let window = windows[index]
+        let all = descendants(of: window, requireComplete: true)
+        guard !all.isEmpty else { return nil }
+        // AX attributes are cross-process calls. Read each label once, and require
+        // independent PIN context so a button cannot corroborate its own title.
+        var messages = [string(window, kAXTitleAttribute)].compactMap { $0 }
+        var buttons: [AXUIElement] = []
+        var labels: [String] = []
+        var passwords: [AXUIElement] = []
+        var hasPINButton = false
+        for element in all {
+            guard let type = role(element) else { return nil }
+            if type == kAXTextFieldRole as String { return nil }
+            if type == kAXStaticTextRole as String {
+                if let text = stringValue(element) ?? string(element, kAXDescriptionAttribute) { messages.append(text) }
+            }
+            guard type == kAXButtonRole as String else { continue }
+            let titles = [string(element, kAXTitleAttribute), string(element, kAXDescriptionAttribute)].compactMap { $0 }
+            let label = titles.joined(separator: " ").lowercased()
+            if passwordWords.contains(where: { label.contains($0) }) { passwords.append(element) }
+            if DialogSignals.mentionsPIN(label) { hasPINButton = true }
+            buttons.append(element)
+            labels.append(titles.first(where: DialogSignals.isPINChoice) ?? "")
         }
-        return nil
-    }
-
-    /// The panel's one button that switches to the password ("Use Password…"), by its title or
-    /// description in the app's languages. None, or several, means no button.
-    static func usePasswordButton(in window: AXUIElement) -> AXUIElement? {
-        usePasswordButton(among: descendants(of: window))
+        if hasPINButton || messages.contains(where: DialogSignals.mentionsPIN) {
+            guard let i = DialogSignals.pinChoiceIndex(labels: labels, messages: messages,
+                                                        hasPasswordChoice: !passwords.isEmpty) else { return nil }
+            return (window, pid, .pinPanel, buttons[i])
+        }
+        guard passwords.count == 1 else { return nil }
+        return (window, pid, .panel, passwords[0])
     }
 
     private static let passwordWords = ["password", "passwort", "contraseña", "mot de passe", "wachtwoord",
                                         "senha", "пароль", "パスワード", "암호", "비밀번호", "密码", "密碼"]
-
-    private static func usePasswordButton(among elements: [AXUIElement]) -> AXUIElement? {
-        let buttons = elements.filter { role($0) == kAXButtonRole as String }.filter { button in
-            let label = [string(button, kAXTitleAttribute), string(button, kAXDescriptionAttribute)]
-                .compactMap { $0?.lowercased() }.joined(separator: " ")
-            return passwordWords.contains { label.contains($0) }
-        }
-        return buttons.count == 1 ? buttons[0] : nil
-    }
 
     /// Signing identifiers of Apple platform processes, per process instance (pid and start
     /// time, so a reused pid is checked again).
@@ -940,7 +1201,7 @@ final class SecurityDialogFace {
     // MARK: SecurityAgent inspection (Accessibility)
 
     /// The password dialog of Apple's SecurityAgent, if it is one Mugshot may fill.
-    static func openDialog() -> (AXUIElement, Kind, pid_t)? {
+    static func openDialog(allowRestore: Bool = false) -> (AXUIElement, Kind, pid_t)? {
         guard let agent = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.SecurityAgent")
                 .first(where: { !$0.isTerminated }) else { return nil }
         let pid = agent.processIdentifier
@@ -950,26 +1211,29 @@ final class SecurityDialogFace {
         guard AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &value) == .success,
               let windows = value as? [AXUIElement], !windows.isEmpty,
               appleIdentifier(pid) == "com.apple.SecurityAgent" else { return nil }
-        for window in windows {
-            let all = descendants(of: window, requireComplete: true)
-            let fields = all.filter { role($0) == kAXTextFieldRole as String }
-            let secure = fields.filter { subrole($0) == kAXSecureTextFieldSubrole as String }
-            guard secure.count == 1 else { continue }
-            let texts = all.filter { role($0) == kAXStaticTextRole as String }.compactMap(stringValue)
-                + [string(window, kAXTitleAttribute)].compactMap { $0 }
-            guard !texts.contains(where: DialogSignals.mentionsPIN) else { continue }
-            if let name = fields.first(where: { !CFEqual($0, secure[0]) }) {
-                guard fields.count == 2, userIsAdminCached, administratorNameCanBeFilled(name) else { continue }
-                if texts.contains(where: mentionsKeychain) {
-                    guard windows.count == 1 else { return nil }
-                    return (window, .keychainAdmin, pid)
-                }
-                return (window, .admin, pid)
+        let focused = focusedIndex(in: windows)
+        let mayRestore = focused == nil && windows.count == 1 && (allowRestore || shared.pendingScan.token != nil) && shared.activePrompt.map { current in
+            current.kind.needsAccount && current.pid == pid && CFEqual(current.element, windows[0])
+        } == true && UserDefaults.standard.bool(forKey: "faceid.adminRestoreFocusAfterClick")
+            && DialogSignals.secureInputPID().map { $0 == pid } != false
+            && !anotherPromptHasFocus()
+        guard let index = focused ?? (mayRestore ? 0 : nil) else { return nil }
+        let window = windows[index]
+        let all = descendants(of: window, requireComplete: true)
+        let fields = all.filter { role($0) == kAXTextFieldRole as String }
+        let secure = fields.filter { subrole($0) == kAXSecureTextFieldSubrole as String }
+        guard secure.count == 1 else { return nil }
+        let texts = promptMessages(window, all)
+        guard !texts.contains(where: DialogSignals.mentionsPIN) else { return nil }
+        if let name = fields.first(where: { !CFEqual($0, secure[0]) }) {
+            guard fields.count == 2, userIsAdminCached, administratorNameCanBeFilled(name) else { return nil }
+            if texts.contains(where: mentionsKeychain) {
+                return (window, .keychainAdmin, pid)
             }
-            guard texts.contains(where: mentionsKeychain) else { continue }
-            return (window, .keychain, pid)
+            return (window, .admin, pid)
         }
-        return nil
+        guard texts.contains(where: mentionsKeychain) else { return nil }
+        return (window, .keychain, pid)
     }
 
     private static func administratorNameCanBeFilled(_ field: AXUIElement) -> Bool {
@@ -999,8 +1263,9 @@ final class SecurityDialogFace {
         guard fields.count == 1, let field = fields.first, administratorNameCanBeFilled(field),
               let value = stringValue(field)?.trimmingCharacters(in: .whitespacesAndNewlines) else { return false }
         if !value.isEmpty { return value == NSUserName() || value == NSFullUserName() }
-        guard stringValue(field) == "", sessionAllowsTyping, LockScreenInput.keyPressCount == keys,
-              AXUIElementSetAttributeValue(field, kAXValueAttribute as CFString,
+        guard stringValue(field) == "", sessionAllowsTyping, LockScreenInput.keyPressCount == keys else { return false }
+        if let token = shared.pendingScan.token { _ = shared.pendingScan.finish(token) }
+        guard AXUIElementSetAttributeValue(field, kAXValueAttribute as CFString,
               NSUserName() as CFString) == .success else { return false }
         return stringValue(field) == NSUserName()
     }

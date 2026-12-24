@@ -1,0 +1,81 @@
+import Foundation
+
+@main struct SettingsPolicyTests {
+    static func main() {
+        typealias Policy = SettingsPolicy
+        typealias Path = SettingsPolicy.ApprovalPath
+        for term in ["backup", "primary", "기본", "보조"] {
+            precondition(Policy.cameraTerms.contains(term))
+        }
+        for installed in [false, true] {
+            for ready in [false, true] {
+                for mode in ["off", "together", "face-first", "touchid-first"] {
+                    let usesFace = installed && mode != "off"
+                    precondition(Path.sudo(installed: installed, mode: mode).usesFace == usesFace)
+                    precondition(Path.admin(installed: installed, mode: mode).usesFace == usesFace)
+                    let status = Policy.sudoStatus(installed: installed, mode: mode, ready: ready)
+                    precondition((status == "home.terminal.on") == (ready && usesFace))
+                    if installed && mode == "off" { precondition(status == "ui.off") }
+                }
+                for saved in [false, true] {
+                    let lock = Path.lock(enabled: installed, access: ready, password: saved)
+                    precondition(lock.usesFace == (installed && ready && saved))
+                }
+            }
+        }
+        let removed: [String: Any] = ["peerRequired": false, "otherSetting": "older"]
+        let paired: [String: Any] = ["peerRequired": true, "peerKey": "sample"]
+        precondition(Policy.peerChangeApplied("", written: true, entry: removed))
+        precondition(!Policy.peerChangeApplied("", written: false, entry: removed))
+        precondition(!Policy.peerChangeApplied("", written: true, entry: nil))
+        precondition(!Policy.peerChangeApplied("", written: true, entry: [:]))
+        precondition(!Policy.peerChangeApplied("", written: true, entry: paired))
+        precondition(Policy.peerChangeApplied("sample", written: true, entry: paired))
+        precondition(!Policy.peerChangeApplied("other", written: true, entry: paired))
+        func destination(_ query: String) -> Policy.FaceDestination {
+            Policy.faceDestination(query, data: [], security: [], recognition: ["인식", "recognition"])
+        }
+        for q in ["얼굴 인식 기록", "인식 기록", "Face Recognition History", "camera privacy"] {
+            precondition(destination(q) == .data)
+        }
+        precondition(destination("얼굴 인식 시선") == .security)
+        precondition(destination("recognition blink") == .security)
+        precondition(destination("보조 카메라") == .recognition)
+        precondition(destination("얼굴 등록") == .faces)
+        for enabled in [false, true] {
+            for browser in [false, true] {
+                for listener in [false, true] {
+                    let status = Policy.incomingStatus(enabled: enabled, browsing: browser,
+                                                       listening: listener, failure: nil)
+                    precondition((status == "ui.ready-local") == (enabled && browser && listener))
+                    if !enabled { precondition(status == "ui.off") }
+                }
+            }
+        }
+        precondition(Policy.incomingStatus(enabled: true, browsing: true, listening: true,
+                                           failure: "failed") == "failed")
+        var cycle = DiagnosticCycle()
+        let pending = cycle.beginRefresh()
+        cycle.cancel()
+        precondition(!cycle.refreshing && !cycle.acceptRefresh(pending))
+        let current = cycle.beginRefresh()
+        precondition(!cycle.acceptRefresh(pending) && cycle.refreshing)
+        precondition(cycle.acceptRefresh(current) && !cycle.refreshing)
+        precondition(!cycle.acceptRefresh(current))
+        cycle.cancel()
+        precondition(cycle.generation != current)
+        let initial = cycle.beginRefresh()
+        precondition(!cycle.requestUpdate(running: false) && cycle.refreshPending)
+        precondition(cycle.acceptRefresh(initial) && cycle.refreshPending)
+        let updated = cycle.beginRefresh()
+        precondition(cycle.acceptRefresh(updated) && !cycle.refreshPending)
+        for _ in 0..<10 { precondition(!cycle.requestUpdate(running: true)) }
+        precondition(cycle.refreshPending && cycle.generation == updated)
+        let afterProbe = cycle.beginRefresh()
+        precondition(!cycle.refreshPending && cycle.acceptRefresh(afterProbe))
+        precondition(!cycle.requestUpdate(running: true))
+        cycle.cancel()
+        precondition(!cycle.refreshPending && cycle.requestUpdate(running: false))
+        print("PASS peer changes, incoming readiness, search routing and diagnostic event ordering")
+    }
+}

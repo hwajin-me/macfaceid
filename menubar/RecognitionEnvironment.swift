@@ -73,6 +73,10 @@ final class RecognitionEnvironment: NSObject, ObservableObject, CLLocationManage
         configuration.profiles[index].savedSettings = data
     }
 
+    static func canRestore(_ data: Data) -> Bool {
+        (try? JSONDecoder().decode(SyncOptions.self, from: data))?.valid == true
+    }
+
     @MainActor func activate(_ id: UUID?) {
         guard !switching, id != configuration.selectedID else { return }
         var updated = configuration
@@ -234,7 +238,12 @@ final class RecognitionEnvironment: NSObject, ObservableObject, CLLocationManage
         timer?.tolerance = 1
     }
 
-    @objc private func woke() { fix = nil; invalidatePhoneSample(); evaluate() }
+    /// Where camera standby last found this Mac. A stationary Mac can go minutes without a new
+    /// fix, and each change of standby restarts the engine. Never used to allow recognition.
+    private var lastInside: (places: [RecognitionLocation], at: TimeInterval)?
+    private static let insideGrace: TimeInterval = 300
+
+    @objc private func woke() { fix = nil; lastInside = nil; invalidatePhoneSample(); evaluate() }
 
     private var phoneEpoch = UUID()
     private var readingPhones = false
@@ -277,6 +286,7 @@ final class RecognitionEnvironment: NSObject, ObservableObject, CLLocationManage
         guard monitoredRules.contains(where: { $0.location || $0.wifi }) else {
             manager.stopUpdatingLocation()
             fix = nil
+            lastInside = nil
             return
         }
         if manager.authorizationStatus == .notDetermined { manager.requestWhenInUseAuthorization() }
@@ -285,6 +295,7 @@ final class RecognitionEnvironment: NSObject, ObservableObject, CLLocationManage
 
     func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
         fix = nil
+        lastInside = nil
         evaluate()
     }
     func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
@@ -296,8 +307,9 @@ final class RecognitionEnvironment: NSObject, ObservableObject, CLLocationManage
         evaluate()
     }
 
-    private var queuedProfile: UUID?
+    private var profileSwitch = ProfileSwitchQueue()
     private func evaluate() {
+        profileSwitch.cancel()
         guard !switching else { return }
         guard profilesKey != nil, !persistenceFailed else { setDenial("cond.off"); return }
         let watched = monitoredRules
@@ -317,7 +329,16 @@ final class RecognitionEnvironment: NSObject, ObservableObject, CLLocationManage
         }
         let placeRule = RecognitionRules(location: true, locations: standbyPlaces)
         let current = distances(placeRule)
-        let inside = Set(placeRule.places.filter { (current[$0.id] ?? .infinity) <= $0.radius }.map(\.id))
+        var inside = Set(placeRule.places.filter { (current[$0.id] ?? .infinity) <= $0.radius }.map(\.id))
+        let uptime = ProcessInfo.processInfo.systemUptime
+        if !current.isEmpty {
+            // Counted from the fix itself, which may already be two minutes old.
+            lastInside = (placeRule.places.filter { inside.contains($0.id) },
+                          uptime + min(0, fix?.timestamp.timeIntervalSinceNow ?? 0))
+        } else if authorized, let last = lastInside, uptime - last.at < Self.insideGrace {
+            // A place edited since does not count.
+            inside = Set(last.places.filter(placeRule.places.contains).map(\.id))
+        }
         let filters = Settings.shared.standby.filters(mac: macID, places: inside)
         let encoder = JSONEncoder()
         encoder.outputFormatting = .sortedKeys
@@ -331,22 +352,26 @@ final class RecognitionEnvironment: NSObject, ObservableObject, CLLocationManage
         let phones = Set(watched.filter(\.phone).flatMap(\.phones))
         if watched.contains(where: { $0.phone }) { refreshPhones(phones) }
         let signals = (ProcessInfo.processInfo.systemUptime - sampledAt) < 5 ? phoneSignals : [:]
-        queuedProfile = nil
         if automatic {
-            guard let id = configuration.matchingProfile(network: ssid, distances: distances, signals: signals, macID: macID) else {
-                setDenial("cond.off")
-                return
+            let selection = configuration.automaticSelectionResult(network: ssid, distances: distances,
+                signals: signals, macID: macID, canRestore: Self.canRestore)
+            let id: UUID
+            switch selection {
+            case .noCandidates: setDenial("prefs.noCandidates"); return
+            case .noMatch: setDenial("prefs.noMatch"); return
+            case .ambiguous: setDenial("prefs.ambiguous"); return
+            case .unavailable: setDenial("prefs.presetUnavailable"); return
+            case .selected(let match): id = match
             }
             if id != configuration.selectedID {
                 setDenial("cond.checking")
-                queuedProfile = id
+                let ticket = profileSwitch.schedule()
+                let original = configuration
                 // Revalidate the selection after the current configuration write finishes.
                 DispatchQueue.main.async { [weak self] in
-                    guard let self, self.queuedProfile == id else { return }
-                    self.queuedProfile = nil
-                    guard self.automatic, self.configuration.selectedID != id,
-                          let target = self.configuration.candidates.first(where: { $0.id == id }),
-                          target.savedSettings != nil else { return }
+                    guard let self, self.profileSwitch.consume(ticket) else { return }
+                    guard self.automatic, self.configuration == original, !self.persistenceFailed,
+                          self.configuration.selectedID != id else { return }
                     self.activate(id)
                 }
                 return
@@ -446,6 +471,41 @@ struct RecognitionOptions: View {
         }
     }
 
+    @State private var scenario = RecognitionRules.Scenario.match
+
+    private var conditionPreview: some View {
+        Section {
+            let options = monitor.rules.previewScenarios
+            let selected = options.contains(scenario) ? scenario : .match
+            Picker(L("ui.preview"), selection: Binding(get: { selected }, set: { scenario = $0 })) {
+                ForEach(options) { item in Text(L(item.rawValue)).tag(item) }
+            }
+            .onChange(of: options) { _, _ in scenario = .match }
+            .onChange(of: monitor.configuration.selectedID) { _, _ in scenario = .match }
+            let sample = monitor.rules.sample(selected, on: monitor.macID)
+            let denial = sample.denial(monitor.rules)
+            LabeledContent(monitor.profileName) {
+                Label(L(denial ?? "prefs.conditionsMet"), systemImage: denial == nil ? "checkmark.circle" : "pause.circle")
+                    .foregroundStyle(denial == nil ? Brand.statusGreen : mugshotWarning)
+            }
+            if monitor.automatic {
+                LabeledContent(L("profiles.automatic")) {
+                    switch monitor.configuration.previewSelection(sample, canRestore: RecognitionEnvironment.canRestore) {
+                    case .noCandidates: Text(L("prefs.noCandidates"))
+                    case .noMatch: Text(L("prefs.noMatch"))
+                    case .ambiguous: Text(L("prefs.ambiguous")).foregroundStyle(mugshotWarning)
+                    case let .unavailable(id):
+                        let name = monitor.configuration.profiles.first { $0.id == id }?.name ?? ""
+                        Text(name + " · " + L("prefs.presetUnavailable")).foregroundStyle(mugshotWarning)
+                            .fixedSize(horizontal: false, vertical: true)
+                    case let .selected(id):
+                        Text(monitor.configuration.profiles.first { $0.id == id }?.name ?? L("prefs.noMatch"))
+                    }
+                }
+            }
+        } header: { Text(L("prefs.simulate")) } footer: { Text(L("prefs.simulateHelp")) }
+    }
+
     var body: some View {
         Section {
             Toggle(L("profiles.automatic"), isOn: Binding(
@@ -515,6 +575,7 @@ struct RecognitionOptions: View {
             Text(L("cond.intro"))
         }
 
+        if monitor.configuration.activeIndex != nil { conditionPreview }
         Group { conditions }.disabled(!monitor.rules.enabled || monitor.automatic)
     }
 

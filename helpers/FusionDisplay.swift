@@ -3,6 +3,14 @@ import CoreGraphics
 
 struct FusionHoverState {
     private var canEnter = true
+    private var placement: CGRect?
+
+    // AppKit also asks for new tracking areas when nothing moved. Only a new place on screen (or
+    // no window yet) invalidates the current hover; otherwise a pending dwell must continue.
+    mutating func needsRebuild(at next: CGRect?) -> Bool {
+        defer { placement = next }
+        return next == nil || next != placement
+    }
 
     mutating func reset(pointerInside: Bool) { canEnter = !pointerInside }
     mutating func exit() { canEnter = true }
@@ -59,6 +67,9 @@ struct FusionDisplay: Equatable, Identifiable {
               let index = displays.firstIndex(of: selected) else { return nil }
         return screens[index]
     }
+
+    // AppKit orders the primary menu-bar screen first, regardless of keyboard focus.
+    static var illuminationScreens: [NSScreen] { NSScreen.screens.filter(isAwake) }
 
     static var hasAwakeScreen: Bool {
         NSScreen.screens.contains(where: isAwake)

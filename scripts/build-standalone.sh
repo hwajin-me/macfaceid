@@ -43,11 +43,11 @@ rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$RES"
 swiftc -O -swift-version 5 -target "$MUGSHOT_SWIFT_TARGET" -o "$APP/Contents/MacOS/Mugshot" \
   installer/PAMConfig.swift menubar/Branding.swift menubar/MugshotArtwork.swift menubar/Onboarding.swift menubar/EnrollmentStream.swift \
-  menubar/FaceArchive.swift menubar/FaceLibraryView.swift menubar/SettingsView.swift menubar/SecuritySettings.swift menubar/FaceSettings.swift engine/Core/SealLimits.swift menubar/SetupFlow.swift menubar/SetupSheet.swift menubar/Uninstaller.swift \
+  menubar/FaceArchive.swift menubar/FaceLibraryView.swift menubar/SettingsPolicy.swift menubar/SettingsView.swift menubar/SecuritySettings.swift menubar/FaceSettings.swift menubar/FingerShapeSettings.swift menubar/PatternSettings.swift helpers/PatternPad.swift menubar/FeaturePolicy.swift menubar/FeatureDiagnostics.swift engine/Core/SealLimits.swift engine/Core/FingerShape.swift engine/Core/DrawnPattern.swift menubar/SetupFlow.swift menubar/SetupSheet.swift menubar/Uninstaller.swift \
   menubar/HelperManager.swift menubar/LoginPasswordStore.swift menubar/LockScreenUnlockCoordinator.swift menubar/DialogSignals.swift menubar/EngineRequest.swift engine/Core/EngineLocation.swift menubar/SecurityDialogFace.swift menubar/LockScreenSetup.swift \
-  menubar/LockScreenTriggerPolicy.swift menubar/LockScreenDisplaysView.swift helpers/FusionDisplay.swift \
+  menubar/LockScreenTriggerPolicy.swift menubar/LockScreenDisplaysView.swift helpers/FusionDisplay.swift helpers/HUDText.swift \
   menubar/LegacyAgentMigration.swift \
-  helpertool/HelperProtocol.swift engine/Core/CameraStandby.swift menubar/RecognitionPolicy.swift menubar/RecognitionEnvironment.swift menubar/PreferenceSync.swift menubar/PeerProof.swift menubar/PeerApproval.swift menubar/FaceIDApp.swift \
+  helpertool/HelperProtocol.swift engine/Core/CameraStandby.swift menubar/RecognitionPolicy.swift menubar/RecognitionEnvironment.swift menubar/PreferenceSync.swift menubar/PeerProof.swift menubar/PeerApproval.swift menubar/NotchHaptics.swift menubar/FaceIDApp.swift \
   -framework AppKit -framework SwiftUI -framework AVFoundation -framework ServiceManagement -framework Security \
   -framework ApplicationServices -framework OpenDirectory \
   -F "$HERE/vendor/sparkle" -framework Sparkle \
@@ -128,7 +128,7 @@ bash "$HERE/scripts/check-macos-compat.sh" "$APP"
 SIGN_ARGS=(sign "$APP")
 # A separately installed upstream bundle is not a previous build of this fork.
 if [ -d /Applications/Mugshot.app ]; then
-  installed_id="$(plutil -extract CFBundleIdentifier raw /Applications/Mugshot.app/Contents/Info.plist)"
+  installed_id="$(plutil -extract CFBundleIdentifier raw /Applications/Mugshot.app/Contents/Info.plist 2>/dev/null || true)"
   if [ "$installed_id" = "$BUNDLE_ID" ]; then
     SIGN_ARGS+=(--reference /Applications/Mugshot.app)
   fi

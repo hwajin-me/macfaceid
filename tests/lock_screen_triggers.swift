@@ -146,6 +146,14 @@ struct LockScreenTriggerTests {
         precondition(hover.enter() && !hover.enter(), "Each entry can arm only one dwell")
         hover.exit()
         precondition(hover.enter(), "A new entry after leaving can retry")
+        let place = CGRect(x: 600, y: 900, width: 230, height: 62)
+        precondition(hover.needsRebuild(at: nil) && hover.needsRebuild(at: nil), "Without a window nothing can be kept")
+        precondition(hover.needsRebuild(at: place) && !hover.needsRebuild(at: place), "Nothing moved: keep the pending dwell")
+        precondition(!hover.enter(), "Keeping the areas does not arm a second dwell")
+        precondition(hover.needsRebuild(at: place.offsetBy(dx: 1, dy: 0)), "A control that moved must reset")
+        precondition(hover.needsRebuild(at: nil) && hover.needsRebuild(at: place), "A new window must reset")
+        precondition(hover.needsRebuild(at: CGRect(x: 600, y: 900, width: 240, height: 62))
+                     && hover.needsRebuild(at: CGRect(x: 600, y: 900, width: 240, height: 70)), "A resized control must reset")
         print("OK: explicit scan triggers, stale results and Fusion display selection")
     }
 }

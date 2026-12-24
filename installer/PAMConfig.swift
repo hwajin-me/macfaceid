@@ -78,7 +78,7 @@ enum PAMConfig {
     // Keep this machine-wide opt-in with the managed rule across package upgrades.
     private static let reattachMarker = "# Mugshot: prefer pam_reattach"
 
-    struct SudoOrder {
+    struct SudoOrder: Equatable {
         let installed: Bool
         let preferred: Bool
         let applied: Bool
@@ -124,6 +124,36 @@ enum PAMConfig {
 
     static func uninstallSudoLocal(_ existing: String) -> String {
         join(trimTrailingBlankLines(otherRules(existing)))
+    }
+
+    // MARK: Touch ID for sudo
+
+    static let touchIDLine = "auth       sufficient     pam_tid.so"
+
+    /// An active rule that loads Apple's module, with or without its path and version.
+    static func hasTouchID(_ text: String) -> Bool {
+        lines(text).contains { line in
+            let f = fields(line)
+            guard f.count >= 3, f[0] == "auth" else { return false }
+            let name = (String(f[2]) as NSString).lastPathComponent
+            return name == "pam_tid.so" || name.hasPrefix("pam_tid.so.")
+        }
+    }
+
+    /// Adds Apple's rule right after Mugshot's, or last without one, and changes no other line. It
+    /// stays when Mugshot is removed, like a rule the administrator wrote. Nil when it is there.
+    static func addTouchID(_ existing: String?) -> String? {
+        let text = existing ?? ""
+        guard !hasTouchID(text) else { return nil }
+        var rows = trimTrailingBlankLines(lines(text))
+        var at = rows.lastIndex(where: referencesFaceIDModule).map { $0 + 1 } ?? rows.count
+        // A rule may go on over several lines: never in the middle of one.
+        while at > 0, rows[at - 1].hasSuffix("\\") {
+            if at == rows.count { rows.append("") }
+            at += 1
+        }
+        rows.insert(touchIDLine, at: at)
+        return join(rows)
     }
 
     // MARK: /etc/pam.d/sudo

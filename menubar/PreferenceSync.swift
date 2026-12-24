@@ -14,7 +14,16 @@ final class PreferenceSync: ObservableObject {
         }
     }
     @Published private(set) var status = L("ui.off")
-    private var previous: PortablePreferences?
+    /// What both sides last agreed on. Kept across launches: without it, a change made on this Mac
+    /// or a label removed on the other one cannot be told from an old value.
+    private var previous = UserDefaults.standard.data(forKey: PreferenceSync.baselineKey)
+        .flatMap { try? JSONDecoder().decode(PortablePreferences.self, from: $0) } {
+        didSet {
+            guard previous != oldValue else { return }
+            UserDefaults.standard.set(previous.flatMap { try? JSONEncoder().encode($0) }, forKey: Self.baselineKey)
+        }
+    }
+    private static let baselineKey = "recognition.iCloud.baseline"
     private var timer: Timer?
     private var busy = false
     /// The shared file's modification date when it was last reconciled.
@@ -32,7 +41,7 @@ final class PreferenceSync: ObservableObject {
     private var snapshot: PortablePreferences {
         let s = Settings.shared
         return PortablePreferences(hud: s.hud, modal: s.modal, scanOnHover: s.scanOnHover,
-                                   scanOnLockInput: s.scanOnLockInput)
+                                   scanOnLockInput: s.scanOnLockInput, notchText: HUDText.read(.standard))
     }
 
     private func poll() {
@@ -62,17 +71,23 @@ final class PreferenceSync: ObservableObject {
             }
             DispatchQueue.main.async {
                 self.busy = false
-                guard self.enabled, self.generation == generation, self.snapshot == local else { return }
+                guard self.enabled else { return }
+                // Turned off and on meanwhile: this pass is void, and the new one found it busy.
+                guard self.generation == generation else { self.poll(); return }
                 switch result {
                 case .success(let (preferences, modified)):
                     self.previous = preferences
                     self.stamp = modified
-                    if preferences != local {
+                    // Preserve edits typed while file coordination was in progress.
+                    let current = self.snapshot
+                    let applied = Self.merge(local: current, remote: preferences, previous: local, preferLocal: true)
+                    if applied != current {
                         let s = Settings.shared
-                        s.modal = preferences.modal
-                        s.hud = preferences.hud
-                        s.scanOnHover = preferences.scanOnHover
-                        s.scanOnLockInput = preferences.scanOnLockInput
+                        s.modal = applied.modal
+                        s.hud = applied.hud
+                        s.scanOnHover = applied.scanOnHover
+                        s.scanOnLockInput = applied.scanOnLockInput
+                        HUDText.restore(applied.notchText, keys: Set(HUDText.keys), to: .standard)
                         self.applied?()
                     }
                     self.status = String(format: L("sync.active"), "Mugshot/Preferences-v1.json")
@@ -95,31 +110,60 @@ final class PreferenceSync: ObservableObject {
             && (values.ubiquitousItemDownloadingStatus.map { $0 == .current } ?? true)
     }
 
+    static func merge(local: PortablePreferences, remote: PortablePreferences,
+                      previous: PortablePreferences, preferLocal: Bool = false) -> PortablePreferences {
+        var merged = preferLocal ? remote : local
+        let changes = preferLocal ? local : remote
+        if let incoming = changes.notchText {
+            var labels = merged.notchText ?? [:]
+            for key in HUDText.keys where incoming[key] != previous.notchText?[key] {
+                labels[key] = incoming[key]
+            }
+            merged.notchText = labels
+        }
+        return PortablePreferences(
+            hud: changes.hud != previous.hud ? changes.hud : merged.hud,
+            modal: changes.modal != previous.modal ? changes.modal : merged.modal,
+            scanOnHover: changes.scanOnHover != previous.scanOnHover ? changes.scanOnHover : merged.scanOnHover,
+            scanOnLockInput: changes.scanOnLockInput != previous.scanOnLockInput ? changes.scanOnLockInput : merged.scanOnLockInput,
+            notchText: merged.notchText)
+    }
+
     static func reconcile(url: URL, local: PortablePreferences, previous: PortablePreferences?) throws -> PortablePreferences {
+        // Before coordination, which opens the file: a pipe there would never answer.
+        var info = stat()
+        if lstat(url.path, &info) == 0, info.st_mode & S_IFMT != S_IFREG { throw CocoaError(.fileReadCorruptFile) }
         var coordinationError: NSError?
         var outcome: Result<PortablePreferences, Error>?
         NSFileCoordinator().coordinate(writingItemAt: url, options: [], error: &coordinationError) { file in
             outcome = Result {
                 if FileManager.default.fileExists(atPath: file.path) {
-                    let values = try file.resourceValues(forKeys: [.ubiquitousItemHasUnresolvedConflictsKey, .ubiquitousItemDownloadingStatusKey])
+                    let values = try file.resourceValues(forKeys: [.ubiquitousItemHasUnresolvedConflictsKey, .ubiquitousItemDownloadingStatusKey,
+                                                                      .isRegularFileKey, .fileSizeKey])
                     if values.ubiquitousItemHasUnresolvedConflicts == true { throw CocoaError(.fileWriteFileExists) }
                     if let state = values.ubiquitousItemDownloadingStatus, state != .current {
                         try FileManager.default.startDownloadingUbiquitousItem(at: file)
                         throw CocoaError(.fileReadUnknown)
                     }
-                    let remote = try JSONDecoder().decode(PortablePreferences.self, from: Data(contentsOf: file))
-                    // Import on first use. Do not overwrite a concurrent edit from another Mac.
-                    if previous == nil || local == previous { return remote }
-                    if let previous, remote != previous {
-                        // Merge independent edits; remote wins only the same-field conflict.
-                        let merged = PortablePreferences(
-                            hud: remote.hud != previous.hud ? remote.hud : local.hud,
-                            modal: remote.modal != previous.modal ? remote.modal : local.modal,
-                            scanOnHover: remote.scanOnHover != previous.scanOnHover ? remote.scanOnHover : local.scanOnHover,
-                            scanOnLockInput: remote.scanOnLockInput != previous.scanOnLockInput ? remote.scanOnLockInput : local.scanOnLockInput)
-                        if merged != remote { try JSONEncoder().encode(merged).write(to: file, options: .atomic) }
-                        return merged
+                    // Checked before reading: the folder is shared, and a link or a huge file is not ours.
+                    guard values.isRegularFile == true, (values.fileSize ?? .max) <= 128 * 1024 else {
+                        throw CocoaError(.fileReadCorruptFile)
                     }
+                    let data = try Data(contentsOf: file)
+                    guard data.count <= 128 * 1024 else { throw CocoaError(.fileReadCorruptFile) }
+                    let original = try JSONDecoder().decode(PortablePreferences.self, from: data)
+                    guard HUDText.valid(original.notchText, keys: Set(HUDText.keys)) else {
+                        throw CocoaError(.fileReadCorruptFile)
+                    }
+                    var remote = original
+                    if remote.notchText == nil { remote.notchText = local.notchText }
+                    // First sync: the file wins, but labels only this Mac has are kept.
+                    if previous == nil, let own = local.notchText {
+                        remote.notchText = own.merging(remote.notchText ?? [:]) { $1 }
+                    }
+                    let merged = previous.map { merge(local: local, remote: remote, previous: $0) } ?? remote
+                    if merged != original { try JSONEncoder().encode(merged).write(to: file, options: .atomic) }
+                    return merged
                 }
                 try JSONEncoder().encode(local).write(to: file, options: .atomic)
                 return local

@@ -113,6 +113,7 @@ struct FaceSecurityOptions: View {
         } footer: {
             Text(L("face.sealed"))
         }
+
     }
 }
 
@@ -194,8 +195,10 @@ struct FaceData: Decodable {
     struct Scan: Decodable {
         let date, seconds: Double
         let kind, outcome: String
+        let diagnostic: String?
         let score: Double?
         let turn: Bool?
+        let shape: Bool?
     }
     let vectors, enrollments, images, bytes: Int
     let consistency: Double
@@ -368,8 +371,12 @@ struct FaceDataSection: View {
     }
     private static func detail(_ scan: FaceData.Scan) -> String {
         var parts = [when(scan.date), L("face.kind.\(scan.kind)")]
+        if let mode = scan.diagnostic, ["lock", "face", "token", "system", "keychain"].contains(mode) {
+            parts.append(L("diag." + mode))
+        }
         if let score = scan.score { parts.append(String(format: L("face.score"), score)) }
         if scan.turn == true { parts.append(L("face.scan.turned")) }
+        if scan.shape == true { parts.append(L("patterns.history")) }
         return parts.joined(separator: " · ")
     }
 

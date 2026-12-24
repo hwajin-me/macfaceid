@@ -1926,6 +1926,566 @@
       "ru": "Проверить распознавание",
       "zh-Hans": "测试识别"
     },
+    "prefs.prompts": {
+      "en": "Password Prompts",
+      "ko": "암호 요청"
+    },
+    "prefs.macs": {
+      "en": "Paired Mac",
+      "ko": "페어링한 Mac"
+    },
+    "prefs.components": {
+      "en": "System Components",
+      "ko": "시스템 구성요소"
+    },
+    "prefs.confirm": {
+      "en": "Confirmation & Timing",
+      "ko": "확인 및 대기 시간"
+    },
+    "prefs.preview": {
+      "en": "Preview & Test",
+      "ko": "미리보기 및 테스트"
+    },
+    "prefs.required": {
+      "en": "Require approval from the paired Mac",
+      "ko": "페어링한 Mac의 승인 필요"
+    },
+    "prefs.scope": {
+      "en": "After local verification, sudo, administrator, keychain and system password prompts, smart-card signatures and lock-screen unlocks also need approval on the other Mac.",
+      "ko": "sudo, 관리자, 키체인 및 시스템 암호 요청, 스마트카드 서명과 잠금 해제 시 로컬 인증을 마친 뒤 다른 Mac의 승인도 필요합니다."
+    },
+    "prefs.browse": {
+      "en": "Test Bonjour discovery",
+      "ko": "Bonjour 검색 테스트"
+    },
+    "prefs.found": {
+      "en": "Found on the local network",
+      "ko": "로컬 네트워크에서 발견됨"
+    },
+    "prefs.absent": {
+      "en": "Not found on the local network",
+      "ko": "로컬 네트워크에서 찾지 못함"
+    },
+    "prefs.browseHelp": {
+      "en": "This checks for the Mac’s Bonjour service. It does not send an approval request or verify identity.",
+      "ko": "Mac의 Bonjour 서비스만 확인합니다. 승인 요청을 보내거나 기기 신원을 검증하지 않습니다."
+    },
+    "prefs.enable": {
+      "en": "Turn on incoming requests below to find a Mac and start pairing.",
+      "ko": "아래에서 승인 요청 수신을 켜면 주변 Mac을 찾아 페어링할 수 있습니다."
+    },
+    "prefs.single": {
+      "en": "This account can pair with one approving Mac. To switch Macs, remove this pairing first.",
+      "ko": "이 계정은 승인용 Mac 한 대와 페어링할 수 있습니다. 기기를 바꾸려면 먼저 기존 페어링을 해제하세요."
+    },
+    "prefs.receive": {
+      "en": "Incoming requests on this Mac",
+      "ko": "이 Mac에서 요청 받기"
+    },
+    "prefs.remove": {
+      "en": "This removes the pairing and turns off required approval on this Mac only. Remove the pairing separately on the other Mac.",
+      "ko": "이 Mac에서만 페어링을 해제하고 필수 승인을 끕니다. 상대 Mac에서는 별도로 페어링을 해제해야 합니다."
+    },
+    "prefs.simulate": {
+      "en": "Test this profile",
+      "ko": "이 프로필 테스트"
+    },
+    "prefs.lastCheck": {
+      "en": "Last Bonjour test",
+      "ko": "마지막 Bonjour 테스트"
+    },
+    "prefs.noMac": {
+      "en": "Mac ID unavailable",
+      "ko": "Mac 기기 ID 없음"
+    },
+    "prefs.noWifi": {
+      "en": "No matching Wi-Fi",
+      "ko": "허용된 Wi-Fi 없음"
+    },
+    "prefs.noLocation": {
+      "en": "Location unavailable",
+      "ko": "위치 정보 없음"
+    },
+    "prefs.noPhone": {
+      "en": "No nearby iPhone",
+      "ko": "근처에 iPhone 없음"
+    },
+    "prefs.conditionsMet": {
+      "en": "Profile conditions met",
+      "ko": "프로필 조건 충족"
+    },
+    "prefs.presetUnavailable": {
+      "en": "Automatic switching paused. Save valid settings for the matching profile.",
+      "ko": "자동 전환이 중지됐습니다. 일치하는 프로필의 설정을 다시 저장하세요."
+    },
+    "prefs.noCandidates": {
+      "en": "No eligible automatic profiles",
+      "ko": "자동 선택 대상 프로필 없음"
+    },
+    "prefs.noMatch": {
+      "en": "No matching profile",
+      "ko": "일치하는 프로필 없음"
+    },
+    "prefs.ambiguous": {
+      "en": "Multiple matches · automatic selection paused",
+      "ko": "여러 프로필이 일치해 자동 선택 중지"
+    },
+    "prefs.match": {
+      "en": "Use sample readings",
+      "ko": "기본 예시로 테스트"
+    },
+    "prefs.simulateHelp": {
+      "en": "The example uses this Mac, the first configured network and valid location, and nearby saved phones. Other scenarios remove one reading. Automatic selection needs exactly one match. No settings or live readings change.",
+      "ko": "기본 예시에서는 이 Mac과 첫 번째 네트워크, 첫 유효 위치를 사용하고 등록한 휴대폰이 근처에 있다고 가정합니다. 다른 시나리오에서는 한 가지 정보를 제외합니다. 자동 선택은 한 프로필만 일치할 때 작동합니다. 실제 설정과 측정값은 바뀌지 않습니다."
+    },
+    "prefs.drive": {
+      "en": "Check iCloud Drive availability",
+      "ko": "iCloud Drive 사용 가능 여부 확인"
+    },
+    "prefs.driveHelp": {
+      "en": "Checks this Mac’s iCloud Drive status without reading or writing files.",
+      "ko": "파일을 읽거나 쓰지 않고 이 Mac의 iCloud Drive 상태만 확인합니다."
+    },
+    "prefs.alias": {
+      "en": "Local device name",
+      "ko": "이 Mac에 표시할 기기 이름"
+    },
+    "prefs.blocked": {
+      "en": "Recognition paused by access conditions",
+      "ko": "접근 조건에 따라 얼굴 인식 일시 중지"
+    },
+    "diag.camera": {
+      "en": "Camera access",
+      "ko": "카메라 접근"
+    },
+    "diag.password": {
+      "en": "Saved login password",
+      "ko": "저장된 로그인 암호"
+    },
+    "diag.peer": {
+      "en": "Paired Mac approval",
+      "ko": "페어링한 Mac 승인"
+    },
+    "diag.required": {
+      "en": "Required after face match",
+      "ko": "얼굴 일치 후 추가 승인 필요"
+    },
+    "diag.optional": {
+      "en": "Not required",
+      "ko": "필요 없음"
+    },
+    "diag.pending": {
+      "en": "Finish the open macOS authorization request first.",
+      "ko": "열려 있는 macOS 인증 요청을 먼저 완료하세요."
+    },
+    "diag.waiting": {
+      "en": "Waiting for macOS approval…",
+      "ko": "macOS 인증 대기 중…"
+    },
+    "diag.querying": {
+      "en": "Checking the engine…",
+      "ko": "엔진 확인 중…"
+    },
+    "diag.scanning": {
+      "en": "Waiting for the scan result…",
+      "ko": "스캔 결과 대기 중…"
+    },
+    "diag.cancelled": {
+      "en": "Test cancelled",
+      "ko": "테스트 취소됨"
+    },
+    "diag.rightGranted": {
+      "en": "macOS granted the right. Method not reported.",
+      "ko": "macOS 승인 완료 · 인증 수단은 확인할 수 없음"
+    },
+    "diag.fix.camera": {
+      "en": "Allow camera access in Privacy & Security",
+      "ko": "개인정보 보호 및 보안에서 카메라 허용"
+    },
+    "diag.fix.password": {
+      "en": "Set a login password for autofill",
+      "ko": "자동 입력용 로그인 암호 설정 필요"
+    },
+    "diag.fix.face": {
+      "en": "Register a face under Face",
+      "ko": "얼굴 메뉴에서 등록 필요"
+    },
+    "diag.fix.access": {
+      "en": "Allow Accessibility in Privacy & Security",
+      "ko": "개인정보 보호 및 보안에서 손쉬운 사용 허용"
+    },
+    "diag.fix.install": {
+      "en": "Install using the signed package",
+      "ko": "서명된 패키지로 설치 필요"
+    },
+    "diag.title": {
+      "en": "Diagnostics",
+      "ko": "진단"
+    },
+    "diag.test": {
+      "en": "Test",
+      "ko": "테스트"
+    },
+    "diag.authorize": {
+      "en": "Test authorization",
+      "ko": "인증 테스트"
+    },
+    "diag.engine": {
+      "en": "Engine connection",
+      "ko": "엔진 연결"
+    },
+    "diag.face": {
+      "en": "Face recognition",
+      "ko": "얼굴 인식"
+    },
+    "diag.touch": {
+      "en": "Touch ID",
+      "ko": "Touch ID"
+    },
+    "diag.lock": {
+      "en": "Lock screen scan",
+      "ko": "잠금 화면 스캔"
+    },
+    "diag.sudo": {
+      "en": "sudo · PAM order",
+      "ko": "sudo · PAM 순서"
+    },
+    "diag.admin": {
+      "en": "Administrator approval",
+      "ko": "관리자 승인"
+    },
+    "diag.keychain": {
+      "en": "Keychain scan",
+      "ko": "키체인 스캔"
+    },
+    "diag.system": {
+      "en": "System password scan",
+      "ko": "시스템 암호 스캔"
+    },
+    "diag.token": {
+      "en": "Smart card · PIN scan",
+      "ko": "스마트카드 · PIN 스캔"
+    },
+    "diag.privacy": {
+      "en": "Privacy & Security",
+      "ko": "개인정보 보호 및 보안"
+    },
+    "diag.engine.steps": {
+      "en": "Check the signed engine → wait for its reply",
+      "ko": "엔진 서명 확인 → 응답 확인"
+    },
+    "diag.face.steps": {
+      "en": "Camera → face match with test settings",
+      "ko": "카메라 → 테스트 설정으로 얼굴 비교"
+    },
+    "diag.touch.steps": {
+      "en": "Verify Touch ID using macOS",
+      "ko": "macOS에서 Touch ID 확인"
+    },
+    "diag.lid": {
+      "en": "Open lid",
+      "ko": "덮개 열기"
+    },
+    "diag.hover": {
+      "en": "Hover",
+      "ko": "포인터 올리기"
+    },
+    "diag.input": {
+      "en": "Input",
+      "ko": "키 입력"
+    },
+    "diag.manual": {
+      "en": "Manual trigger",
+      "ko": "수동 실행"
+    },
+    "diag.lock.steps": {
+      "en": "Face scan → unlock if permitted",
+      "ko": "얼굴 인식 → 허용된 경우 잠금 해제"
+    },
+    "diag.disabled": {
+      "en": "Feature off or unavailable. A scan test only checks recognition.",
+      "ko": "기능이 꺼져 있거나 사용할 수 없습니다. 스캔 테스트는 얼굴 인식만 확인합니다."
+    },
+    "diag.sudo.together": {
+      "en": "Face + password prompt → Touch ID if needed",
+      "ko": "얼굴 인식과 암호 입력 동시 시작 → 필요 시 Touch ID"
+    },
+    "diag.sudo.face-first": {
+      "en": "Face → Touch ID or password",
+      "ko": "얼굴 → Touch ID 또는 암호"
+    },
+    "diag.sudo.touchid-first": {
+      "en": "Touch ID → face + password prompt",
+      "ko": "Touch ID → 얼굴 인식과 암호 입력"
+    },
+    "diag.sudo.off": {
+      "en": "macOS PAM rules only",
+      "ko": "macOS PAM 규칙만 사용"
+    },
+    "diag.admin.together": {
+      "en": "Face + Touch ID or password → macOS checks the result",
+      "ko": "얼굴과 Touch ID 또는 암호 동시 사용 → macOS 검증"
+    },
+    "diag.admin.face-first": {
+      "en": "Face → macOS prompt if needed",
+      "ko": "얼굴 먼저 → 필요 시 macOS 인증 창"
+    },
+    "diag.admin.off": {
+      "en": "macOS authentication only",
+      "ko": "macOS 인증만 사용"
+    },
+    "diag.native": {
+      "en": "macOS chooses the available authentication methods.",
+      "ko": "macOS가 사용할 인증 수단을 결정합니다."
+    },
+    "diag.keychain.steps": {
+      "en": "Prompt → face → keychain password → user approval where required",
+      "ko": "인증 창 → 얼굴 → 키체인 암호 → 필요 시 직접 승인"
+    },
+    "diag.system.steps": {
+      "en": "Focused password field → face → password entry",
+      "ko": "암호 필드 선택 → 얼굴 → 암호 입력"
+    },
+    "diag.token.steps": {
+      "en": "Empty Mugshot PIN → fresh face check → token signature",
+      "ko": "빈 Mugshot PIN 제출 → 얼굴 재확인 → 토큰 서명"
+    },
+    "diag.privacy.steps": {
+      "en": "Face + Touch ID → identified Mugshot PIN → fresh face check → macOS decision",
+      "ko": "얼굴과 Touch ID 동시 시작 → Mugshot PIN 확인 → 얼굴 재확인 → macOS 최종 판정"
+    },
+    "diag.privacy.manual": {
+      "en": "Face + Touch ID → confirm the Mugshot PIN manually → macOS decision",
+      "ko": "얼굴과 Touch ID 동시 시작 → Mugshot PIN 직접 확인 → macOS 최종 판정"
+    },
+    "diag.conditions": {
+      "en": "Recognition conditions",
+      "ko": "인식 조건"
+    },
+    "diag.ready": {
+      "en": "Ready",
+      "ko": "준비됨"
+    },
+    "diag.blocked": {
+      "en": "Check required",
+      "ko": "확인 필요"
+    },
+    "diag.enrollment": {
+      "en": "Face enrollment",
+      "ko": "얼굴 등록"
+    },
+    "diag.access": {
+      "en": "Accessibility",
+      "ko": "손쉬운 사용"
+    },
+    "diag.sudoTouch": {
+      "en": "Touch ID for sudo",
+      "ko": "sudo에서 Touch ID 사용"
+    },
+    "diag.sudoTouch.desc": {
+      "en": "macOS has no Touch ID rule for sudo. Install adds Apple’s pam_tid.so to /etc/pam.d/sudo_local for every user of this Mac, and it stays if you remove Mugshot.",
+      "ko": "macOS의 sudo에 Touch ID 규칙이 없습니다. 설치하면 이 Mac의 모든 사용자를 위해 Apple의 pam_tid.so를 /etc/pam.d/sudo_local에 추가하며, Mugshot을 제거해도 유지됩니다."
+    },
+    "diag.sudoTouch.install": {
+      "en": "Install…",
+      "ko": "설치…"
+    },
+    "diag.sudoTouch.none": {
+      "en": "No Touch ID sensor",
+      "ko": "Touch ID 센서 없음"
+    },
+    "feature.all": {
+      "en": "All features",
+      "ko": "모든 기능"
+    },
+    "feature.all.desc": {
+      "en": "Check changes nothing and does not use the camera. Reinstall renews the helper and the parts installed now, after an administrator confirms.",
+      "ko": "점검은 아무것도 바꾸지 않고 카메라도 켜지 않습니다. 재설치는 관리자 확인 후 도우미와 현재 설치된 구성 요소를 새로 설치합니다."
+    },
+    "feature.checkAll": {
+      "en": "Check All",
+      "ko": "모두 점검"
+    },
+    "feature.reinstallAll": {
+      "en": "Reinstall All…",
+      "ko": "모두 재설치…"
+    },
+    "feature.reinstall": {
+      "en": "Reinstall…",
+      "ko": "재설치…"
+    },
+    "feature.restart": {
+      "en": "Restart",
+      "ko": "다시 시작"
+    },
+    "feature.open": {
+      "en": "Open Settings",
+      "ko": "설정 열기"
+    },
+    "feature.seal.again": {
+      "en": "Confirm Again…",
+      "ko": "다시 확인…"
+    },
+    "feature.checked": {
+      "en": "Last checked",
+      "ko": "마지막 점검"
+    },
+    "feature.summary.ok": {
+      "en": "Everything that is turned on works",
+      "ko": "켜져 있는 기능이 모두 정상입니다"
+    },
+    "feature.summary.problems": {
+      "en": "Needs attention: %d",
+      "ko": "확인이 필요한 항목: %d개"
+    },
+    "feature.group.recognition": {
+      "en": "Recognition",
+      "ko": "인식"
+    },
+    "feature.group.signIn": {
+      "en": "Sign-in",
+      "ko": "인증"
+    },
+    "feature.group.system": {
+      "en": "System",
+      "ko": "시스템"
+    },
+    "feature.engine": {
+      "en": "Recognition engine",
+      "ko": "인식 엔진"
+    },
+    "feature.models": {
+      "en": "Recognition models",
+      "ko": "인식 모델"
+    },
+    "feature.standby": {
+      "en": "Camera standby",
+      "ko": "카메라 대기"
+    },
+    "feature.notch": {
+      "en": "Notch display",
+      "ko": "노치 표시"
+    },
+    "feature.lock": {
+      "en": "Mac unlock",
+      "ko": "Mac 잠금 해제"
+    },
+    "feature.helper": {
+      "en": "Privileged helper",
+      "ko": "권한 도우미"
+    },
+    "feature.seal": {
+      "en": "Confirmed security settings",
+      "ko": "확인된 보안 설정"
+    },
+    "feature.peers": {
+      "en": "Paired Mac",
+      "ko": "페어링된 Mac"
+    },
+    "feature.cloud": {
+      "en": "iCloud sync",
+      "ko": "iCloud 동기화"
+    },
+    "feature.login": {
+      "en": "Open at login",
+      "ko": "로그인 시 실행"
+    },
+    "feature.off.part": {
+      "en": "Not installed or turned off",
+      "ko": "설치되지 않았거나 꺼짐"
+    },
+    "feature.unavailable": {
+      "en": "Not available on this Mac",
+      "ko": "이 Mac에서 사용할 수 없음"
+    },
+    "feature.outdated": {
+      "en": "Installed, but from another version. Reinstall it",
+      "ko": "다른 버전이 설치됨. 재설치 필요"
+    },
+    "feature.file.missing": {
+      "en": "A file is missing. Reinstall it",
+      "ko": "파일이 없음. 재설치 필요"
+    },
+    "feature.engine.silent": {
+      "en": "The engine does not answer",
+      "ko": "엔진이 응답하지 않음"
+    },
+    "feature.models.failed": {
+      "en": "The self-test failed. Reinstall Mugshot",
+      "ko": "자체 테스트 실패. Mugshot 재설치 필요"
+    },
+    "feature.camera.none": {
+      "en": "No camera found",
+      "ko": "카메라를 찾을 수 없음"
+    },
+    "feature.helper.silent": {
+      "en": "Registered, but not answering or from another version. Reinstall it",
+      "ko": "등록됐지만 응답하지 않거나 다른 버전임. 재설치 필요"
+    },
+    "feature.helper.approve": {
+      "en": "macOS opened Login Items. Turn on Mugshot there, then try again",
+      "ko": "macOS가 로그인 항목을 열었습니다. Mugshot을 켠 뒤 다시 시도하세요"
+    },
+    "feature.seal.missing": {
+      "en": "An administrator has to confirm the face and settings",
+      "ko": "관리자가 얼굴과 설정을 확인해야 함"
+    },
+    "feature.seal.outdated": {
+      "en": "Works with the settings confirmed before. Confirm the new ones",
+      "ko": "이전에 확인한 설정으로 작동 중. 새 설정 확인 필요"
+    },
+    "diag.install": {
+      "en": "Protected installation",
+      "ko": "설치 파일 보호"
+    },
+    "diag.refresh": {
+      "en": "Refresh and clear results",
+      "ko": "새로고침 및 결과 지우기"
+    },
+    "diag.checks": {
+      "en": "Prerequisites",
+      "ko": "사전 조건"
+    },
+    "diag.sequence": {
+      "en": "Configured order · + means simultaneous",
+      "ko": "설정된 인증 순서 · + 기호는 동시 실행"
+    },
+    "diag.scope": {
+      "en": "Authorization tests request real macOS rights and release them immediately. They do not change settings. Scans never unlock the Mac, fill a field or sign data. Failed protected scans count toward the pause limit. The sudo test checks PAM and the engine mode without running sudo.",
+      "ko": "인증 테스트는 실제 macOS 권한을 요청한 뒤 즉시 반환하며 설정을 바꾸지 않습니다. 스캔 테스트는 잠금 해제, 암호 입력, 서명을 수행하지 않습니다. 보호된 스캔의 실패는 인식 일시 중지 횟수에 포함됩니다. sudo 테스트는 명령을 실행하지 않고 PAM과 엔진 설정을 대조합니다."
+    },
+    "diag.modeOK": {
+      "en": "PAM installed and engine order matches",
+      "ko": "PAM 설치 및 엔진 순서 일치"
+    },
+    "diag.modeFail": {
+      "en": "Check PAM installation and engine order",
+      "ko": "PAM 설치 및 엔진 순서 확인 필요"
+    },
+    "diag.connected": {
+      "en": "Engine responded",
+      "ko": "엔진 응답 확인"
+    },
+    "diag.matched": {
+      "en": "Face matched · scan only",
+      "ko": "얼굴 일치 · 스캔만 완료"
+    },
+    "diag.disconnected": {
+      "en": "Engine unavailable or timed out",
+      "ko": "엔진 연결 실패 또는 시간 초과"
+    },
+    "diag.failed": {
+      "en": "Check failed or cancelled",
+      "ko": "확인 실패 또는 취소"
+    },
+    "diag.authorized": {
+      "en": "macOS approved",
+      "ko": "macOS 인증 성공"
+    },
+    "diag.denied": {
+      "en": "macOS declined or cancelled",
+      "ko": "macOS 인증 거절 또는 취소"
+    },
     "settings.general": {
       "en": "General",
       "ko": "일반",
@@ -3062,6 +3622,45 @@
       "en": "Animation speed",
       "ko": "애니메이션 속도"
     },
+    "notch.haptics": {
+      "de": "Haptisches Feedback an der Notch",
+      "en": "Haptic feedback on the notch",
+      "es": "Respuesta háptica en el notch",
+      "fr": "Retour haptique sur l’encoche",
+      "it": "Feedback aptico sul notch",
+      "ja": "ノッチの触覚フィードバック",
+      "ko": "노치 햅틱 반응",
+      "nl": "Haptische feedback op de notch",
+      "pt-BR": "Resposta tátil no notch",
+      "ru": "Тактильный отклик на вырезе",
+      "zh-Hans": "刘海触感反馈"
+    },
+    "notch.haptics.help": {
+      "de": "Ein kurzer Impuls auf dem Trackpad, wenn der Zeiger die Notch erreicht. Erfordert ein Force Touch-Trackpad.",
+      "en": "A light tap on the trackpad when the pointer moves over the notch. Requires a Force Touch trackpad.",
+      "es": "Un toque suave en el trackpad cuando el puntero pasa por el notch. Requiere un trackpad Force Touch.",
+      "fr": "Une légère impulsion sur le trackpad quand le pointeur passe sur l’encoche. Nécessite un trackpad Force Touch.",
+      "it": "Un leggero tocco sul trackpad quando il puntatore passa sul notch. Richiede un trackpad Force Touch.",
+      "ja": "ポインタがノッチに重なると、トラックパッドが軽く反応します。感圧タッチトラックパッドが必要です。",
+      "ko": "포인터를 노치 위로 옮기면 트랙패드가 가볍게 반응합니다. Force Touch 트랙패드가 필요합니다.",
+      "nl": "Een lichte tik op het trackpad wanneer de aanwijzer over de notch beweegt. Vereist een Force Touch-trackpad.",
+      "pt-BR": "Um toque leve no trackpad quando o ponteiro passa pelo notch. Requer um trackpad Force Touch.",
+      "ru": "Лёгкий отклик трекпада, когда указатель попадает на вырез. Требуется трекпад Force Touch.",
+      "zh-Hans": "指针移到刘海上时，触控板会轻轻振动。需要力度触控板。"
+    },
+    "notch.haptics.none": {
+      "de": "Derzeit ist kein Display mit Notch aktiv, daher gibt es auf dem Schreibtisch kein Feedback.",
+      "en": "No display with a notch is active right now, so there is no feedback on the desktop.",
+      "es": "Ahora no hay ninguna pantalla con notch activa, así que no hay respuesta en el escritorio.",
+      "fr": "Aucun écran avec encoche n’est actif : il n’y a donc pas de retour sur le bureau.",
+      "it": "Al momento non è attivo alcun monitor con notch, quindi non c’è feedback sulla scrivania.",
+      "ja": "現在、ノッチのあるディスプレイが使われていないため、デスクトップでは反応しません。",
+      "ko": "지금은 노치가 있는 디스플레이가 켜져 있지 않아 데스크탑에서는 반응하지 않습니다.",
+      "nl": "Er is nu geen beeldscherm met notch actief, dus er is geen feedback op het bureaublad.",
+      "pt-BR": "Nenhuma tela com notch está ativa agora, então não há resposta na mesa.",
+      "ru": "Сейчас нет активного дисплея с вырезом, поэтому на рабочем столе отклика не будет.",
+      "zh-Hans": "当前没有使用带刘海的显示器，因此桌面上不会有反馈。"
+    },
     "notch.messages": {
       "en": "Custom labels and messages",
       "ko": "상황별 제목 및 안내 문구"
@@ -3073,6 +3672,86 @@
     "notch.field.message": {
       "en": "Message",
       "ko": "안내 문구"
+    },
+    "notch.override": {
+      "en": "A request-specific override is active. Edit it under Request.",
+      "ko": "요청별 문구가 우선 적용됩니다. 인증 요청 탭에서 수정하세요."
+    },
+    "notch.scope": {
+      "en": "Customize",
+      "ko": "편집 대상"
+    },
+    "notch.state": {
+      "en": "Status",
+      "ko": "상태"
+    },
+    "notch.source": {
+      "en": "Request",
+      "ko": "인증 요청"
+    },
+    "notch.source.generic": {
+      "en": "Face ID",
+      "ko": "Face ID"
+    },
+    "notch.source.app": {
+      "en": "App name & action",
+      "ko": "앱 이름 및 작업"
+    },
+    "notch.source.keychain": {
+      "en": "Keychain",
+      "ko": "키체인"
+    },
+    "notch.source.system": {
+      "en": "System password",
+      "ko": "시스템 암호"
+    },
+    "notch.source.admin": {
+      "en": "Administrator",
+      "ko": "관리자"
+    },
+    "notch.source.sudo": {
+      "en": "sudo",
+      "ko": "sudo"
+    },
+    "notch.source.token": {
+      "en": "Mugshot Face ID",
+      "ko": "Mugshot Face ID"
+    },
+    "notch.state.waiting": {
+      "en": "Matched · waiting for other Mac",
+      "ko": "인식됨 · 다른 Mac 확인 대기"
+    },
+    "notch.state.mismatch": {
+      "en": "Failed · no match",
+      "ko": "실패 · 얼굴 불일치"
+    },
+    "notch.state.attention": {
+      "en": "Failed · gaze",
+      "ko": "실패 · 시선"
+    },
+    "notch.state.dark": {
+      "en": "Failed · lighting",
+      "ko": "실패 · 조명"
+    },
+    "notch.state.unlock": {
+      "en": "Lock screen · standby",
+      "ko": "잠금 화면 · 대기"
+    },
+    "notch.original": {
+      "en": "Default",
+      "ko": "기본값"
+    },
+    "notch.standbyHelp": {
+      "en": "The standby button shows the title. VoiceOver reads the message as help during scanning.",
+      "ko": "대기 버튼에는 제목이 표시되고 스캔 중 VoiceOver가 안내 문구를 도움말로 읽습니다."
+    },
+    "notch.priority": {
+      "en": "Request overrides apply to scanning and supply the title for hints. A specific hint or failure overrides the general text. The original request stays visible.",
+      "ko": "요청별 문구는 스캔에 적용되며 안내 상태에도 제목이 사용됩니다. 세부 안내·실패 문구가 우선합니다. 원래 요청은 계속 표시됩니다."
+    },
+    "notch.syncHelp": {
+      "en": "Custom text is saved in plain text in iCloud Drive when enabled. Actual requests stay on this Mac.",
+      "ko": "동기화를 켜면 입력한 문구가 iCloud Drive에 평문으로 저장됩니다. 실제 요청 내역은 동기화하지 않습니다."
     },
     "notch.defaultText": {
       "en": "Use default text",
@@ -3284,6 +3963,97 @@
       "pt-BR": "Ajustes de câmera do sistema…",
       "ru": "Системные настройки камеры…",
       "zh-Hans": "系统相机设置…"
+    },
+    "fill.notch": {
+      "en": "Notch",
+      "ko": "노치",
+      "ja": "ノッチ",
+      "fr": "Encoche",
+      "de": "Notch",
+      "es": "Muesca",
+      "it": "Notch",
+      "nl": "Inkeping",
+      "pt-BR": "Entalhe",
+      "ru": "Вырез",
+      "zh-Hans": "刘海"
+    },
+    "fill.curtain": {
+      "en": "Curtain",
+      "ko": "커튼",
+      "ja": "カーテン",
+      "fr": "Rideau",
+      "de": "Vorhang",
+      "es": "Cortina",
+      "it": "Tenda",
+      "nl": "Gordijn",
+      "pt-BR": "Cortina",
+      "ru": "Шторка",
+      "zh-Hans": "帘幕"
+    },
+    "fill.fade": {
+      "en": "Fade",
+      "ko": "페이드",
+      "ja": "フェード",
+      "fr": "Fondu",
+      "de": "Blende",
+      "es": "Fundido",
+      "it": "Dissolvi",
+      "nl": "Vervagen",
+      "pt-BR": "Suave",
+      "ru": "Плавно",
+      "zh-Hans": "淡入"
+    },
+    "fill.accessibility": {
+      "en": "Accessibility settings use a gentle fade.",
+      "ko": "접근성 또는 동작 줄이기 설정에 따라 페이드가 적용됩니다.",
+      "ja": "動きを抑えるためフェードします。",
+      "fr": "Fondu adapté à l’accessibilité.",
+      "de": "Sanftes Einblenden ist aktiv.",
+      "es": "Fundido suave activado.",
+      "it": "Dissolvenza attiva.",
+      "nl": "Zacht vervagen is actief.",
+      "pt-BR": "Transição suave ativa.",
+      "ru": "Включено плавное появление.",
+      "zh-Hans": "已启用柔和淡入。"
+    },
+    "fill.displays": {
+      "en": "Starts on the primary display. If no face appears, tries other active displays, then the configured backup camera. Speed affects only the opening and closing animation.",
+      "ko": "기본 화면에서 시작해 얼굴이 보이지 않으면 다른 활성 화면을 차례로 시도한 뒤 지정한 보조 카메라로 전환합니다. 속도는 펼침과 복귀에만 적용됩니다.",
+      "ja": "メイン画面から順に試し、次に予備カメラを使用します。速度は開閉のみに適用されます。",
+      "fr": "Écran principal, autres écrans, puis caméra de secours. Vitesse d’ouverture et de fermeture uniquement.",
+      "de": "Hauptbildschirm, weitere Displays, dann Ersatzkamera. Tempo nur beim Öffnen und Schließen.",
+      "es": "Pantalla principal, otras pantallas y cámara de reserva. Solo cambia la velocidad de apertura y cierre.",
+      "it": "Prima lo schermo principale, poi gli altri e la videocamera di riserva. Velocità solo in apertura e chiusura.",
+      "nl": "Eerst het hoofdscherm, dan andere schermen en de reservecamera. Snelheid geldt voor openen en sluiten.",
+      "pt-BR": "Tela principal, outras telas e câmera reserva. Velocidade só de abertura e fechamento.",
+      "ru": "Сначала основной экран, затем остальные и резервная камера. Скорость только для открытия и закрытия.",
+      "zh-Hans": "先尝试主屏幕，再尝试其他屏幕，最后使用备用摄像头。速度仅影响展开与收起。"
+    },
+    "set.behavior.fill": {
+      "en": "Low-light screen illumination",
+      "ko": "저조도 화면 조명",
+      "ja": "暗所での画面照明",
+      "fr": "Éclairage en faible lumière",
+      "de": "Bildschirmlicht im Dunkeln",
+      "es": "Luz de pantalla en la oscuridad",
+      "it": "Luce dello schermo al buio",
+      "nl": "Schermlicht in het donker",
+      "pt-BR": "Luz da tela no escuro",
+      "ru": "Подсветка в темноте",
+      "zh-Hans": "暗光屏幕补光"
+    },
+    "set.behavior.fill.help": {
+      "en": "In darkness, the screen cycles through colors for up to 4 seconds to check reflected light. If unclear, turn your head when prompted.",
+      "ko": "어두워서 얼굴이 보이지 않으면 최대 4초간 화면 전체의 색을 바꿔 얼굴의 반사색을 확인합니다. 반응이 불분명하면 고개를 돌려야 합니다.",
+      "ja": "暗くて顔を検出できない場合、認証中に最大4秒間画面全体を照らします。",
+      "fr": "Si aucun visage n’est détecté dans le noir, éclairer tout l’écran pendant 4 s maximum.",
+      "de": "Bei fehlender Gesichtserkennung im Dunkeln den Bildschirm bis zu 4 Sekunden aufhellen.",
+      "es": "Si no se detecta un rostro a oscuras, iluminar la pantalla hasta 4 segundos.",
+      "it": "Se al buio non viene rilevato un volto, illuminare lo schermo per massimo 4 secondi.",
+      "nl": "Verlicht het scherm tot 4 seconden als er in het donker geen gezicht wordt gedetecteerd.",
+      "pt-BR": "Se nenhum rosto for detectado no escuro, iluminar a tela por até 4 segundos.",
+      "ru": "Если в темноте лицо не обнаружено, подсветить весь экран на срок до 4 секунд.",
+      "zh-Hans": "若在暗处未检测到人脸，柔和照亮整个屏幕，最长 4 秒。"
     },
     "set.behavior.hud": {
       "en": "Animated notch capsule",
@@ -6484,6 +7254,210 @@
     "face.quick.desc": {
       "en": "For face verification and Mac unlock, a recent strong match can be followed by three new strong frames. Full checks still apply when required.",
       "ko": "얼굴 확인과 Mac 잠금 해제에서 강한 일치 직후 새 프레임 최소 세 장을 확인합니다. 추가 검사가 필요한 경우 일반 인증을 진행합니다."
+    },
+    "patterns.methods": {
+      "en": "Trackpad patterns",
+      "ko": "트랙패드 패턴"
+    },
+    "patterns.history": {
+      "en": "Pattern",
+      "ko": "패턴"
+    },
+    "patterns.footer": {
+      "en": "Either one can be used instead of your face for sudo, administrator and system password dialogs, on any connected trackpad. A pattern can be watched and copied, so it is weaker than your face or password. Any app on this Mac can also read the saved patterns. They never open a keychain, answer a Touch ID request or sign with the smart card, and repeated wrong ones pause them. An administrator confirms changes.",
+      "ko": "둘 중 하나만 맞아도 sudo, 관리자 및 시스템 암호 대화상자에서 얼굴 인식 대신 사용할 수 있으며, 연결된 아무 트랙패드에서나 됩니다. 패턴은 남이 보고 따라 할 수 있어 얼굴이나 암호보다 약합니다. 이 Mac의 앱은 저장된 패턴을 읽을 수도 있습니다. 키체인 열기, Touch ID 요청, 스마트 카드 서명에는 쓰이지 않으며, 여러 번 틀리면 잠시 중지됩니다. 변경하려면 관리자 확인이 필요합니다."
+    },
+    "patterns.use": {
+      "en": "Use",
+      "ko": "사용"
+    },
+    "patterns.unlock.title": {
+      "en": "Unlock this Mac with patterns",
+      "ko": "패턴으로 이 Mac 잠금 해제"
+    },
+    "patterns.unlock.desc": {
+      "en": "While Mugshot scans on the lock screen, a pattern also unlocks. Needs Mac unlock to be set up.",
+      "ko": "잠금 화면에서 Mugshot이 얼굴을 찾는 동안 패턴으로도 잠금을 해제합니다. Mac 잠금 해제가 설정되어 있어야 합니다."
+    },
+    "patterns.unlock.warning": {
+      "en": "Anyone who has seen your pattern can open this Mac.",
+      "ko": "패턴을 본 사람은 누구나 이 Mac을 열 수 있습니다."
+    },
+    "patterns.visible.title": {
+      "en": "Show fingers and path",
+      "ko": "손가락과 선 표시"
+    },
+    "patterns.visible.desc": {
+      "en": "Shows what you do below the notch while authenticating. Turn off when others can see your screen; progress is still shown.",
+      "ko": "인증하는 동안 노치 아래에 손가락과 선을 보여 줍니다. 다른 사람이 화면을 볼 수 있다면 끄세요. 진행 상태는 계속 표시됩니다."
+    },
+    "path.title": {
+      "en": "Authenticate with a drawn pattern",
+      "ko": "그린 패턴으로 인증"
+    },
+    "path.desc": {
+      "en": "Rest one finger on a point, then join at least five of nine points without lifting, as on a phone.",
+      "ko": "휴대폰처럼 한 손가락을 점에 잠시 댄 뒤, 떼지 않고 점 9개 중 5개 이상을 잇습니다."
+    },
+    "path.sheet.enroll": {
+      "en": "Set your drawn pattern",
+      "ko": "그리기 패턴 등록"
+    },
+    "path.sheet.test": {
+      "en": "Test your drawn pattern",
+      "ko": "그리기 패턴 테스트"
+    },
+    "path.sheet.desc": {
+      "en": "The picture is your whole trackpad. Rest one finger on a point until the outline fills, draw through at least five points, then lift.",
+      "ko": "그림은 트랙패드 전체입니다. 테두리가 찰 때까지 한 손가락을 점에 댔다가 점을 5개 이상 지나도록 그리고 떼세요."
+    },
+    "path.state.start": {
+      "en": "Rest one finger on a point",
+      "ko": "한 손가락을 점에 대세요"
+    },
+    "path.state.again": {
+      "en": "Draw it again to confirm",
+      "ko": "확인을 위해 한 번 더 그리세요"
+    },
+    "path.state.short": {
+      "en": "Too short. Join at least five points.",
+      "ko": "너무 짧습니다. 점을 5개 이상 이으세요."
+    },
+    "path.state.different": {
+      "en": "Not the same. Draw the first pattern again.",
+      "ko": "다릅니다. 처음 그린 패턴을 다시 그리세요."
+    },
+    "path.state.ready": {
+      "en": "Pattern ready to save",
+      "ko": "패턴을 저장할 수 있습니다"
+    },
+    "path.state.match": {
+      "en": "Pattern matched",
+      "ko": "패턴이 일치합니다"
+    },
+    "path.state.mismatch": {
+      "en": "Pattern did not match",
+      "ko": "패턴이 일치하지 않습니다"
+    },
+    "shape.title": {
+      "en": "Authenticate with finger positions",
+      "ko": "손가락 위치로 인증"
+    },
+    "shape.desc": {
+      "en": "Hold four or five fingers in your own shape, such as a spider. It works anywhere on the trackpad.",
+      "ko": "거미 모양처럼 정해 둔 모양으로 손가락 4~5개를 올립니다. 트랙패드 어느 위치에서나 됩니다."
+    },
+    "shape.needsSetup": {
+      "en": "Enroll your face and set up sudo, administrator dialogs or Mac unlock first.",
+      "ko": "먼저 얼굴을 등록하고 sudo, 관리자 대화상자 또는 Mac 잠금 해제를 설정하세요."
+    },
+    "shape.setup": {
+      "en": "Set Up…",
+      "ko": "설정…"
+    },
+    "shape.change": {
+      "en": "Change…",
+      "ko": "변경…"
+    },
+    "shape.test": {
+      "en": "Test…",
+      "ko": "테스트…"
+    },
+    "shape.remove": {
+      "en": "Remove",
+      "ko": "제거"
+    },
+    "shape.changed": {
+      "en": "Changed",
+      "ko": "변경됨"
+    },
+    "shape.save": {
+      "en": "Save",
+      "ko": "저장"
+    },
+    "shape.done": {
+      "en": "Done",
+      "ko": "완료"
+    },
+    "shape.restart": {
+      "en": "Start Over",
+      "ko": "처음부터"
+    },
+    "shape.sheet.enroll": {
+      "en": "Set your finger shape",
+      "ko": "손가락 모양 등록"
+    },
+    "shape.sheet.test": {
+      "en": "Test your finger shape",
+      "ko": "손가락 모양 테스트"
+    },
+    "shape.sheet.enroll.desc": {
+      "en": "Place four or five fingers in an unusual shape and hold still. Lift them all, then repeat until all three are recorded.",
+      "ko": "손가락 4~5개를 평소와 다른 모양으로 올리고 가만히 유지하세요. 모두 뗀 뒤 같은 모양을 반복해 세 번 기록합니다."
+    },
+    "shape.sheet.test.desc": {
+      "en": "Hold your shape still for a moment. Nothing is unlocked.",
+      "ko": "등록한 모양을 잠시 유지하세요. 실제 인증은 수행하지 않습니다."
+    },
+    "shape.state.place": {
+      "en": "Place your fingers and hold still",
+      "ko": "손가락을 올리고 가만히 유지하세요"
+    },
+    "shape.state.again": {
+      "en": "Recorded. Lift all fingers and repeat",
+      "ko": "기록했습니다. 모두 뗀 뒤 다시 올리세요"
+    },
+    "shape.state.ready": {
+      "en": "Shape recorded. Save to use it",
+      "ko": "모양을 기록했습니다. 저장하면 사용할 수 있습니다"
+    },
+    "shape.state.different": {
+      "en": "That shape differs. Lift all fingers and try again",
+      "ko": "모양이 다릅니다. 모두 뗀 뒤 다시 시도하세요"
+    },
+    "shape.state.plain": {
+      "en": "That looks like a resting hand. Spread your fingers into a more distinct shape",
+      "ko": "평소 손을 올린 모양과 비슷합니다. 더 독특한 모양으로 벌려 보세요"
+    },
+    "shape.state.lift": {
+      "en": "Lift all fingers first",
+      "ko": "먼저 손가락을 모두 떼세요"
+    },
+    "shape.state.count": {
+      "en": "Use four or five fingers",
+      "ko": "손가락 4~5개를 사용하세요"
+    },
+    "shape.state.hold": {
+      "en": "Hold still\u2026",
+      "ko": "그대로 유지하세요…"
+    },
+    "shape.state.paused": {
+      "en": "Too many wrong tries. Try again in a few minutes",
+      "ko": "여러 번 틀렸습니다. 몇 분 뒤 다시 시도하세요"
+    },
+    "shape.progress": {
+      "en": "Recorded %d of %d",
+      "ko": "%2$d회 중 %1$d회 기록됨"
+    },
+    "shape.faceOnly": {
+      "en": "The head turn and eye checks you chose apply to your face only. A pattern is accepted without them.",
+      "ko": "선택한 고개 돌리기와 눈 확인은 얼굴 인식에만 적용됩니다. 패턴은 이 확인 없이 승인됩니다."
+    },
+    "shape.state.close": {
+      "en": "Fingers are too close together. Spread them out",
+      "ko": "손가락이 너무 가깝습니다. 더 벌려 주세요"
+    },
+    "shape.state.match": {
+      "en": "Shape matches",
+      "ko": "모양이 일치합니다"
+    },
+    "shape.state.mismatch": {
+      "en": "Shape does not match",
+      "ko": "모양이 일치하지 않습니다"
+    },
+    "shape.state.unavailable": {
+      "en": "No trackpad found. Connect one, then place your fingers",
+      "ko": "트랙패드가 없습니다. 연결한 뒤 손가락을 올리세요"
     },
     "face.attention.title": {
       "en": "Require attention",

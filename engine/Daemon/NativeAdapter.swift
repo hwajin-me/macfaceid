@@ -5,13 +5,13 @@ import IOKit
 import Security
 
 final class NativeDaemonCapture: DaemonCapture {
-    let camera: Camera
+    private(set) var camera: Camera
     let engine: FaceEngine
     let policy: DaemonPolicy
     let privileged: Bool
     private var previous: FrameSignature?
     private var closed = false
-    private var settled: (BGRImage, Float)?
+    private var settled: (BGRImage, Float, TimeInterval, TimeInterval)?
     private var spoofFrame = 0
     private var previousScene: (thumbnail: Spoof.Thumbnail, face: CGRect)?
     init(policy: DaemonPolicy, privileged: Bool) throws {
@@ -28,33 +28,50 @@ final class NativeDaemonCapture: DaemonCapture {
             return candidate
         }
         do {
-            let hasBackup = policy.backupCamera.map { $0 != policy.camera } ?? false
+            let hasBackup = policy.backupCamera.map { !$0.isEmpty && $0 != policy.camera } ?? false
             camera = try startCamera(index: index, id: policy.camera, checksDelivery: hasBackup)
         } catch {
-            guard let backup = policy.backupCamera, backup != policy.camera else { throw error }
+            guard let backup = policy.backupCamera, !backup.isEmpty, backup != policy.camera else { throw error }
             camera = try startCamera(index: nil, id: backup, checksDelivery: false)
         }
+    }
+    func switchToBackup() -> Bool {
+        guard !closed, let id = policy.backupCamera, !id.isEmpty, id != camera.device.uniqueID,
+              let next = try? Camera.open(index: nil, uniqueID: id, privileged: privileged) else { return false }
+        guard !next.isVirtual, next.start(), next.waitForFrame(timeout: 0.35) else {
+            next.stop()
+            return false
+        }
+        camera.stop()
+        camera = next
+        previous = nil
+        settled = nil
+        previousScene = nil
+        spoofFrame = 0
+        return true
     }
     var requiresWarmup: Bool { !camera.reusedRunningSession }
     func next() throws -> DaemonObservation? { try next(warmingUp: false) }
     func next(warmingUp: Bool) throws -> DaemonObservation? {
-        let image: BGRImage, brightness: Float
+        let image: BGRImage, brightness: Float, arrived: TimeInterval, timestamp: TimeInterval
         if !warmingUp, let kept = settled {
             // The frame that ended the warm-up is as good as the next one.
-            (image, brightness) = kept
+            (image, brightness, arrived, timestamp) = kept
             settled = nil
         } else {
-            guard let next = camera.read(timeout: 0.05) else { return nil }
+            guard let (next, time, pts) = camera.readTimed(timeout: 0.05) else { return nil }
             // A real sensor never repeats a frame byte for byte: a frozen or replayed still stream
             // is dropped (no observation), so the scan times out instead of matching it.
             let signature = FrameSignature(next)
             defer { previous = signature }
             if let previous, previous == signature { return nil }
-            (image, brightness) = (next, signature.mean)
+            (image, brightness, arrived, timestamp) = (next, signature.mean, time, pts)
         }
-        settled = warmingUp ? (image, brightness) : nil
+        settled = warmingUp ? (image, brightness, arrived, timestamp) : nil
         if warmingUp { return DaemonObservation(score: -1, brightness: brightness) }
-        let faces = engine.detect(image, threshold: privileged ? 0.7 : Config.detectConfidence)
+        // Keep the original for replay, glare, motion, gaze and parallax checks.
+        let input = LowLight.adjust(image, mean: brightness)
+        let faces = engine.detect(input, threshold: privileged ? 0.7 : Config.detectConfidence)
         guard let face = FaceEngine.dominantFace(faces) else {
             (spoofFrame, previousScene) = (0, nil)   // the next face starts with a full check
             return DaemonObservation(
@@ -63,7 +80,7 @@ final class NativeDaemonCapture: DaemonCapture {
         guard min(face.values[2], face.values[3]) >= (privileged ? 80 : Config.minFaceSize) else {
             return DaemonObservation(score: -1, brightness: brightness, largeEnough: false)
         }
-        let vector = engine.feature(image, face: face)
+        let vector = engine.feature(input, face: face)
         let bucket = Robustness.lightingBucket(brightness)
         let score =
             vector.count == 128
@@ -77,7 +94,8 @@ final class NativeDaemonCapture: DaemonCapture {
             occluded: Robustness.occlusionReason(face) != nil,
             parallax: Parallax.sample(image, face),
             spoof: spoofReading(image, face),
-            learn: { Robustness.learn(vector, enrolled: self.policy.enrolled, bucket: bucket) })
+            learn: { Robustness.learn(vector, enrolled: self.policy.enrolled, bucket: bucket) },
+            cheekChroma: { LowLight.chroma(image, face: face) }, arrived: arrived, presentationTime: timestamp)
     }
     /// Glare every frame (about 2 ms); rectangles on the first frame of a face, before it can
     /// match, then every third (Vision, about 10 ms).
@@ -143,7 +161,8 @@ extension Daemon {
                 afterAnswer: { work in DispatchQueue.global(qos: .userInitiated).async(execute: work) },
                 stuck: { exit(EX_SOFTWARE) },
                 record: { ScanHistory.add($0) },
-                atTheMac: { Presence.atTheMac(within: $0) }))
+                atTheMac: { Presence.atTheMac(within: $0) },
+                fingers: { FingerShapeReader(count: $0, drawn: $1) { FingerShapeSheetLock.isHeld(in: Config.appDirectory.path) } }))
     }
 }
 
@@ -260,5 +279,60 @@ struct FrameSignature: Equatable {
     }
     var mean: Float {
         samples.isEmpty ? 0 : Float(samples.reduce(0) { $0 + Int($1) }) / Float(samples.count)
+    }
+}
+
+enum LowLight {
+    // Anchor each cheek between the eye and mouth on that side. Reject clipped,
+    // noisy or poorly covered regions instead of borrowing pixels from the other cheek.
+    static func chroma(_ image: BGRImage, face: FaceRow) -> ReflectedLight? {
+        let box = face.rect
+        let bounds = CGRect(x: 0, y: 0, width: image.width, height: image.height)
+        let points = face.landmarks
+        guard box.width >= 40, box.height >= 40, box.width <= bounds.width * 1.25,
+              box.height <= bounds.height * 1.25,
+              points.allSatisfy({ box.contains($0) && bounds.contains($0) }) else { return nil }
+        func cheek(_ eye: CGPoint, _ mouth: CGPoint) -> CGPoint {
+            CGPoint(x: eye.x * 0.65 + mouth.x * 0.35, y: eye.y * 0.48 + mouth.y * 0.52)
+        }
+        let l = cheek(points[0], points[3]), r = cheek(points[1], points[4])
+        guard abs(l.x - r.x) >= box.width * 0.24, min(l.x, r.x) < points[2].x,
+              max(l.x, r.x) > points[2].x else { return nil }
+        func region(_ center: CGPoint) -> ReflectedLight.Chroma? {
+            let rx = max(4, Int(box.width * 0.085)), ry = max(4, Int(box.height * 0.065))
+            let x0 = Int(center.x), y0 = Int(center.y)
+            guard x0 - rx >= 0, y0 - ry >= 0, x0 + rx < image.width, y0 + ry < image.height else { return nil }
+            var colors = [ReflectedLight.Chroma]()
+            let step = max(1, min(rx, ry) / 4)
+            var total = 0
+            for y in stride(from: y0 - ry, through: y0 + ry, by: step) {
+                for x in stride(from: x0 - rx, through: x0 + rx, by: step) {
+                    total += 1
+                    let i = (y * image.width + x) * 3
+                    let b = Float(image.pixels[i]), g = Float(image.pixels[i + 1]), r = Float(image.pixels[i + 2])
+                    guard min(b, g, r) > 7, max(b, g, r) < 248, r + g + b >= 60 else { continue }
+                    colors.append(.init((r - b) / (r + b), (2*g - r - b) / (2*g + r + b)))
+                }
+            }
+            guard colors.count * 4 >= total * 3 else { return nil }
+            return ReflectedLight.median(colors)
+        }
+        guard let left = region(l), let right = region(r) else { return nil }
+        return ReflectedLight(left: left, right: right,
+            background: region(CGPoint(x: box.minX - box.width * 0.24, y: box.midY)),
+            otherBackground: region(CGPoint(x: box.maxX + box.width * 0.24, y: box.midY)))
+    }
+
+    // Lift shadows continuously below mean 60, preserving black and highlight detail.
+    // The maximum gain is 2x. Avoid amplifying a nearly black sensor noise floor.
+    static func adjust(_ image: BGRImage, mean: Float) -> BGRImage {
+        guard mean >= 4 && mean < 60 else { return image }
+        let strength = min(1, (60 - mean) / 36)
+        let table = (0...255).map { i -> UInt8 in
+            let x = Float(i)
+            return UInt8(clamping: Int((x + strength * x * (1 - x / 255)).rounded()))
+        }
+        return BGRImage(width: image.width, height: image.height,
+                        pixels: image.pixels.map { table[Int($0)] })
     }
 }

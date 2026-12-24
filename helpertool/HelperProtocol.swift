@@ -12,6 +12,8 @@ public protocol MugshotHelperProtocol {
     func sealEnrollment(authorization: Data, threshold: Double, liveness: Bool, peerRequired: Bool, peerKey: String?, requesterKey: String?, camera: String?, backupCamera: String?, limits: [String: Int], expectedSHA256: String, reply: @escaping (Bool, String) -> Void)
     /// Adjust only Mugshot's position in an existing sudo_local file.
     func setReattachFirst(_ enabled: Bool, authorization: Data, withReply reply: @escaping (Bool, String) -> Void)
+    /// Adds Apple's pam_tid.so to sudo_local when sudo has no Touch ID rule.
+    func enableTouchID(authorization: Data, withReply reply: @escaping (Bool, String) -> Void)
     /// Installe le module PAM + écrit /etc/pam.d/sudo_local (exécuté en root).
     func enableSudo(authorization: Data, withReply reply: @escaping (Bool, String) -> Void)
     /// Retire l'intégration sudo (exécuté en root).
@@ -36,4 +38,4 @@ public protocol MugshotHelperProtocol {
 
 /// Nom du service mach + label du daemon (partagé app/helper).
 public let kMugshotHelperMachService = "us.myong.mugshot.Helper"
-public let kMugshotHelperVersion = "14"
+public let kMugshotHelperVersion = "16"

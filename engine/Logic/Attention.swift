@@ -119,15 +119,26 @@ enum Facing {
         return max(ratios.0, ratios.1) >= shut
     }
 
-    enum Eyes { case open, closed, unknown, unreadable }
+    enum Eyes { case open, closed, transition, unknown, unreadable }
+
+    // A bilateral intermediate aperture can connect an observed opening and closure.
+    // It is never sufficient evidence for either, and a wink must break the sequence.
+    static func classify(left: Double, right: Double, centered: Bool, strict: Bool) -> Eyes {
+        guard left.isFinite, right.isFinite, min(left, right) >= 0 else { return .unknown }
+        if max(left, right) < shut { return .closed }
+        guard strict else { return .open }
+        if min(left, right) >= 0.15 { return centered ? .open : .unknown }
+        // Allow a small inter-eye delay, never a wide-open eye paired with a shut one.
+        if max(left, right) <= 0.19 && abs(left - right) <= 0.060 { return .transition }
+        return .unknown
+    }
 
     static func eyes(_ img: BGRImage, _ face: FaceRow, gaze: Bool, strict: Bool) -> Eyes {
         guard frontal(face) else { return .unknown }
-        guard let result = measurement(img, face, gaze: gaze) else { return strict ? .unknown : .unreadable }
-        if max(result.left, result.right) < shut { return .closed }
-        guard strict else { return .open }
-        guard min(result.left, result.right) >= 0.15, result.centered else { return .unknown }
-        return .open
+        guard let result = measurement(img, face, gaze: gaze, precise: strict) else {
+            return strict ? .unknown : .unreadable
+        }
+        return classify(left: result.left, right: result.right, centered: result.centered, strict: strict)
     }
 
     static func eyeRatios(_ img: BGRImage, _ face: FaceRow) -> (Double, Double)? {
@@ -135,11 +146,11 @@ enum Facing {
         return (m.left, m.right)
     }
 
-    private static func measurement(_ img: BGRImage, _ face: FaceRow, gaze: Bool)
+    private static func measurement(_ img: BGRImage, _ face: FaceRow, gaze: Bool, precise: Bool = false)
         -> (left: Double, right: Double, centered: Bool)? {
         let box = face.rect
         let area = box.insetBy(dx: -box.width * 0.25, dy: -box.height * 0.25)
-        guard let (image, crop) = Spoof.greyCrop(img, area, longest: 256) else { return nil }
+        guard let (image, crop) = Spoof.greyCrop(img, area, longest: precise ? 384 : 256) else { return nil }
         // Vision: normalised, bottom-left origin. Given the box, it does not look for faces again.
         let known = VNFaceObservation(boundingBox: CGRect(
             x: (box.minX - crop.minX) / crop.width, y: 1 - (box.maxY - crop.minY) / crop.height,
@@ -150,12 +161,12 @@ enum Facing {
         guard let found = request.results?.first, let marks = found.landmarks,
               let left = marks.leftEye, let right = marks.rightEye else { return nil }
         let size = CGSize(width: crop.width, height: crop.height)
-        guard let l = ratio(left.pointsInImage(imageSize: size)), let r = ratio(right.pointsInImage(imageSize: size))
-        else { return nil }
+        let leftPoints = left.pointsInImage(imageSize: size), rightPoints = right.pointsInImage(imageSize: size)
+        guard let l = ratio(leftPoints), let r = ratio(rightPoints) else { return nil }
         // Pupil estimates are unreliable on closed eyes. Only use them for open frames.
         let centered = !gaze || max(l, r) < shut ||
-            (central(left.pointsInImage(imageSize: size), marks.leftPupil?.pointsInImage(imageSize: size).first)
-             && central(right.pointsInImage(imageSize: size), marks.rightPupil?.pointsInImage(imageSize: size).first))
+            (central(leftPoints, marks.leftPupil?.pointsInImage(imageSize: size).first)
+             && central(rightPoints, marks.rightPupil?.pointsInImage(imageSize: size).first))
         return (l, r, centered)
     }
 
@@ -172,7 +183,7 @@ enum Facing {
 
     /// Height over width of an eye outline, measured along the line between its two far corners.
     static func ratio(_ points: [CGPoint]) -> Double? {
-        guard points.count >= 4 else { return nil }
+        guard points.count >= 4, points.allSatisfy({ $0.x.isFinite && $0.y.isFinite }) else { return nil }
         var ends = (points[0], points[1]), width = 0.0
         for (i, a) in points.enumerated() {
             for b in points[(i + 1)...] {
@@ -180,7 +191,7 @@ enum Facing {
                 if d > width { width = d; ends = (a, b) }
             }
         }
-        guard width > 0 else { return nil }
+        guard width >= 5 else { return nil }
         let ux = Double(ends.1.x - ends.0.x) / width, uy = Double(ends.1.y - ends.0.y) / width
         let across = points.map { -uy * Double($0.x - ends.0.x) + ux * Double($0.y - ends.0.y) }
         return (across.max()! - across.min()!) / width

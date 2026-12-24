@@ -1,0 +1,100 @@
+import Foundation
+
+// Beta: a path drawn with one finger over nine points of the trackpad, as on a phone. The points
+// are places on the trackpad itself, so its edges guide the hand. Like the finger shape it can be
+// watched and copied. The sealed value is in SealLimits.swift.
+
+extension DrawnPattern {
+    /// Centre of a point, 0...1 from the bottom left. Points count from the top left, row by row.
+    static func centre(_ node: Int) -> FingerPoint {
+        FingerPoint(x: (Double(node % 3) + 0.5) / 3, y: (2.5 - Double(node / 3)) / 3)
+    }
+    /// The point under a finger, if it is close to one.
+    static func node(at p: FingerPoint) -> Int? {
+        guard (0...1).contains(p.x), (0...1).contains(p.y) else { return nil }
+        let node = min(2, Int(p.x * 3)) + 3 * (2 - min(2, Int(p.y * 3))), c = centre(node)
+        return hypot((p.x - c.x) * 3, (p.y - c.y) * 3) <= 0.38 ? node : nil
+    }
+}
+
+/// One finger rests on a point, then draws, then lifts. The rest at the start tells a pattern from
+/// moving the pointer; a second finger ends it.
+struct PatternStroke {
+    static let rest: TimeInterval = 0.3, drift = 3.0
+    private enum Phase { case idle, resting, drawing, blocked }
+    private var phase = Phase.idle
+    private let began: TimeInterval
+    private var last: TimeInterval?
+    private var id = 0
+    private var since: TimeInterval = 0
+    private var landed = FingerPoint(x: 0, y: 0)
+    private var previous = FingerPoint(x: 0, y: 0)
+    private(set) var nodes: [Int] = []
+    /// Where the finger is now, 0...1, while drawing.
+    private(set) var tip: FingerPoint?
+
+    init(now: TimeInterval) { began = now }
+
+    var drawing: Bool { phase == .drawing }
+    /// How much of the rest at the start is done.
+    func progress(_ now: TimeInterval) -> Double {
+        phase == .resting ? min(1, (now - since) / Self.rest) : phase == .drawing ? 1 : 0
+    }
+
+    /// Contacts in millimetres. Returns the points once the finger lifts, however few.
+    mutating func update(_ contacts: [Int: FingerPoint], size: FingerPoint, now: TimeInterval) -> [Int]? {
+        if let last { if now - last > FingerHold.gap, !contacts.isEmpty { end(.blocked) } }
+        else if now - began < 0.15, !contacts.isEmpty { phase = .blocked }
+        last = now
+        guard !contacts.isEmpty else {
+            let drawn = phase == .drawing && nodes.count > 1 ? nodes : nil
+            end(.idle)
+            return drawn
+        }
+        guard phase != .blocked else { return nil }
+        guard contacts.count == 1, let (id, mm) = contacts.first, phase == .idle || id == self.id,
+              size.x > 0, size.y > 0 else { end(.blocked); return nil }
+        let p = FingerPoint(x: mm.x / size.x, y: mm.y / size.y)
+        switch phase {
+        case .idle:
+            (phase, self.id, since, landed) = (.resting, id, now, mm)
+        case .resting:
+            // Moving before the rest is over is only the pointer.
+            guard hypot(mm.x - landed.x, mm.y - landed.y) <= Self.drift else { end(.blocked); break }
+            guard now - since >= Self.rest else { break }
+            guard let start = DrawnPattern.node(at: p) else { end(.blocked); break }
+            (phase, nodes, previous, tip) = (.drawing, [start], p, p)
+        case .drawing:
+            // A fast finger skips frames: look along the way too.
+            let steps = max(1, Int((hypot(p.x - previous.x, p.y - previous.y) / 0.02).rounded(.up)))
+            for i in 1...steps {
+                let t = Double(i) / Double(steps)
+                let q = FingerPoint(x: previous.x + (p.x - previous.x) * t, y: previous.y + (p.y - previous.y) * t)
+                if let node = DrawnPattern.node(at: q) { nodes = DrawnPattern.adding(node, to: nodes) }
+            }
+            (previous, tip) = (p, p)
+        case .blocked: break
+        }
+        return nil
+    }
+    private mutating func end(_ phase: Phase) { (self.phase, nodes, tip) = (phase, [], nil) }
+}
+
+/// What the trackpad was used for: a held shape or a drawn path.
+enum PatternEntry: Equatable {
+    case shape([FingerPoint]), path([Int])
+}
+
+/// The sealed patterns one request accepts.
+struct PatternSet: Equatable {
+    var shape: FingerShape?
+    var path: DrawnPattern?
+    var isEmpty: Bool { shape == nil && path == nil }
+    /// Nil for something that was no attempt: a kind that is not set, or a path too short to be one.
+    func judge(_ entry: PatternEntry) -> Bool? {
+        switch entry {
+        case .shape(let placed): return shape.map { $0.matches(placed) }
+        case .path(let nodes): return nodes.count < DrawnPattern.minimum ? nil : path.map { $0.nodes == nodes }
+        }
+    }
+}

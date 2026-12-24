@@ -23,18 +23,20 @@ private func CGSessionCopyCurrentDictionary() -> CFDictionary?
 private let requestedLockMode = CommandLine.arguments.contains("--lock")
 private let standbyMode = requestedLockMode && CommandLine.arguments.contains("--standby")
 private let hoverMode = standbyMode && CommandLine.arguments.contains("--hover")
+private let hoverHaptics = preferences?.object(forKey: "faceid.notchHaptics") as? Bool ?? true
 // What asked for authentication ("System Settings: unlock", "sudo"), shown as the HUD title so a
 // scan is never approved without saying what for. Printable, single line, bounded.
 private let requestContext: String = {
     let args = CommandLine.arguments
     guard let i = args.firstIndex(of: "--context"), i + 1 < args.count else { return "Mugshot" }
-    let text = String(args[i + 1].unicodeScalars.filter { !CharacterSet.controlCharacters.contains($0) }.prefix(64))
+    let text = HUDText.bounded(args[i + 1])
     return text.trimmingCharacters(in: .whitespaces).isEmpty ? "Mugshot" : text
 }()
-private let sessionIsLocked: Bool = {
+private func screenIsLocked() -> Bool {
     guard let values = CGSessionCopyCurrentDictionary() as? [String: Any] else { return false }
     return values["CGSSessionScreenIsLocked"] as? Bool ?? false
-}()
+}
+private let sessionIsLocked = screenIsLocked()
 private let lockScreenMode = requestedLockMode || sessionIsLocked
 
 /// Place une fenêtre dans un Space SkyLight visible au-dessus de loginwindow.
@@ -98,37 +100,6 @@ final class LockScreenSpaceBridge {
     deinit { dlclose(library) }
 }
 
-let hudLanguage: String = {
-    let raw = (ProcessInfo.processInfo.environment["FACEID_LANG"] ?? Locale.preferredLanguages.first ?? "en")
-        .replacingOccurrences(of: "_", with: "-").lowercased()
-    if raw.hasPrefix("pt-br") { return "pt-BR" }
-    if raw.hasPrefix("zh-hans") || raw == "zh" || raw.hasPrefix("zh-cn") || raw.hasPrefix("zh-sg") { return "zh-Hans" }
-    let base = String(raw.split(separator: "-").first ?? "en")
-    return ["en", "fr", "es", "de", "it", "nl", "ja", "ko", "ru"].contains(base) ? base : "en"
-}()
-let hudTranslations: [String: [String: String]] = [
-    "Use password": ["es": "Usar contraseña", "de": "Passwort verwenden", "it": "Usa password", "pt-BR": "Usar senha", "nl": "Gebruik wachtwoord", "ja": "パスワードを使用", "zh-Hans": "使用密码", "ko": "암호 사용", "ru": "Использовать пароль"],
-    "Unlock with Mugshot": ["es": "Desbloquear con Mugshot", "de": "Mit Mugshot entsperren", "it": "Sblocca con Mugshot", "pt-BR": "Desbloquear com Mugshot", "nl": "Ontgrendel met Mugshot", "ja": "Mugshotでロック解除", "zh-Hans": "使用 Mugshot 解锁", "ko": "Mugshot으로 잠금 해제", "ru": "Разблокировать с Mugshot"],
-    "Looking for your face": ["es": "Buscando tu rostro", "de": "Gesicht wird gesucht", "it": "Ricerca del volto", "pt-BR": "Procurando seu rosto", "nl": "Gezicht zoeken", "ja": "顔を探しています", "zh-Hans": "正在查找你的面孔", "ko": "얼굴을 찾는 중", "ru": "Поиск лица"],
-    "Approve on your other Mac": ["es": "Aprueba en tu otro Mac", "de": "Auf dem anderen Mac bestätigen", "it": "Approva sull’altro Mac", "pt-BR": "Aprove no seu outro Mac", "nl": "Keur goed op je andere Mac", "ja": "もう一方のMacで承認してください", "zh-Hans": "请在另一台 Mac 上批准", "ko": "다른 Mac에서 승인하세요", "ru": "Подтвердите на другом Mac"],
-    "Check other Mac": ["es": "Revisa el otro Mac", "de": "Anderen Mac prüfen", "it": "Controlla l’altro Mac", "pt-BR": "Verifique o outro Mac", "nl": "Controleer de andere Mac", "ja": "もう一方のMacを確認", "zh-Hans": "查看另一台 Mac", "ko": "다른 Mac 확인", "ru": "Проверьте другой Mac"],
-    "Face matched": ["es": "Rostro reconocido", "de": "Gesicht erkannt", "it": "Volto riconosciuto", "pt-BR": "Rosto reconhecido", "nl": "Gezicht herkend", "ja": "顔が一致しました", "zh-Hans": "面容匹配", "ko": "얼굴 일치", "ru": "Лицо распознано"],
-    "Recognized": ["es": "Reconocido", "de": "Erkannt", "it": "Riconosciuto", "pt-BR": "Reconhecido", "nl": "Herkend", "ja": "認識しました", "zh-Hans": "已识别", "ko": "인식됨", "ru": "Распознано"],
-    "Password": ["es": "Contraseña", "de": "Passwort", "it": "Password", "pt-BR": "Senha", "nl": "Wachtwoord", "ja": "パスワード", "zh-Hans": "密码", "ko": "암호", "ru": "Пароль"],
-    "Scan failed": ["es": "Error al escanear", "de": "Scan fehlgeschlagen", "it": "Scansione non riuscita", "pt-BR": "Falha na leitura", "nl": "Scannen mislukt", "ja": "スキャン失敗", "zh-Hans": "扫描失败", "ko": "스캔 실패", "ru": "Ошибка сканирования"],
-    "Use even lighting": ["es": "Usa luz uniforme", "de": "Gleichmäßig beleuchten", "it": "Usa luce uniforme", "pt-BR": "Use iluminação uniforme", "nl": "Zorg voor gelijkmatig licht", "ja": "均一な明るさにしてください", "zh-Hans": "请使用均匀的光线", "ko": "조명을 고르게 해주세요", "ru": "Обеспечьте ровное освещение"],
-    "Turn your head slightly": ["es": "Gira un poco la cabeza", "de": "Kopf leicht drehen", "it": "Gira leggermente la testa", "pt-BR": "Vire um pouco a cabeça", "nl": "Draai uw hoofd iets", "ja": "顔を少し横に向けてください", "zh-Hans": "请稍微转头", "ko": "고개를 살짝 돌리세요", "ru": "Слегка поверните голову"],
-    "Blink once": ["ko": "한 번 깜빡이세요", "ja": "一度まばたきしてください", "zh-Hans": "请眨眼一次", "de": "Einmal blinzeln", "es": "Parpadea una vez", "it": "Sbatti le palpebre", "pt-BR": "Pisque uma vez", "nl": "Knipper één keer", "ru": "Моргните один раз"],
-    "Look at camera": ["es": "Mira a la cámara", "de": "In die Kamera sehen", "it": "Guarda la fotocamera", "pt-BR": "Olhe para a câmera", "nl": "Kijk naar de camera", "ja": "カメラを見てください", "zh-Hans": "请看向摄像头", "ko": "카메라를 바라보세요", "ru": "Посмотрите в камеру"],
-    "No match": ["es": "Sin coincidencia", "de": "Keine Übereinstimmung", "it": "Nessuna corrispondenza", "pt-BR": "Sem correspondência", "nl": "Geen overeenkomst", "ja": "一致しません", "zh-Hans": "面容不匹配", "ko": "일치하지 않음", "ru": "Нет совпадения"],
-    "Check gaze": ["es": "Revisa tu mirada", "de": "Blickrichtung prüfen", "it": "Controlla lo sguardo", "pt-BR": "Verifique o olhar", "nl": "Controleer je blik", "ja": "視線を確認", "zh-Hans": "请调整视线", "ko": "시선을 확인하세요", "ru": "Проверьте направление взгляда"],
-    "Check lighting": ["es": "Revisa la iluminación", "de": "Beleuchtung prüfen", "it": "Controlla la luce", "pt-BR": "Verifique a iluminação", "nl": "Controleer de verlichting", "ja": "明るさを確認", "zh-Hans": "请检查光线", "ko": "조명을 확인하세요", "ru": "Проверьте освещение"]
-]
-func T(_ en: String, _ fr: String) -> String {
-    if hudLanguage == "fr" { return fr }
-    return hudTranslations[en]?[hudLanguage] ?? en
-}
-
 // ---------- couleurs et proportions de la variante Fusion ----------
 let GREEN = NSColor(calibratedRed: 0.525, green: 0.910, blue: 0.541, alpha: 1)
 let AMBER = NSColor(calibratedRed: 0.898, green: 0.737, blue: 0.510, alpha: 1)
@@ -158,11 +129,9 @@ private let animationSpeed: Double = {
           value.isFinite, (0.75...2).contains(value) else { return 1 }
     return value
 }()
-private func customText(_ state: String, _ field: String, _ fallback: String) -> String {
-    guard let raw = preferences?.string(forKey: "faceid.notchText." + state + "." + field) else { return fallback }
-    let value = String(raw.prefix(64)).components(separatedBy: .newlines).joined(separator: " ")
-        .trimmingCharacters(in: .whitespacesAndNewlines)
-    return value.isEmpty ? fallback : value
+private let hudCopy = HUDText.read(preferences)
+private func copyFor(_ state: String) -> HUDText.Lines {
+    HUDText.resolve(state, request: requestContext, values: hudCopy)
 }
 private func effectTint(_ key: String, fallback: NSColor) -> NSColor {
     guard let hex = preferences?.string(forKey: "faceid." + key), hex.count == 6,
@@ -283,6 +252,9 @@ final class StandbyView: NSView {
     private var tracking: NSTrackingArea?
     private var dwell: DispatchWorkItem?
     private var hover = FusionHoverState()
+    private var hapticArea: NSTrackingArea?
+    private var hapticHover = FusionHoverState()
+    private var lastHaptic: TimeInterval = 0
 
     init(frame: CGRect, target: CGRect) {
         self.target = target
@@ -298,15 +270,30 @@ final class StandbyView: NSView {
     override func mouseDown(with event: NSEvent) { onScan?() }
     override func accessibilityPerformPress() -> Bool { onScan?(); return true }
 
-    private var pointerInside: Bool {
+    private var pointerInside: Bool { pointer(in: target) }
+
+    private func pointer(in rect: CGRect) -> Bool {
         guard let window else { return false }
-        return target.contains(convert(window.convertPoint(fromScreen: NSEvent.mouseLocation), from: nil))
+        return rect.contains(convert(window.convertPoint(fromScreen: NSEvent.mouseLocation), from: nil))
     }
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
+        // Keep a hover only while the pointer is really there: its exit event may have been lost.
+        let moved = hover.needsRebuild(at: window.map { $0.convertToScreen(convert(bounds, to: nil)) })
+        guard moved || !pointerInside else { return }
         if let tracking { removeTrackingArea(tracking) }
+        tracking = nil
+        if let hapticArea { removeTrackingArea(hapticArea) }
+        hapticArea = nil
         resetHover()
+        if hoverHaptics {
+            // The camera housing and the control below it count as one area.
+            let area = NSTrackingArea(rect: bounds, options: [.activeAlways, .mouseEnteredAndExited],
+                                      owner: self, userInfo: nil)
+            addTrackingArea(area)
+            hapticArea = area
+        }
         guard hoverMode else { return }
         let area = NSTrackingArea(rect: target, options: [.activeAlways, .mouseEnteredAndExited],
                                   owner: self, userInfo: nil)
@@ -317,12 +304,29 @@ final class StandbyView: NSView {
     func resetHover() {
         dwell?.cancel()
         hover.reset(pointerInside: pointerInside)
+        hapticHover.reset(pointerInside: pointer(in: bounds))
     }
 
     override func mouseEntered(with event: NSEvent) {
+        if let hapticArea, event.trackingArea === hapticArea {
+            // Once unlocked, the app gives the feedback.
+            let now = ProcessInfo.processInfo.systemUptime
+            if hapticHover.enter(), now - lastHaptic >= 0.25, screenIsLocked() {
+                lastHaptic = now
+                NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+            }
+            return
+        }
+        // An event left over from a replaced area must never start a scan.
+        guard let tracking, event.trackingArea === tracking else { return }
         guard hover.enter() else { return }
+        let entered = ContinuousClock.now
         let work = DispatchWorkItem { [weak self] in
-            guard let self, self.pointerInside, self.window?.isVisible == true else { return }
+            guard let self else { return }
+            guard self.pointerInside else { self.hover.exit(); return }
+            // This clock keeps counting during sleep: a dwell that ends late was interrupted.
+            guard ContinuousClock.now - entered < .seconds(2) else { return }
+            guard self.window?.isVisible == true, FusionDisplay.hasAwakeScreen else { return }
             self.onScan?()
         }
         dwell = work
@@ -330,6 +334,8 @@ final class StandbyView: NSView {
     }
 
     override func mouseExited(with event: NSEvent) {
+        if let hapticArea, event.trackingArea === hapticArea { hapticHover.exit(); return }
+        guard let tracking, event.trackingArea === tracking else { return }
         dwell?.cancel()
         hover.exit()
     }
@@ -348,10 +354,144 @@ final class HUD: NSObject, NSApplicationDelegate {
     var eyes = [CAShapeLayer]()
     var circle: CAShapeLayer!
     var mark: CAShapeLayer!
+    var sourceLabel: CATextLayer?
     var label: CATextLayer!
     var subtitle: CATextLayer!
     var statusDot: CALayer!
-    var done = false
+    var done = false {
+        didSet {
+            guard done else { return }
+            hideFill()
+            // After a right pattern its own animation ends it.
+            if !patternMatched { patterns?.close() }
+        }
+    }
+    private var patterns: PatternOverlay?
+    private var patternMatched = false
+    private var toneRevision = 0
+    private var fill: NSWindow?
+    private var fillScreens: [NSScreen] = []
+    private let fillStyle = preferences?.string(forKey: "faceid.fillStyle") ?? "notch"
+    private let fillSpeed = effectValue("fillSpeed", range: 0.75...1.5, fallback: 1)
+    private var fillGeometry: IslandGeometry?
+
+    private var reducedFill: Bool {
+        reduceMotion || NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
+            || NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+    }
+
+    private func reveal(_ panel: NSWindow, opening: Bool) {
+        guard let layer = panel.contentView?.layer, !reducedFill, fillStyle != "fade",
+              let geometry = fillGeometry else { return }
+        let bounds = layer.bounds
+        let x = geometry.windowFrame.midX - panel.frame.minX
+        let top = geometry.windowFrame.maxY - panel.frame.minY
+        let width = geometry.closedWidth
+        let seed = fillStyle == "curtain"
+            ? CGRect(x: -48, y: top - 2, width: bounds.width + 96, height: 4)
+            : CGRect(x: x - width / 2, y: top - 34, width: width, height: 34)
+        let radius = min(16, seed.height / 2, seed.width / 2)
+        let small = CGPath(roundedRect: seed, cornerWidth: radius, cornerHeight: radius, transform: nil)
+        let full = CGPath(roundedRect: bounds.insetBy(dx: -48, dy: -48),
+                          cornerWidth: 46, cornerHeight: 46, transform: nil)
+        let mask = CAShapeLayer()
+        mask.frame = bounds
+        let path = CABasicAnimation(keyPath: "path")
+        path.fromValue = opening ? small : (layer.mask?.presentation() as? CAShapeLayer)?.path ?? full
+        path.toValue = opening ? full : small
+        path.duration = (opening ? 0.34 : 0.24) / fillSpeed
+        path.timingFunction = opening ? CAMediaTimingFunction(controlPoints: 0.2, 0.78, 0.22, 1)
+                                    : CAMediaTimingFunction(controlPoints: 0.55, 0, 0.85, 0.42)
+        mask.path = opening ? full : small
+        layer.mask = mask
+        mask.add(path, forKey: "notchReveal")
+    }
+
+    private func hideFill() {
+        guard let panel = fill else { return }
+        fill = nil
+        reveal(panel, opening: false)
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = reducedFill ? 0.14 : 0.24 / fillSpeed
+            panel.animator().alphaValue = 0
+        } completionHandler: { panel.orderOut(nil) }
+    }
+
+    private func setTone(_ name: String) {
+        guard let gradient = fill?.contentView?.layer as? CAGradientLayer, !done else { return }
+        let color: NSColor
+        switch name {
+        case "AMBER": color = NSColor(srgbRed: 1, green: 0.86, blue: 0.62, alpha: 1)
+        case "MINT": color = NSColor(srgbRed: 0.76, green: 0.94, blue: 0.76, alpha: 1)
+        case "SKY": color = NSColor(srgbRed: 0.63, green: 0.92, blue: 1, alpha: 1)
+        default: color = NSColor(white: 0.92, alpha: 1)
+        }
+        let stops = [color, color.blended(withFraction: 0.18, of: .white) ?? color, color]
+            .map { ($0.usingColorSpace(.sRGB) ?? $0).cgColor }
+        let transition = CABasicAnimation(keyPath: "colors")
+        transition.fromValue = gradient.presentation()?.colors ?? gradient.colors
+        transition.toValue = stops
+        transition.duration = 0.13
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        toneRevision += 1
+        let revision = toneRevision
+        if name != "NEUTRAL" {
+            CATransaction.setCompletionBlock { [weak self, weak gradient] in
+                guard let self, let gradient, self.toneRevision == revision, !self.done,
+                      let panel = self.fill, panel.isVisible, panel.contentView?.layer === gradient,
+                      panel.screen != nil, panel.alphaValue >= 0.5,
+                      panel.occlusionState.contains(.visible) else { return }
+                FileHandle.standardOutput.write(Data((name + "\n").utf8))
+            }
+        }
+        gradient.colors = stops
+        gradient.add(transition, forKey: "tone")
+        CATransaction.commit()
+    }
+
+    private func showFill(index: Int) {
+        guard !done, !previewMode, preferences?.bool(forKey: "faceid.darkScreenFill") == true else { return }
+        if fillScreens.isEmpty {
+            fillScreens = FusionDisplay.illuminationScreens
+            FileHandle.standardOutput.write(Data("SCREENS \(fillScreens.count)\n".utf8))
+        }
+        guard fillScreens.indices.contains(index),
+              FusionDisplay.illuminationScreens.contains(fillScreens[index]) else { hideFill(); return }
+        hideFill()
+        let screen = fillScreens[index]
+        fillGeometry = IslandGeometry(screen: screen)
+        let panel = NSWindow(contentRect: screen.frame, styleMask: .borderless, backing: .buffered, defer: false)
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = false
+        panel.ignoresMouseEvents = true
+        panel.sharingType = .none
+        panel.collectionBehavior = [.stationary, .fullScreenAuxiliary]
+        // Keep system prompts and the cancel control above this translucent light.
+        panel.level = .floating
+        let gradient = CAGradientLayer()
+        gradient.colors = [NSColor(srgbRed: 1, green: 0.86, blue: 0.74, alpha: 1).cgColor,
+                           NSColor.white.cgColor,
+                           NSColor(srgbRed: 0.75, green: 0.91, blue: 1, alpha: 1).cgColor]
+        gradient.startPoint = CGPoint(x: 0, y: 0.5)
+        gradient.endPoint = CGPoint(x: 1, y: 0.5)
+        panel.contentView?.layer = gradient
+        panel.contentView?.wantsLayer = true
+        gradient.frame = CGRect(origin: .zero, size: screen.frame.size)
+        panel.alphaValue = 0
+        fill = panel
+        panel.orderFrontRegardless()
+        lockScreenSpace?.attach(panel)
+        reveal(panel, opening: true)
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = reducedFill ? 0.14 : 0.34 / fillSpeed
+            panel.animator().alphaValue = 0.55
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self, weak panel] in
+            if self?.fill === panel { self?.hideFill() }
+        }
+    }
     var dismissing = false
     var reduceMotion = motion == "reduced" || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
     var commandBuffer = Data()
@@ -366,8 +506,11 @@ final class HUD: NSObject, NSApplicationDelegate {
                 self, selector: #selector(displayChanged),
                 name: NSApplication.didChangeScreenParametersNotification, object: nil)
             NSWorkspace.shared.notificationCenter.addObserver(
-                self, selector: #selector(displayChanged),
+                self, selector: #selector(displaysWoke),
                 name: NSWorkspace.screensDidWakeNotification, object: nil)
+            NSWorkspace.shared.notificationCenter.addObserver(
+                self, selector: #selector(displaysSlept),
+                name: NSWorkspace.screensDidSleepNotification, object: nil)
         }
         if let screen = selectedScreen() {
             present(on: screen)
@@ -443,7 +586,16 @@ final class HUD: NSObject, NSApplicationDelegate {
         return NSScreen.main ?? NSScreen.screens.first
     }
 
+    // A hover from before sleep must not start a scan, during sleep or after waking.
+    @objc private func displaysSlept() { standbyView?.resetHover() }
+
+    @objc private func displaysWoke() {
+        standbyView?.resetHover()
+        displayChanged()
+    }
+
     @objc private func displayChanged() {
+        if fill != nil { hideFill() }
         guard let screen = selectedScreen() else {
             standbyView?.resetHover()
             window?.orderOut(nil)
@@ -464,6 +616,13 @@ final class HUD: NSObject, NSApplicationDelegate {
                 geometry = next
                 window.setFrame(frame(for: geometry), display: false)
                 configureContents(on: screen)
+                // The contents start over as a plain scan: say again what was being asked.
+                if let hint = lastHint, Self.hints.contains(hint) {
+                    lastHint = nil
+                    replaying = true
+                    command(hint)
+                    replaying = false
+                }
             }
             lockScreenSpace?.attach(window)
         }
@@ -484,9 +643,9 @@ final class HUD: NSObject, NSApplicationDelegate {
         }
         clickView.setAccessibilityElement(true)
         clickView.setAccessibilityRole(.button)
-        clickView.setAccessibilityLabel("Face ID")
-        clickView.setAccessibilityValue("\(requestContext == "Mugshot" ? "Face ID" : requestContext). \(T("Looking for your face", "Recherche du visage"))")
-        clickView.setAccessibilityHelp(T("Use password", "Utiliser le mot de passe"))
+        clickView.setAccessibilityLabel(requestContext == "Mugshot" ? "Face ID" : requestContext)
+        clickView.setAccessibilityValue(copyFor("scan").announcement)
+        clickView.setAccessibilityHelp(copyFor("unlock").message)
         clickView.wantsLayer = true
         window.contentView = clickView
         buildLayers(in: clickView.layer!, scale: screenScale)
@@ -497,7 +656,7 @@ final class HUD: NSObject, NSApplicationDelegate {
     private func configureStandby() {
         let width = standbyWidth(geometry)
         let height = standbyBodyHeight + geometry.attachmentHeight
-        let title = T("Unlock with Mugshot", "Déverrouiller avec Mugshot")
+        let title = copyFor("unlock").title
         let target = CGRect(x: 0, y: 0, width: width, height: standbyBodyHeight)
         let view = StandbyView(frame: CGRect(x: 0, y: 0, width: width, height: height), target: target)
         view.onScan = { [weak self] in self?.requestScan() }
@@ -516,6 +675,7 @@ final class HUD: NSObject, NSApplicationDelegate {
         view.layer?.addSublayer(background)
 
         let text = CATextLayer()
+        text.truncationMode = .end
         text.string = title
         text.alignmentMode = .center
         text.foregroundColor = GREEN.cgColor
@@ -665,10 +825,17 @@ final class HUD: NSObject, NSApplicationDelegate {
 
         let textX = left + ICON + 20
         let textWidth = geometry.centerX + 148 - 24 - textX
-        label = textLayer(customText("scan", "title", requestContext == "Mugshot" ? "Face ID" : requestContext), size: 18, weight: .semibold,
+        // Always keep the original requester visible above editable copy.
+        if requestContext != "Mugshot" {
+            sourceLabel = textLayer(requestContext, size: 10, weight: .medium,
+                          frame: CGRect(x: textX, y: top - 35, width: textWidth, height: 14),
+                          color: .lightGray, scale: scale)
+        }
+        sourceLabel?.isHidden = copyFor("scan").title == requestContext
+        label = textLayer(copyFor("scan").title, size: 18, weight: .semibold,
                           frame: CGRect(x: textX, y: top - 36 - 24, width: textWidth, height: 24),
                           color: .white, scale: scale)
-        subtitle = textLayer(customText("scan", "message", T("Looking for your face", "Recherche du visage")),
+        subtitle = textLayer(copyFor("scan").message,
                              size: 11, weight: .regular,
                              frame: CGRect(x: textX + 9, y: top - 64 - 17,
                                            width: textWidth - 9, height: 17),
@@ -881,13 +1048,12 @@ final class HUD: NSObject, NSApplicationDelegate {
         iconBox.removeAnimation(forKey: "event")
     }
 
-    func succeed() {
+    func succeed(shape: Bool = false) {
         guard !done else { return }
         done = true
         stopScanning()
         let waiting = !lockScreenMode && ProcessInfo.processInfo.environment["FACEID_PEER_REQUIRED"] == "1"
-        let detail = waiting ? T("Check other Mac", "Vérifiez l’autre Mac") : T("Face matched", "Visage reconnu")
-        setStateText("success", title: T("Recognized", "Reconnu"), detail: detail, color: GREEN)
+        setStateText(shape ? "shapeSuccess" : waiting ? "waiting" : "success", color: GREEN)
         fade(faceLayer, to: 0, duration: 0.18)
         fade(circle, to: 1, duration: 0.12)
         fade(mark, to: 1, duration: 0.12)
@@ -898,9 +1064,9 @@ final class HUD: NSObject, NSApplicationDelegate {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) { [weak self] in self?.dismiss() }
     }
 
-    func showPassword(_ detail: String, color: NSColor = AMBER) {
+    func showPassword(_ state: String, color: NSColor = AMBER) {
         stopScanning()
-        setStateText("failure", title: T("Password", "Mot de passe"), detail: detail, color: color)
+        setStateText(state, color: color)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         mark.path = lockPath()
@@ -912,21 +1078,23 @@ final class HUD: NSObject, NSApplicationDelegate {
         stroke(mark, duration: 0.28)
     }
 
-    func failed(_ detail: String = T("Scan failed", "Échec du scan"), color: NSColor = .systemOrange) {
+    func failed(_ state: String = "failure", color: NSColor = .systemOrange) {
         guard !done else { return }
         done = true
-        showPassword(detail, color: color)
+        showPassword(state, color: color)
         eventAppearance("error", color: color)
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in self?.dismiss() }
     }
 
-    func setStateText(_ state: String, title: String, detail: String, color: NSColor) {
-        setText(customText(state, "title", title), detail: customText(state, "message", detail), color: color)
+    func setStateText(_ state: String, color: NSColor) {
+        let lines = copyFor(state)
+        setText(lines.title, detail: lines.message, color: color)
     }
 
     func setText(_ title: String, detail: String, color: NSColor) {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
+        sourceLabel?.isHidden = title == requestContext
         label.string = title
         subtitle.string = detail
         subtitle.foregroundColor = color.withAlphaComponent(0.94).cgColor
@@ -1012,6 +1180,7 @@ final class HUD: NSObject, NSApplicationDelegate {
 
     private var lifetimeEnd: DispatchWorkItem?
     private func quit(after lifetime: TimeInterval) {
+        guard !replaying else { return }
         lifetimeEnd?.cancel()
         let work = DispatchWorkItem { [weak self] in self?.quit() }
         lifetimeEnd = work
@@ -1019,41 +1188,74 @@ final class HUD: NSObject, NSApplicationDelegate {
     }
 
     // ---------- protocole du daemon (inchangé) ----------
+    /// A prompt shown again after a display change does not get more time.
+    private var replaying = false
     private var lastHint: String?
+    private static let hints: Set = ["LIGHT", "TURN", "LOOK", "BLINK", "BLINK_SLOW", "PEER", "SHAPE", "SHAPE_WRONG"]
     func command(_ line: String) {
         if standbyMode {
             if line == "QUIT" { quit() }
             return
         }
         let event = line.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        if event == "FILL" { showFill(index: 0); return }
+        if event.hasPrefix("DISPLAY "), let index = Int(event.dropFirst(8)) { showFill(index: index); return }
+        if ["AMBER", "MINT", "SKY", "NEUTRAL"].contains(event) { setTone(event); return }
+        if event.hasPrefix("PATTERNS ") { return watchPatterns(event.dropFirst(9)) }
+        if event == "PEER" || event == "QUIT" { hideFill(); patterns?.close() }
         if !done {
-            if ["LIGHT", "TURN", "LOOK", "BLINK", "SCAN"].contains(event), lastHint == event { return }
+            if ["LIGHT", "TURN", "LOOK", "BLINK", "BLINK_SLOW", "SCAN"].contains(event), lastHint == event { return }
             lastHint = event
-            if ["LIGHT", "TURN", "LOOK", "BLINK"].contains(event) { eventAppearance("warning", color: AMBER) }
-            if ["SCAN", "PEER"].contains(event) { restoreScanAppearance() }
+            if ["LIGHT", "TURN", "LOOK", "BLINK", "BLINK_SLOW"].contains(event) { eventAppearance("warning", color: AMBER) }
+            if ["SCAN", "PEER", "SHAPE"].contains(event) { restoreScanAppearance() }
         }
         switch event {
         case "SUCCESS", "OK": succeed()
+        case "SHAPE_OK":
+            patternMatched = true
+            patterns?.result(true)
+            succeed(shape: true)
+        case "SHAPE" where !done:
+            patterns?.invite()
+            setStateText("shape", color: .white)
+        case "SHAPE_WRONG" where !done:
+            if !replaying { patterns?.result(false) }
+            setStateText("shapeWrong", color: AMBER)
         case "LIGHT" where !done:
-            setStateText("light", title: requestContext, detail: T("Use even lighting", "Éclairage uniforme"), color: AMBER)
+            setStateText("light", color: AMBER)
         case "SCAN" where !done:   // back to the plain scan after a hint
-            setStateText("scan", title: requestContext, detail: "", color: .white)
+            setStateText("scan", color: .white)
         case "TURN" where !done:
-            setStateText("turn", title: requestContext, detail: T("Turn your head slightly", "Tournez un peu la tête"), color: .white)
+            setStateText("turn", color: .white)
+        case "BLINK_SLOW" where !done:
+            setStateText("blinkSlow", color: .systemCyan)
         case "BLINK" where !done:
-            setStateText("blink", title: requestContext, detail: T("Blink once", "Clignez des yeux"), color: .systemCyan)
+            setStateText("blink", color: .systemCyan)
         case "LOOK" where !done:
-            setStateText("look", title: requestContext, detail: T("Look at camera", "Regardez la caméra"), color: .systemCyan)
+            setStateText("look", color: .systemCyan)
         case "PEER" where !done:
             quit(after: 45)   // a person decides on the other Mac: longer than the scan
-            setStateText("peer", title: requestContext, detail: T("Approve on your other Mac", "Approuvez sur votre autre Mac"), color: .systemCyan)
-        case "MISMATCH": failed(T("No match", "Visage inconnu"), color: .systemRed)
-        case "ATTENTION": failed(T("Check gaze", "Vérifiez le regard"), color: .systemCyan)
-        case "DARK": failed(T("Check lighting", "Vérifiez la lumière"), color: AMBER)
+            setStateText("peer", color: .systemCyan)
+        case "MISMATCH": failed("mismatch", color: .systemRed)
+        case "ATTENTION": failed("attention", color: .systemCyan)
+        case "DARK": failed("dark", color: AMBER)
         case "FAIL": failed()
         case "QUIT": quit()
         default: break
         }
+    }
+
+    private func watchPatterns(_ kinds: Substring) {
+        guard patterns == nil, !done, !previewMode, !kinds.isEmpty else { return }
+        patterns = PatternOverlay(
+            shapes: kinds.contains("S"), paths: kinds.contains("P"),
+            visible: preferences?.object(forKey: "faceid.patternVisible") as? Bool ?? true,
+            accent: .systemCyan, scale: notchScale, reduceMotion: reduceMotion,
+            origin: { [weak self] in
+                guard let frame = self?.geometry.windowFrame else { return .zero }
+                return CGPoint(x: frame.midX, y: frame.minY - 6)
+            },
+            attach: { [weak self] in self?.lockScreenSpace?.attach($0) })
     }
 
     func listenStdin() {

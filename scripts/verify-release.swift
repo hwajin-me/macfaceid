@@ -34,6 +34,14 @@ func validate(_ version: String, _ build: String, _ commit: String) throws -> [S
     let ent = try run(["codesign", "-d", "--entitlements", "-", "--xml", app.appendingPathComponent("Contents/Resources/faceid/faceid").path])
     if ent.contains("allow-dyld-environment-variables") { try fail("the engine must not accept DYLD_* variables (its socket answers sudo)") }
     func permissions(_ p: URL) throws { try run(["swift", root.appendingPathComponent("scripts/bundle-permissions.swift").path, p.path]) }
+    // Stapling can add a ticket outside the sealed resources. Compare the
+    // signed manifest, application identity and metadata as well as the main file.
+    func checkPayload(_ payload: URL) throws {
+        for item in ["Contents/Info.plist", "Contents/_CodeSignature/CodeResources"] {
+            guard try digest(payload.appendingPathComponent(item)) == digest(app.appendingPathComponent(item))
+            else { try fail("Installer or disk image has different signed contents: " + item) }
+        }
+    }
     try permissions(app)
     for (artifact, kind) in [(app, "exec"), (dmg, "open"), (pkg, "install")] {
         try run(["xcrun", "stapler", "validate", artifact.path]); var args = ["spctl", "-a", "-vv", "-t", kind]; if kind == "open" { args += ["--context", "context:primary-signature"] }; try run(args + [artifact.path])
@@ -41,14 +49,14 @@ func validate(_ version: String, _ build: String, _ commit: String) throws -> [S
     let sha = try digest(app.appendingPathComponent("Contents/MacOS/Mugshot"))
     try temporary("mugshot-dmg-verify-") { mount in
         try run(["hdiutil", "attach", dmg.path, "-readonly", "-nobrowse", "-noautoopen", "-mountpoint", mount.path])
-        do { let payload = mount.appendingPathComponent("Mugshot.app"); try run(["codesign", "--verify", "--deep", "--strict", "--verbose=2", payload.path]); if try digest(payload.appendingPathComponent("Contents/MacOS/Mugshot")) != sha { try fail("DMG contains a different executable") } } catch { try? run(["hdiutil", "detach", mount.path]); throw error }
+        do { let payload = mount.appendingPathComponent("Mugshot.app"); try checkPayload(payload); try run(["codesign", "--verify", "--deep", "--strict", "--verbose=2", payload.path]); if try digest(payload.appendingPathComponent("Contents/MacOS/Mugshot")) != sha { try fail("DMG contains a different executable") } } catch { try? run(["hdiutil", "detach", mount.path]); throw error }
         try run(["hdiutil", "detach", mount.path])
     }
     let signature = try run(["pkgutil", "--check-signature", pkg.path])
     guard signature.range(of: "Developer ID Installer: .*\\(" + NSRegularExpression.escapedPattern(for: team) + "\\)", options: .regularExpression) != nil else { try fail("Package must use the same Developer ID team as the app") }
     try temporary("mugshot-release-verify-") { folder in
         let expanded = folder.appendingPathComponent("package"), payload = expanded.appendingPathComponent("app.pkg/Payload/Applications/Mugshot.app")
-        try run(["pkgutil", "--expand-full", pkg.path, expanded.path]); try permissions(payload); try run(["codesign", "--verify", "--deep", "--strict", payload.path])
+        try run(["pkgutil", "--expand-full", pkg.path, expanded.path]); try permissions(payload); try checkPayload(payload); try run(["codesign", "--verify", "--deep", "--strict", payload.path])
         if try digest(payload.appendingPathComponent("Contents/MacOS/Mugshot")) != sha { try fail("Package contains a different executable") }
         for asset in ["pam/pam_faceid.so", "authorization/MugshotAuth.bundle/Contents/MacOS/MugshotAuth"] { if try digest(expanded.appendingPathComponent("sudo.pkg/Scripts/" + asset)) != digest(payload.appendingPathComponent("Contents/Resources/" + asset)) { try fail("Installer helper differs from signed app: \(asset)") } }
         let ctl = try digest(payload.appendingPathComponent("Contents/MacOS/mugshotctl"))

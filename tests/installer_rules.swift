@@ -84,6 +84,32 @@ struct InstallerRuleTests {
                 check(!invalidReport.ok && unchanged == latin && !fm.fileExists(atPath: module.path),
                       "undecodable sudo_local preserved before staging")
                 try fm.removeItem(at: invalidFile)
+                do {
+                    let sudoFile = pam.appendingPathComponent("sudo"), local = pam.appendingPathComponent("sudo_local")
+                    let kept = try? Data(contentsOf: sudoFile)
+                    func enable() -> Bool {
+                        let result = InstallReport()
+                        SystemInstaller.enableTouchID(paths, report: result)
+                        return result.ok
+                    }
+                    let tail = "auth required pam_opendirectory.so\n"
+                    try Data(tail.utf8).write(to: sudoFile)
+                    check(!enable() && !fm.fileExists(atPath: local.path), "sudo that does not read sudo_local is left alone")
+                    try Data((PAMConfig.includeLine + "\n" + tail).utf8).write(to: sudoFile)
+                    check(enable(), "Touch ID without a sudo_local file")
+                    let written = try String(contentsOf: local, encoding: .utf8)
+                    let mode = try fm.attributesOfItem(atPath: local.path)[.posixPermissions] as? Int
+                    check(written == PAMConfig.touchIDLine + "\n" && mode == 0o644, "one readable rule")
+                    let secondOK = enable(), again = try String(contentsOf: local, encoding: .utf8)
+                    check(secondOK && again == written, "a second time changes nothing")
+                    try latin.write(to: local)
+                    let refused = !enable(), after = try Data(contentsOf: local)
+                    check(refused && after == latin, "undecodable file preserved")
+                    try fm.removeItem(at: local)
+                    try Data((PAMConfig.touchIDLine + "\n" + tail).utf8).write(to: sudoFile)
+                    check(enable() && !fm.fileExists(atPath: local.path), "already in sudo itself")
+                    if let kept { try kept.write(to: sudoFile) } else { try fm.removeItem(at: sudoFile) }
+                }
                 for existing in [false, true] {
                     if existing { try Data("old module".utf8).write(to: module) }
                     let report = InstallReport()
@@ -216,6 +242,21 @@ struct InstallerRuleTests {
             let lead = "# local\n\nauth\toptional  \(name) ignore_ssh\n"
             let tail = "auth sufficient pam_tid.so\n"
             let original = lead + tail
+            // Touch ID: after Mugshot's rule, once, with everything else kept.
+            let mine = PAMConfig.installSudoLocal(nil), both = PAMConfig.addTouchID(mine)
+            check(both == PAMConfig.sudoLine + "\n" + PAMConfig.touchIDLine + "\n", "Touch ID follows Mugshot")
+            check(PAMConfig.addTouchID(both) == nil, "never twice")
+            let long = "auth sufficient /usr/local/lib/pam/pam_faceid.so \\\n    debug\n"
+            check(PAMConfig.addTouchID(long) == long + PAMConfig.touchIDLine + "\n", "never inside a rule on several lines")
+            check(PAMConfig.addTouchID("auth optional other.so \\")?.hasSuffix("\\\n\n" + PAMConfig.touchIDLine + "\n") == true,
+                  "an unfinished last rule does not swallow it")
+            check(PAMConfig.addTouchID(nil) == PAMConfig.touchIDLine + "\n", "without Mugshot's rule or a file")
+            check(PAMConfig.installSudoLocal(both) == both, "an update keeps it")
+            check(PAMConfig.uninstallSudoLocal(both!) == PAMConfig.touchIDLine + "\n", "removing Mugshot keeps it")
+            check(PAMConfig.hasTouchID("auth sufficient /usr/lib/pam/pam_tid.so.2 # x\n"), "path and version")
+            check(!PAMConfig.hasTouchID("#auth sufficient pam_tid.so\n# pam_tid.so\n"), "a comment is no rule")
+            check(PAMConfig.addTouchID("# a\n#auth sufficient pam_tid.so\n" + mine + "auth optional other.so\n")
+                == "# a\n#auth sufficient pam_tid.so\n" + mine + PAMConfig.touchIDLine + "\nauth optional other.so\n", "other lines stay")
             let normal = PAMConfig.installSudoLocal(original)
             check(normal == PAMConfig.sudoLine + "\n" + original, "default Mugshot first")
             let preferred = PAMConfig.installSudoLocal(normal, preferReattach: true)

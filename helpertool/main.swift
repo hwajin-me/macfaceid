@@ -157,6 +157,12 @@ final class HelperDelegate: NSObject, NSXPCListenerDelegate, MugshotHelperProtoc
             if report.ok { SystemInstaller.installAuthorization(paths, report: report) }
         }, reply: reply)
     }
+    func enableTouchID(authorization: Data, withReply reply: @escaping (Bool, String) -> Void) {
+        perform({ paths, report in
+            guard self.adminConfirmed(authorization, report: report) else { return }
+            SystemInstaller.enableTouchID(paths, report: report)
+        }, reply: reply)
+    }
     func setReattachFirst(_ enabled: Bool, authorization: Data, withReply reply: @escaping (Bool, String) -> Void) {
         perform({ paths, report in
             guard self.adminConfirmed(authorization, report: report) else { return }

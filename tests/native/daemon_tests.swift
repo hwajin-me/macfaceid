@@ -15,6 +15,8 @@ private final class CancelHUD: DaemonHUDSession {
 }
 private final class SequenceCapture: DaemonCapture {
     var interval: TimeInterval = 0
+    var switches = 0
+    func switchToBackup() -> Bool { switches += 1; return true }
     var rows: [DaemonObservation]
     init(_ rows: [DaemonObservation]) { self.rows = rows }
     func next() throws -> DaemonObservation? {
@@ -24,9 +26,20 @@ private final class SequenceCapture: DaemonCapture {
     func close() {}
 }
 private final class PromptHUD: DaemonHUDSession {
+    var illuminationCount = 1
+    var colorCheckEnabled = false
+    var displayedTone: (String, TimeInterval)?
+
     var seen = [String]()
-    var cancelled: Bool { false }
-    func prompt(_ value: String) { if seen.last != value { seen.append(value) } }
+    var acknowledge = true
+    var cancelOn: Set<String> = []
+    var cancelled: Bool { seen.contains(where: cancelOn.contains) }
+    func prompt(_ value: String) {
+        if seen.last != value { seen.append(value) }
+        if acknowledge && ["AMBER", "MINT", "SKY"].contains(value) {
+            displayedTone = (value, ProcessInfo.processInfo.systemUptime)
+        }
+    }
     func finish(_ value: String) {}
 }
 @main struct DaemonTests {
@@ -55,6 +68,11 @@ private final class PromptHUD: DaemonHUDSession {
             check(daemon.handle(verb, euid: 0) == "OK", verb)
         }
         check(capture.closed, "camera closed")
+        for mode in ["face", "lock", "system", "keychain", "token"] {
+            check(daemon.handle("DIAGNOSE " + mode, euid: getuid()) == "MATCH", "diagnostic result only: " + mode)
+        }
+        check(daemon.handle("DIAGNOSE admin", euid: getuid()) == "ERR bad-command", "no privileged proxy")
+        check(daemon.handle("DIAGNOSE lock", euid: 0) == "ERR forbidden", "diagnostics require the app user")
         // A shared device can open successfully and then stop delivering mid-scan.
         var shared = deps
         let interrupted = SequenceCapture([DaemonObservation(score: 0.9, brightness: 100)])
@@ -102,6 +120,7 @@ private final class PromptHUD: DaemonHUDSession {
         var awayDeps = deps
         awayDeps.atTheMac = { $0 > 30 }
         let away = Daemon(dependencies: awayDeps)
+        check(away.handle("DIAGNOSE token", euid: getuid()) == "FAIL not-at-the-mac", "token diagnostic respects idle limit")
         check(away.handle("VERIFY_TOKEN", euid: getuid()) == "FAIL not-at-the-mac", "no signature with nobody at the Mac")
         check(away.handle("VERIFY_LOCK", euid: 0) == "OK", "only the token needs recent input")
         var patient = SealLimits()
@@ -128,6 +147,11 @@ private final class PromptHUD: DaemonHUDSession {
             return (0..<count).map { _ in limited.handle("VERIFY_DIALOG admin", euid: getuid()) }
         }
         check(scans(stranger, 4) == Array(repeating: "FAIL", count: 4) && scans(owner, 1) == ["OK"], "a match after four failures")
+        check(scans(stranger, 4).last == "FAIL", "four failures before testing")
+        rows = owner
+        check(limited.handle("DIAGNOSE lock", euid: getuid()) == "MATCH", "lock test matched")
+        check(scans(stranger, 1).last == "FAIL" && scans(owner, 1) == ["FAIL paused"], "tests never reset failure limits")
+        limitClock += 121
         check(scans(stranger, 5).last == "FAIL" && scans(owner, 1) == ["FAIL paused"], "five failures pause Face ID")
         limitClock += 121
         check(scans(owner, 1) == ["OK"], "the pause ends")
@@ -171,6 +195,125 @@ private final class PromptHUD: DaemonHUDSession {
                                      scene: .shift(.zero))
             return row
         }
+        let dark = DaemonObservation(score: -1, brightness: 10, singleFace: false, anyFace: false)
+        let blank = DaemonObservation(score: -1, brightness: 85, singleFace: false, anyFace: false)
+        check(quick([dark, dark, blank, dark, dark, seen(0.8), seen(0.8)]) == "OK" && prompts.seen.isEmpty,
+              "transient darkness does not trigger fill")
+        check(quick([dark, dark, dark, dark, seen(0.8), seen(0.8)]) == "OK" &&
+              prompts.seen.isEmpty && last?.rows.isEmpty == true, "fill off by default, still needs two matches")
+        func light(_ redBlue: Float, _ green: Float = 0, right: Float? = nil, bg: Float? = 0) -> ReflectedLight {
+            ReflectedLight(left: .init(redBlue, green), right: .init(right ?? redBlue, green),
+                           background: bg.map { .init($0, 0) })
+        }
+        func reflect(_ readings: [ReflectedLight]) -> ColorResponse.Step {
+            var model = ColorResponse(start: 0, order: ["MINT", "SKY", "AMBER"])
+            var step = ColorResponse.Step.waiting
+            for (i, tone) in model.order.enumerated() {
+                let at = Double(i) * 0.5
+                for dt in [0.12, 0.22, 0.34] {
+                    step = model.update(now: at + dt, displayed: (tone, at), vector: [1, 0], chroma: readings[i])
+                }
+                if i < 3 { check(step == .display(model.order[i + 1]), "random order and return") }
+            }
+            return step
+        }
+        let mint = light(0.1, 0.04), sky = light(0.04), amber = light(0.18)
+        check(reflect([mint, sky, amber, mint]) == .consistent, "both cheeks follow two color axes")
+        check(reflect([mint, sky, amber, light(0.15, 0.04)]) == .requireTurn, "return must reproduce first tone")
+        check(reflect([mint, mint, mint, mint]) == .requireTurn, "flat response needs turn")
+        check(reflect([mint, amber, sky, mint]) == .requireTurn, "wrong order needs turn")
+        check(reflect([light(0.1), sky, amber, light(0.1)]) == .requireTurn, "no green response")
+        check(reflect([mint, light(0.04, right: 0.1), light(0.18, right: 0.1), mint]) == .requireTurn,
+              "one responsive cheek is insufficient")
+        check(reflect([mint, light(0.04, bg: 0.04), light(0.18, bg: 0.18), mint]) == .requireTurn,
+              "global color cast is not localized reflection")
+        let noBG = light(0.1, 0.04, bg: nil)
+        check(reflect([noBG, sky, amber, noBG]) == .requireTurn, "no continuous background reference")
+        let globalMint = ReflectedLight(left: mint.left, right: mint.right, background: .init(0, 0.04))
+        check(reflect([globalMint, sky, amber, globalMint]) == .requireTurn, "global green cast")
+        let uneven = ReflectedLight(left: mint.left, right: .init(0.1, 0.007), background: .zero)
+        check(reflect([uneven, sky, amber, uneven]) == .requireTurn, "unbalanced mint reflection")
+        check(ReflectedLight.stable([mint, mint, sky]) == nil, "unstable samples need turn")
+        var repeated = ColorResponse(start: 0, order: ["MINT", "SKY", "AMBER"])
+        for now in [0.31, 0.35, 0.42] {
+            check(repeated.update(now: now, displayed: ("MINT", 0), vector: [1], chroma: mint,
+                                  arrived: 0.31) == .waiting, "a frame timestamp counts once")
+        }
+        check(repeated.update(now: 0.44, displayed: ("MINT", 0), vector: [-1], chroma: mint) == .requireTurn,
+              "identity continuity throughout challenge")
+        var stuckMedia = ColorResponse(start: 0, order: ["AMBER", "MINT", "SKY"])
+        for now in [0.12, 0.23, 0.35] {
+            check(stuckMedia.update(now: now, displayed: ("AMBER", 0), vector: [1], chroma: amber,
+                                    arrived: now, presentationTime: 42) == .waiting, "same sensor frame cannot count twice")
+        }
+        check(stuckMedia.update(now: 0.4, displayed: ("AMBER", 0), vector: [1], chroma: amber,
+                                presentationTime: .nan) == .requireTurn, "invalid media time")
+        var silent = ColorResponse(start: 0)
+        check(silent.update(now: 1, displayed: nil, vector: [], chroma: nil) == .requireTurn,
+              "missing HUD confirmation needs turn")
+        var delayedTone = ColorResponse(start: 0, order: ["AMBER", "SKY", "MINT"])
+        check(delayedTone.update(now: 0.43, displayed: ("AMBER", 0), vector: [1], chroma: mint,
+                                 arrived: 0.05) == .waiting, "inference delay never ages an early sample into a valid one")
+        var litDeps = quickDeps
+        prompts.colorCheckEnabled = true
+        var lit = seen(0.8)
+        lit.cheekChroma = { ["AMBER": amber, "MINT": mint, "SKY": sky][prompts.displayedTone?.0 ?? ""] }
+        let litCamera = SequenceCapture([blank, blank, dark, dark, dark] + Array(repeating: lit, count: 60))
+        litCamera.interval = 0.05
+        litDeps.capture = { _, _ in litCamera }
+        check(Daemon(dependencies: litDeps).handle("VERIFY_LOCK", euid: 0) == "OK"
+              && prompts.seen.first == "FILL" && prompts.seen.last == "NEUTRAL"
+              && prompts.seen.count == 6 && prompts.seen[1] == prompts.seen[4]
+              && Set(prompts.seen) == Set(["FILL", "AMBER", "MINT", "SKY", "NEUTRAL"]),
+              "dark scan runs all three synchronized tones before normal matching")
+        prompts.seen = []
+        prompts.illuminationCount = 2
+        let routes = SequenceCapture([blank, blank] + Array(repeating: dark, count: 50)
+                                     + Array(repeating: lit, count: 56))
+        routes.interval = 0.05
+        litDeps.snapshot = { DaemonPolicy(enrolled: [[1]], liveness: false, backupCamera: "fixture") }
+        litDeps.capture = { _, _ in routes }
+        check(Daemon(dependencies: litDeps).handle("VERIFY_SUDO", euid: 0) == "OK"
+              && routes.switches == 1 && Array(prompts.seen.prefix(4)) == ["FILL", "DISPLAY 1", "DISPLAY 0", "DISPLAY 1"],
+              "primary display first for both authorized cameras")
+        prompts.illuminationCount = 1
+        func interruptColorScan(_ tail: [DaemonObservation], cancelOn: Set<String>, disconnect: Bool = false) -> String {
+            prompts.seen = []
+            prompts.displayedTone = nil
+            prompts.cancelOn = cancelOn
+            let sequence = SequenceCapture([blank, blank, dark, dark, dark] + tail)
+            sequence.interval = 0.05
+            litDeps.capture = { _, _ in sequence }
+            return Daemon(dependencies: litDeps).handle("VERIFY_SUDO", euid: 0,
+                disconnected: { disconnect && prompts.displayedTone != nil })
+        }
+        let held = Array(repeating: lit, count: 45)
+        check(interruptColorScan(held, cancelOn: ["AMBER", "MINT", "SKY"]) == "CANCEL",
+              "cancel during color challenge")
+        check(interruptColorScan(held, cancelOn: [], disconnect: true) != "OK" && prompts.displayedTone != nil,
+              "disconnect during color challenge")
+        let interruptedFace = Array(repeating: lit, count: 12) + [blank] + held
+        check(interruptColorScan(interruptedFace, cancelOn: ["TURN"]) == "CANCEL" && prompts.seen.contains("LOOK"),
+              "face gap requires a fresh turn")
+        prompts.acknowledge = false
+        check(interruptColorScan(held, cancelOn: ["TURN"]) == "CANCEL" && prompts.seen.contains("NEUTRAL"),
+              "missing tone confirmation requires turn")
+        prompts.cancelOn = []
+        prompts.acknowledge = true
+        prompts.colorCheckEnabled = false
+        let patch = BGRImage(width: 80, height: 80, pixels: Array(repeating: [UInt8(60), 90, 100], count: 6400).flatMap { $0 })
+        let frontal = FaceRow(values: [0, 0, 80, 80, 20, 24, 60, 24, 40, 40, 24, 60, 56, 60, 1])
+        let measured = LowLight.chroma(patch, face: frontal)
+        check(measured?.left.x == 0.25 && measured?.right.x == 0.25, "raw BGR cheek sampling")
+        var clipped = patch
+        for y in 0..<80 {
+            for x in 0..<40 { clipped.pixels[(y * 80 + x) * 3 + 1] = 255 }
+        }
+        check(LowLight.chroma(clipped, face: frontal) == nil, "clipped green on one cheek rejected")
+        let pixels = BGRImage(width: 1, height: 1, pixels: [0, 32, 255])
+        check(LowLight.adjust(pixels, mean: 20).pixels == [0, 60, 255] &&
+              LowLight.adjust(pixels, mean: 60).pixels == pixels.pixels &&
+              LowLight.adjust(pixels, mean: 0).pixels == pixels.pixels, "bounded shadow lift")
         // A face arriving after the old 2.5-second cutoff still needs two clear matches.
         if Config.verifyNoFaceAbortS >= 4 && Config.lockTimeoutS >= 5 {
             var delayed = quickDeps
@@ -205,6 +348,21 @@ private final class PromptHUD: DaemonHUDSession {
             frames = [warm, warm] + candidates
             return repeatDaemon.handle(command, euid: command == "VERIFY_LOCK" ? 0 : getuid())
         }
+        frames = [warm, warm, strong, strong]
+        check(repeatDaemon.handle("DIAGNOSE lock", euid: getuid()) == "MATCH" && records.last?.kind == "test",
+              "diagnostic scan is not an unlock")
+        frames = [warm, warm, strong, strong]
+        check(repeatDaemon.handle("VERIFY_LOCK", euid: getuid()) == "OK" && records.last?.reason.contains("quick-repeat") == false,
+              "diagnostic must not prime the user's quick unlock")
+        var learned = 0
+        var sample = strong
+        sample.learn = { learned += 1 }
+        frames = [warm, warm, sample, sample]
+        check(repeatDaemon.handle("DIAGNOSE lock", euid: getuid()) == "MATCH" && learned == 0
+              && records.last?.dialog == "lock", "test mode retained without learning")
+        frames = [warm, warm, strong, strong, strong]
+        check(repeatDaemon.handle("VERIFY_LOCK", euid: getuid()) == "OK"
+              && records.last?.reason.contains("quick-repeat") == true, "test preserves an existing quick unlock")
         check(repeatScan([strong, strong]) == "OK", "full scan primes quick recognition")
         check(repeatScan([strong, strong, strong, strong]) == "OK" && records.last?.reason.contains("quick-repeat") == true
               && last?.rows.count == 1, "quick recognition consumes exactly three fresh strong frames")
@@ -234,6 +392,95 @@ private final class PromptHUD: DaemonHUDSession {
         let corners = [CGPoint(x: 0, y: 0), CGPoint(x: 20, y: 0)]
         check(Facing.central(corners, CGPoint(x: 10, y: 1)) && !Facing.central(corners, nil)
             && !Facing.central(corners, CGPoint(x: 2, y: 0)), "pupil center, missing and averted")
+        func aperture(_ left: Double, _ right: Double, centered: Bool = true) -> Facing.Eyes {
+            Facing.classify(left: left, right: right, centered: centered, strict: true)
+        }
+        check(aperture(0.13, 0.14) == .transition && aperture(0.11, 0.15) == .transition,
+              "small bilateral lid delay is transitional")
+        check(aperture(0.09, 0.30) == .unknown && aperture(0.24, 0.22, centered: false) == .unknown,
+              "wink or averted gaze is not a transition")
+        check(aperture(0.11, 0.11) == .closed && aperture(0.15, 0.15) == .open &&
+              aperture(.nan, 0.09) == .unknown, "strict endpoints and invalid measurements")
+        func completes(_ series: [(Facing.Eyes, Double)]) -> Bool {
+            var check = BlinkCheck()
+            for (eyes, time) in series {
+                check.update(eyes, vector: [1,0], now: time)
+            }
+            return check.done
+        }
+        for fps in [15.0, 24, 30, 60] {
+            let step = 1 / fps
+            check(completes([(.open, 0), (.transition, step), (.closed, 2 * step),
+                             (.transition, 3 * step), (.open, 4 * step)]), "natural blink at \(fps) fps")
+        }
+        check(!completes([(.open, 0), (.transition, 0.04), (.open, 0.08)]), "partial squint")
+        check(!completes([(.open, 0), (.transition, 0.04), (.closed, 0.24), (.open, 0.30)]),
+              "lengthy ambiguous closure")
+        check(!completes([(.open, 0), (.closed, 0.03), (.unreadable, 0.07), (.open, 0.1)]),
+              "missing landmarks break continuity")
+        check(aperture(0.145, 0.175) == .transition && aperture(0.175, 0.145) == .transition,
+              "slight bilateral asymmetry is tracked in both directions")
+        check(aperture(0.12, 0.14) == .transition && aperture(0.10, 0.19) == .unknown,
+              "narrow intermediate aperture and wink remain distinct")
+        for epoch in [0.0, 123.4, 12345.6, 1234567.89] {
+            func at(_ series: [(Facing.Eyes, Double)]) -> Bool {
+                completes(series.map { ($0.0, epoch + $0.1 / 1000) })
+            }
+            for ms in [14.0, 15, 16] {
+                check(at([(.open, 0), (.closed, 100), (.open, 100 + ms)]) == (ms >= 15), "minimum closure")
+            }
+            for ms in [159.0, 160, 161] {
+                check(at([(.open, 0), (.transition, 50), (.closed, 50 + ms), (.open, 320)]) == (ms <= 160),
+                      "closing boundary independent of epoch")
+            }
+            for ms in [279.0, 280, 281] {
+                check(at([(.open, 0), (.closed, 50), (.transition, 100), (.transition, 230), (.open, 100 + ms)])
+                      == (ms <= 280), "bounded slow reopening")
+            }
+            for ms in [449.0, 450, 451] {
+                check(at([(.open, 0), (.closed, ms), (.open, ms + 100)]) == (ms <= 450), "camera gap")
+            }
+            for ms in [799.0, 800, 801] {
+                check(at([(.open, 0), (.closed, 100), (.closed, 400), (.closed, 700), (.open, 100 + ms)])
+                      == (ms <= 800), "maximum closure with continuous samples")
+            }
+        }
+        let finished: [(Facing.Eyes, Double)] = [(.open, 0), (.closed, 0.1), (.open, 0.2)]
+        check(completes(finished + [(.unreadable, 0.25), (.open, 0.35)]), "one short dropout after blink")
+        check(!completes(finished + [(.unknown, 0.25), (.open, 0.351)]), "recovery deadline")
+        check(!completes(finished + [(.unknown, 0.22), (.unknown, 0.25), (.open, 0.3)]), "no sustained dropout")
+        // Sweep camera phase relative to the blink. Never infer an uncaptured closure.
+        for fps in [15, 24, 30, 60] {
+            for phase in 0..<100 {
+                var sampled = BlinkCheck()
+                for i in 0..<fps {
+                    let ms = (Double(i) + Double(phase) / 100) * 1000 / Double(fps)
+                    let ratio: Double
+                    if ms < 300 || ms >= 430 { ratio = 0.25 }
+                    else if ms >= 340 && ms < 390 { ratio = 0.08 }
+                    else { ratio = 0.135 }
+                    sampled.update(aperture(ratio, ratio), vector: [1], now: ms / 1000)
+                }
+                if !sampled.done {
+                    check(fps == 15 && sampled.slowHint, "low cadence requests slower blink")
+                    for i in 0..<8 {
+                        let t = (Double(i) + Double(phase) / 100) / Double(fps)
+                        sampled.update((0.10..<0.24).contains(t) ? .closed : .open, vector: [1], now: 1 + t)
+                    }
+                    check(sampled.done, "guided repeat captured across phases")
+                }
+            }
+        }
+        var sensorBlink = BlinkCheck()
+        sensorBlink.update(.open, vector: [1], now: 1, presentationTime: 20)
+        sensorBlink.update(.closed, vector: [1], now: 1.12, presentationTime: 20.05)
+        sensorBlink.update(.open, vector: [1], now: 1.13, presentationTime: 20.1)
+        check(sensorBlink.done, "sensor time survives uneven processing delays")
+        sensorBlink = BlinkCheck()
+        sensorBlink.update(.open, vector: [1], now: 1, presentationTime: 20)
+        sensorBlink.update(.closed, vector: [1], now: 1.1, presentationTime: 20.1)
+        sensorBlink.update(.open, vector: [1], now: 1.2, presentationTime: 20.1)
+        check(!sensorBlink.done, "duplicate sensor timestamp")
         var blink = BlinkCheck()
         blink.update(.open, vector: [1,0], now: 0)
         blink.update(.closed, vector: [1,0], now: 0.1)
@@ -257,6 +504,32 @@ private final class PromptHUD: DaemonHUDSession {
         blinkDeps.capture = { _, _ in blinkCamera }
         blinkDeps.snapshot = { DaemonPolicy(enrolled: [[1]], liveness: false, limits: eyeLimits) }
         check(Daemon(dependencies: blinkDeps).handle("VERIFY_LOCK", euid: 0) == "OK", "blink plus gaze")
+        func followupBlink(_ extra: [DaemonObservation]) -> Bool {
+            let sequence = SequenceCapture([open, open, open, shut, open] + extra)
+            sequence.interval = 0.035
+            var fixture = blinkDeps
+            fixture.capture = { _, _ in sequence }
+            return Daemon(dependencies: fixture).handle("VERIFY_LOCK", euid: 0) == "OK" && sequence.rows.isEmpty
+        }
+        var missed = open
+        missed.eyes = { .unknown }
+        check(followupBlink([missed, open]), "no credit for unknown frame, then a verified open")
+        var scoreDip = open
+        scoreDip.score = 0.2
+        check(followupBlink([scoreDip, open, open]), "brief same-face dip requires two fresh matches")
+        var halfway = open
+        halfway.eyes = { .transition }
+        var blinkWithoutDepth = shut
+        blinkWithoutDepth.parallax = nil
+        let headMotion = Array(repeating: seen(0.8, nose: 1), count: 3)
+        let combined = SequenceCapture([open, open, open, halfway, blinkWithoutDepth, halfway, open] + headMotion)
+        combined.interval = 0.04
+        prompts.seen = []
+        blinkDeps.capture = { _, _ in combined }
+        blinkDeps.snapshot = { DaemonPolicy(enrolled: [[1]], liveness: true, limits: eyeLimits) }
+        check(Daemon(dependencies: blinkDeps).handle("VERIFY_LOCK", euid: 0) == "OK" && combined.rows.isEmpty
+              && prompts.seen.contains("BLINK") && prompts.seen.contains("TURN"),
+              "blink and gaze remain mandatory before three head-turn observations")
         var lax = SealLimits()
         lax.attention = false
         check(quick(turnedAway, lax) == "OK", "attention is a setting")
@@ -313,6 +586,30 @@ private final class PromptHUD: DaemonHUDSession {
         doubtRows = stranger
         for _ in 0..<5 { _ = counted.handle("VERIFY_DIALOG admin", euid: getuid()) }
         check(counted.handle("VERIFY_DIALOG admin", euid: getuid()) == "FAIL paused", "strangers count while a turn is asked")
+        // A request that waits for the scan starting a pause does not get a scan of its own.
+        var waiting = doubtDeps
+        waiting.now = { 9500 }
+        waiting.snapshot = {
+            var limits = SealLimits()
+            limits.failures = 1
+            return DaemonPolicy(enrolled: [[1]], liveness: false, limits: limits)
+        }
+        let scanning = DispatchSemaphore(value: 0), answered = DispatchSemaphore(value: 0)
+        var opened = 0
+        waiting.capture = { _, _ in
+            opened += 1
+            if opened > 1 { return SequenceCapture([DaemonObservation](repeating: seen(0.8), count: 310)) }
+            scanning.signal()
+            Thread.sleep(forTimeInterval: 0.3)
+            return SequenceCapture(stranger)
+        }
+        let line = Daemon(dependencies: waiting)
+        var first = ""
+        Thread { first = line.handle("VERIFY_DIALOG admin", euid: getuid()); answered.signal() }.start()
+        scanning.wait()
+        let second = line.handle("VERIFY_DIALOG admin", euid: getuid())
+        answered.wait()
+        check(first == "FAIL" && second == "FAIL paused" && opened == 1, "a pause also stops the request already waiting: \(first), \(second)")
         // Without a pause the doubt still counts.
         var endless = SealLimits()
         endless.failures = 0
@@ -386,8 +683,10 @@ private final class PromptHUD: DaemonHUDSession {
         check(hovering.handle("VERIFY_DIALOG admin", euid: getuid()) == "FAIL" && prompts.seen.contains("TURN"), "hovering is remembered")
         // Exposure that only drifts does not hold the first match back.
         var warmup = CaptureWarmup(limit: 8, delta: 1.5)
-        _ = warmup.consume(110)
-        check(warmup.consume(114) && warmup.finished, "well exposed after two frames")
+        check(warmup.consume(125), "well exposed first frame retained")
+        warmup = CaptureWarmup(limit: 8, delta: 1.5)
+        check(!warmup.consume(90), "wait for exposure drift")
+        check(warmup.consume(94) && warmup.finished, "well exposed after two frames")
         warmup = CaptureWarmup(limit: 8, delta: 1.5)
         _ = warmup.consume(10)
         check(!warmup.consume(14), "still dark")

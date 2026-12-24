@@ -67,7 +67,7 @@ final class HelperManager: ObservableObject {
     /// the administrator dialog: a program running as the user can change both the preferences and
     /// the face file, so nobody should confirm without seeing it.
     /// Without a seal yet, what differs from the defaults is named.
-    func sealChanges(threshold: Double = Settings.shared.threshold, digest: String? = nil) -> [String] {
+    func sealChanges(threshold: Double = Settings.shared.threshold, digest: String? = nil, requiringPeer: Bool? = nil) -> [String] {
         let sealed = Self.sealEntry()
         let entry = sealed ?? ["liveness": false]
         let settings = Settings.shared
@@ -77,6 +77,13 @@ final class HelperManager: ObservableObject {
             if from != to { lines.append(L(title) + ": " + text(from) + " → " + text(to)) }
         }
         let onOff: (Bool) -> String = { L($0 ? "ui.on" : "ui.off") }
+        // First, so that they are never lost below other changes. A replaced pattern is On on both sides: say that it changed.
+        func pattern(_ title: String, was: Bool, now: Bool) {
+            lines.append(L(title) + ": " + (!now ? L("ui.off") : L(was ? "shape.changed" : "ui.on")))
+        }
+        if old.shape != new.shape { pattern("shape.title", was: old.shape != nil, now: new.shape != nil) }
+        if old.path != new.path { pattern("path.title", was: old.path != nil, now: new.path != nil) }
+        add("patterns.unlock.title", old.patternUnlock, new.patternUnlock, onOff)
         if sealed != nil, let digest = digest ?? (try? enrollmentHash()), entry["sha256"] as? String != digest { lines.append(L("seal.change.faces")) }
         add("face.turn.title", Settings.HeadTurn(always: entry["liveness"] as? Bool ?? true, doubt: old.stepUp), settings.headTurn) {
             L("face.turn.\($0.rawValue)")
@@ -97,7 +104,7 @@ final class HelperManager: ObservableObject {
         if abs(bar - wanted) > 0.005 { add("set.behavior.sensitivity", bar, wanted) { String(format: "%.2f", $0) } }
         if entry["camera"] as? String != settings.sealedPrimaryCamera { lines.append(L("seal.change.camera")) }
         if (entry["backupCamera"] as? String ?? "") != settings.backupCameraID { lines.append(L("camera.backup")) }
-        add("seal.change.peer", entry["peerRequired"] as? Bool ?? false, UserDefaults.standard.bool(forKey: "peer.required"), onOff)
+        add("seal.change.peer", entry["peerRequired"] as? Bool ?? false, requiringPeer ?? UserDefaults.standard.bool(forKey: "peer.required"), onOff)
         add("security.token.idle.title", old.tokenIdle, new.tokenIdle) { SecurityOptions.duration($0) }
         add("security.token.liveness.title", old.tokenLiveness, new.tokenLiveness, onOff)
         add("dialog.keychain.title", !old.skipKeychain, !new.skipKeychain, onOff)
@@ -242,11 +249,11 @@ final class HelperManager: ObservableObject {
         }
         sealInFlight = true
         let liveness = Settings.shared.parallax, limits = Settings.shared.limits.dictionary
-        let peerRequired = UserDefaults.standard.bool(forKey: "peer.required")
+        let peerRequired = peerKey != "" && UserDefaults.standard.bool(forKey: "peer.required")
         // All of it read once, here: what the dialog names is what gets sealed.
         let camera = Settings.shared.sealedPrimaryCamera ?? ""
         let backupCamera = Settings.shared.backupCameraID
-        let reason = ([L("seal.reason")] + sealChanges(threshold: threshold, digest: expected)).joined(separator: "\n")
+        let reason = ([L("seal.reason")] + sealChanges(threshold: threshold, digest: expected, requiringPeer: peerRequired)).joined(separator: "\n")
         let generation = UUID(); sealGeneration = generation
         sealState = .pending
         NotificationCenter.default.post(name: Self.sealChanged, object: nil)
@@ -254,10 +261,20 @@ final class HelperManager: ObservableObject {
             guard self.sealInFlight, self.sealGeneration == generation else { return }
             let message = ok ? report : Self.localizedSealFailure(report)
             self.sealInFlight = false
+            // Forget is one seal transaction. Cancelled authorization must leave policy intact.
+            let peerApplied = peerKey.map {
+                SettingsPolicy.peerChangeApplied($0, written: ok, entry: Self.sealEntry())
+            }
+            if peerKey == "", peerApplied == true {
+                MainActor.assumeIsolated { PeerApproval.shared.required = false }
+            }
             self.refreshSealState()
             if !ok && message != L("seal.paused") { self.sealState = .failed(message) }
             NotificationCenter.default.post(name: Self.sealChanged, object: nil)
-            completion(ok && self.sealState == .sealed, message)
+            // Explicit peer operations report their own outcome. The settings banner
+            // still describes all outstanding changes via sealState.
+            let applied = peerApplied ?? (ok && self.sealState == .sealed)
+            completion(applied, ok && !applied && peerKey != nil ? L("peer.pair.failed") : message)
             if !self.sealQueue.isEmpty {
                 let next = self.sealQueue.removeFirst()
                 self.sealEnrollment(threshold: next.0, peerKey: next.1, completion: next.2)
@@ -483,6 +500,12 @@ final class HelperManager: ObservableObject {
     }
     func enableSudo(_ done: @escaping (Bool, String) -> Void) {
         authorizedCall({ $0.enableSudo(authorization: $1, withReply: $2) }, done)
+    }
+    func enableTouchID(_ done: @escaping (Bool, String) -> Void) {
+        probe { ok, message in
+            guard ok else { done(false, message); return }
+            self.authorizedCall({ $0.enableTouchID(authorization: $1, withReply: $2) }, done)
+        }
     }
     func setReattachFirst(_ enabled: Bool, _ done: @escaping (Bool, String) -> Void) {
         probe { ok, message in

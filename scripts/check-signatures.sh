@@ -29,7 +29,7 @@ while IFS= read -r -d '' file; do
   # Mach-O magic numbers (thin 32/64-bit either endianness, and fat/universal).
   magic="$(xxd -p -l 4 "$file" 2>/dev/null || true)"
   case "$magic" in
-    feedface|cefaedfe|feedfacf|cffaedfe|cafebabe|bebafeca) ;;
+    feedface|cefaedfe|feedfacf|cffaedfe|cafebabe|bebafeca|cafebabf|bfbafeca) ;;
     *) continue ;;
   esac
   count=$((count + 1))
