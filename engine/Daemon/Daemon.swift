@@ -309,12 +309,12 @@ struct DaemonDependencies {
     var fingers: (_ count: Int?, _ drawn: Bool) -> FingerShapeSource? = { _, _ in nil }
     /// Failures and pauses, kept so that a restarted engine does not start over.
     var savedFailures: () -> FailureState? = { nil }
-    /// What a privileged scan did, and the state after it in this engine.
-    var recordFailure: (FailureEvent, FailureState) -> Void = { _, _ in }
+    /// What the privileged scan with that id did, and the state after it in this engine.
+    var recordFailure: (FailureEvent, String, FailureState) -> Void = { _, _, _ in }
     /// The state that counts, given this engine's own: another one may have scanned too.
     var sharedFailures: (FailureState) -> FailureState = { $0 }
     /// The start of this scan is kept where it cannot be undone. Without that no success is answered.
-    var failuresOnRecord: () -> Bool = { true }
+    var failuresOnRecord: (String) -> Bool = { _ in true }
 }
 
 final class Daemon {
@@ -352,9 +352,9 @@ final class Daemon {
         failures = dependencies.savedFailures()?.restored(dependencies.now()) ?? FailureState()
     }
     /// Under `holderLock`, like every look at `failures`.
-    private func note(_ event: FailureEvent, _ limits: SealLimits) {
-        failures.apply(event, now: dependencies.now(), limits: limits)
-        dependencies.recordFailure(event, failures)
+    private func note(_ event: FailureEvent, _ scan: String, _ limits: SealLimits) {
+        failures.apply(event, scan: scan, now: dependencies.now(), limits: limits)
+        dependencies.recordFailure(event, scan, failures)
     }
     /// Another engine of this account may have counted since.
     private func refreshFailures() {
@@ -508,7 +508,7 @@ final class Daemon {
                 : verb == "VERIFY_DIALOG" ? (dialogKind == "keychain" ? "Keychain" : dialogKind == "system" ? "Password" : "Administrator")
                 : verb == "VERIFY_SUDO" ? "sudo" : verb == "VERIFY_TOKEN" ? "Mugshot Face ID" : nil)
         var answer = budget.cancelled ? "FAIL" : reply
-        if privileged && answer == "OK" && !dependencies.failuresOnRecord() {
+        if privileged && answer == "OK" && !dependencies.failuresOnRecord(scanID) {
             Log.log("refusé: MugshotHelper does not count failed scans (\(verb))")
             (answer, resultReason) = ("FAIL", "helper-unreachable")
         }
@@ -637,6 +637,16 @@ final class Daemon {
             }
             return dependencies.fingers(patterns.shape?.points.count, patterns.path != nil)
         }()
+        // On record before the camera or a pattern says anything: killing the engine does not hide
+        // what the scan saw.
+        var counting = privileged
+        if privileged { holderLock.withLock { note(.began, scanID, policy.limits) } }
+        /// Before another scan may use the camera, whose start would find this one open.
+        func stopCounting() {
+            if counting { holderLock.withLock { note(.ended, scanID, policy.limits) } }
+            counting = false
+        }
+        defer { stopCounting() }
         // The HUD follows the fingers itself: only what to look for is said, never what is right.
         if fingers != nil {
             hud?.prompt("PATTERNS " + (patterns.shape == nil ? "" : "S") + (patterns.path == nil ? "" : "P"))
@@ -649,7 +659,7 @@ final class Daemon {
                 guard let right = patterns.judge(entry) else { continue }
                 if right { return true }
                 wrongShapes += 1
-                if shapeFailed(policy.limits) { wrongShapes = Self.shapeTries }
+                if shapeFailed(scanID, policy.limits) { wrongShapes = Self.shapeTries }
                 hud?.prompt("SHAPE_WRONG")
                 if wrongShapes >= Self.shapeTries { fingers.close() }
             }
@@ -672,8 +682,9 @@ final class Daemon {
                       ProcessInfo.processInfo.systemUptime < (shapePending() ? scanEnd : wait) {
                     if shapeHeld() {
                         fingers?.close()
-                        return approveShape(budget: budget, hud: hud, peer: peer, reason: &reason, prompt: &finalPrompt, lockScreen: lockScreen) {
+                        return approveShape(scan: scanID, budget: budget, hud: hud, peer: peer, reason: &reason, prompt: &finalPrompt, lockScreen: lockScreen) {
                             cameraReleased = true
+                            stopCounting()
                             release()
                         }
                     }
@@ -721,7 +732,6 @@ final class Daemon {
         var matched = false, shapeMatched = false
         // Given up by a person or the program that asked, not by the clock.
         func abandoned() -> Bool { budget.disconnected() || hud?.cancelled == true }
-        var counting = privileged
         // Counted even when the request was cancelled: stopping early must not hide a failure.
         defer {
             // The owner's shape says nothing about the faces seen, for or against.
@@ -739,14 +749,10 @@ final class Daemon {
                     event = .faceHovered
                 }
             }
-            if counting || event != .ended { holderLock.withLock { note(event, policy.limits) } }
-        }
-        // On record before anything is known: killing the engine does not hide what the scan saw.
-        if privileged { holderLock.withLock { note(.began, policy.limits) } }
-        /// Before another scan may use the camera, whose start would find this one open.
-        func stopCounting() {
-            if counting { holderLock.withLock { note(.ended, policy.limits) } }
-            counting = false
+            if event != .ended {
+                counting = false
+                holderLock.withLock { note(event, scanID, policy.limits) }
+            }
         }
         let strictEyes = policy.limits.blink || policy.limits.gaze
         var blink = BlinkCheck()
@@ -758,7 +764,7 @@ final class Daemon {
             if hud?.cancelled == true { reason = "cancelled"; return "CANCEL" }
             if shapeHeld() {
                 fingers?.close()
-                let reply = approveShape(budget: budget, hud: hud, peer: peer, reason: &reason, prompt: &finalPrompt, lockScreen: lockScreen) {
+                let reply = approveShape(scan: scanID, budget: budget, hud: hud, peer: peer, reason: &reason, prompt: &finalPrompt, lockScreen: lockScreen) {
                     capture.close()
                     cameraReleased = true
                     stopCounting()
@@ -1086,15 +1092,15 @@ final class Daemon {
     }
     private func shapePaused() -> Bool { holderLock.withLock { failures.shape.paused(dependencies.now()) } }
     /// Counts a wrong shape; true when that starts a pause.
-    private func shapeFailed(_ limits: SealLimits) -> Bool {
+    private func shapeFailed(_ scan: String, _ limits: SealLimits) -> Bool {
         holderLock.withLock {
-            note(.shapeFailed, limits)
+            note(.shapeFailed, scan, limits)
             return failures.shape.paused(dependencies.now())
         }
     }
     /// The shape was right: the other Mac is still asked, and a cancel still wins.
     private func approveShape(
-        budget: RequestBudget, hud: DaemonHUDSession?, peer: ((DaemonHUDSession?) -> Bool)?, reason: inout String,
+        scan: String, budget: RequestBudget, hud: DaemonHUDSession?, peer: ((DaemonHUDSession?) -> Bool)?, reason: inout String,
         prompt: inout String, lockScreen: Bool, freeCamera: () -> Void
     ) -> String {
         prompt = "FAIL"
@@ -1112,7 +1118,7 @@ final class Daemon {
         guard !budget.cancelled else { reason = "cancelled"; return "FAIL" }
         // The screen may have been locked during the scan or while the other Mac was deciding.
         guard lockScreen || dependencies.atTheMac(.infinity) else { reason = "cancelled session"; return "FAIL" }
-        holderLock.withLock { note(.shapeMatched, SealLimits()) }
+        holderLock.withLock { note(.shapeMatched, scan, SealLimits()) }
         Log.log("pattern matched")
         reason = "finger-shape"
         prompt = "SHAPE_OK"

@@ -182,7 +182,7 @@ private final class PromptHUD: DaemonHUDSession {
         var kept: FailureState?
         var keptDeps = limitDeps
         keptDeps.savedFailures = { kept }
-        keptDeps.recordFailure = { kept = $1 }
+        keptDeps.recordFailure = { kept = $2 }
         func restartedScan(_ kind: [DaemonObservation]) -> String {
             rows = kind
             return Daemon(dependencies: keptDeps).handle("VERIFY_DIALOG admin", euid: getuid())
@@ -193,10 +193,10 @@ private final class PromptHUD: DaemonHUDSession {
         check(restartedScan(owner) == "OK" && kept == FailureState(), "a match forgets")
         // An engine killed during a scan: what it saw counts. One that ends without a face does not.
         for _ in 0..<3 {
-            kept?.open = true
+            kept?.open = "killed"
             rows = [DaemonObservation](repeating: DaemonObservation(score: 0, brightness: 100, singleFace: false, anyFace: false), count: 4)
             _ = Daemon(dependencies: keptDeps).handle("VERIFY_DIALOG admin", euid: getuid())
-            check(kept?.open == false, "a scan that ended is closed")
+            check(kept?.open == nil, "a scan that ended is closed")
         }
         check(restartedScan(owner) == "FAIL paused", "killing the engine does not hide failures")
         limitClock += 301
@@ -205,20 +205,25 @@ private final class PromptHUD: DaemonHUDSession {
         var twoDeps = keptDeps
         twoDeps.savedFailures = { nil }
         twoDeps.sharedFailures = { _ in common }
-        twoDeps.recordFailure = { event, _ in common.apply(event, now: limitClock, limits: custom) }
+        twoDeps.recordFailure = { event, scan, _ in common.apply(event, scan: scan, now: limitClock, limits: custom) }
         let one = Daemon(dependencies: twoDeps), two = Daemon(dependencies: twoDeps)
         func scan(_ engine: Daemon, _ kind: [DaemonObservation]) -> String { rows = kind; return engine.handle("VERIFY_DIALOG admin", euid: getuid()) }
         check([scan(one, stranger), scan(two, stranger), scan(one, stranger)] == ["FAIL", "FAIL", "FAIL"]
               && scan(two, owner) == "FAIL paused", "two engines share one count")
         limitClock += 301
         var recorded = false, events = [FailureEvent]()
-        twoDeps.failuresOnRecord = { recorded }
-        twoDeps.recordFailure = { event, _ in events.append(event); common.apply(event, now: limitClock, limits: custom) }
+        twoDeps.failuresOnRecord = { _ in recorded }
+        twoDeps.recordFailure = { event, scan, _ in events.append(event); common.apply(event, scan: scan, now: limitClock, limits: custom) }
         let bound = Daemon(dependencies: twoDeps)
         check(scan(bound, owner) == "FAIL", "no success without its start on record")
         recorded = true
         events = []
         check(scan(bound, owner) == "OK" && events == [.began, .faceMatched], "one start and one end")
+        // No camera: a pattern alone can still answer, and has its start on record too.
+        events = []
+        twoDeps.capture = { _, _ in throw CoreError.invalid("camera") }
+        _ = Daemon(dependencies: twoDeps).handle("VERIFY_DIALOG admin", euid: getuid())
+        check(events == [.began, .ended], "a scan without a camera starts and ends too")
         custom.failures = 0
         check(strictScan(owner) == "OK", "no limit")
         // Face ID by default: a frontal face authenticates at once; more is asked only when needed.

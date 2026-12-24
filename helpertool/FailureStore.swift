@@ -9,13 +9,13 @@ final class FailureStore: NSObject, MugshotFailureProtocol {
     /// `uid`: of the connection. `busy`: keeps the helper from its idle exit.
     init(uid: uid_t, busy: @escaping (Bool) -> Void) { (self.uid, self.busy) = (uid, busy) }
 
-    func record(_ event: String, withReply reply: @escaping (Bool) -> Void) {
-        guard let event = FailureEvent(rawValue: event) else { return reply(false) }
+    func record(_ event: String, scan: String, token: String, withReply reply: @escaping (Bool) -> Void) {
+        guard let event = FailureEvent(rawValue: event), UUID(uuidString: scan) != nil, UUID(uuidString: token) != nil else { return reply(false) }
         busy(true)
         Self.queue.async { [uid, busy] in
             let paths = InstallerPaths.forRunningBinary()
             let limits = Self.limits(uid, seal: paths.sealPath)
-            reply(limits.map { Self.apply(event, uid: uid, limits: $0, directory: paths.stateDir) } ?? false)
+            reply(limits.map { Self.apply(event, scan: scan, token: token, uid: uid, limits: $0, directory: paths.stateDir) } ?? false)
             busy(false)
         }
     }
@@ -30,7 +30,7 @@ final class FailureStore: NSObject, MugshotFailureProtocol {
         return SealLimits(entry[SealLimits.key]) ?? SealLimits()
     }
 
-    static func apply(_ event: FailureEvent, uid: uid_t, limits: SealLimits, directory: String, owner: uid_t = 0,
+    static func apply(_ event: FailureEvent, scan: String, token: String, uid: uid_t, limits: SealLimits, directory: String, owner: uid_t = 0,
                       now: TimeInterval = ProcessInfo.processInfo.systemUptime) -> Bool {
         var folder = stat()
         guard lstat(directory, &folder) == 0, folder.st_mode & S_IFMT == S_IFDIR, folder.st_uid == owner, folder.st_mode & 0o022 == 0
@@ -38,8 +38,9 @@ final class FailureStore: NSObject, MugshotFailureProtocol {
         let path = FailureRecord.path(uid, in: directory)
         let before = FailureRecord.read(path, owner: owner)
         var state = before?.restored(now) ?? FailureState()
-        state.apply(event, now: now, limits: limits)
-        if state == before { return true }
+        if state.last == token { return true }
+        state.apply(event, scan: scan, now: now, limits: limits)
+        state.last = token
         guard let data = FailureRecord.encode(state) else { return false }
         var template = Array((directory + "/.failures.XXXXXX").utf8CString)
         let output = mkstemp(&template)

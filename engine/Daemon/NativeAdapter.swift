@@ -135,8 +135,8 @@ private final class FailureReporter {
     /// Events on their way to the helper; whether it has taken every one so far. Under `lock`.
     private let lock = NSCondition()
     private var sending = 0, complete = true
-    /// Whether the helper has the start of the last scan; nil until it answers.
-    private var began: Bool? = true
+    /// The last scans, and whether the helper has their start; nil until it answers.
+    private var starts: [(scan: String, taken: Bool?)] = []
     private let files = DispatchQueue(label: "faceid.failures.file"), calls = DispatchQueue(label: "faceid.failures.helper")
     private var connection: NSXPCConnection?   // on `calls`
 
@@ -145,17 +145,19 @@ private final class FailureReporter {
         guard let counted = FailureRecord.read(shared) else { return kept }
         guard let kept else { return counted }
         // The helper missed something that this account's engine counted before it was restarted.
-        let both = counted.stricter(kept)
+        var both = counted.stricter(kept)
+        both.open = counted.open ?? kept.open
         lock.withLock { complete = both == counted }
         return both
     }
     /// Asked before a success is answered. A scan that was stopped before its start was on record
     /// cannot have succeeded, so stopping one early gains nothing.
-    func onRecord() -> Bool {
+    func onRecord(_ scan: String) -> Bool {
         let limit = Date().addingTimeInterval(6)
         let taken = lock.withLock { () -> Bool in
-            while began == nil, lock.wait(until: limit) {}
-            return began == true
+            func start() -> Bool?? { starts.first { $0.scan == scan }?.taken }
+            while start() == .some(nil), lock.wait(until: limit) {}
+            return start() == true
         }
         // This account can unregister the helper. Where it has counted before, it has to.
         var info = stat()
@@ -167,7 +169,7 @@ private final class FailureReporter {
         guard sending == 0, let counted = FailureRecord.read(shared) else { return mine }
         return complete ? counted : counted.stricter(mine)
     }
-    func record(_ event: FailureEvent, _ state: FailureState) {
+    func record(_ event: FailureEvent, _ scan: String, _ state: FailureState) {
         let write = { [own] in
             guard let data = FailureRecord.encode(state) else { return }
             try? LogicStorage.atomic(data, to: own)
@@ -176,13 +178,14 @@ private final class FailureReporter {
         if [.faceFailed, .shapeFailed].contains(event) { files.sync(execute: write) } else { files.async(execute: write) }
         lock.withLock {
             sending += 1
-            if event == .began { began = nil }
+            if event == .began { starts = starts.suffix(15) + [(scan, nil)] }
         }
+        let token = UUID().uuidString
         calls.async { [self] in
             // Once more when the connection broke: the helper may just have ended because it was
             // idle. Not after silence: it may still count this one.
-            var taken = send(event)
-            if taken == nil { taken = send(event) }
+            var taken = send(event, scan, token)
+            if taken == nil { taken = send(event, scan, token) }
             let done = taken == true
             lock.withLock {
                 sending -= 1
@@ -190,14 +193,14 @@ private final class FailureReporter {
                 // After a match nothing that was missed counts any more.
                 complete = done && (complete || event == .faceMatched)
                 if event == .began {
-                    began = done
+                    if let i = starts.firstIndex(where: { $0.scan == scan }) { starts[i].taken = done }
                     lock.broadcast()
                 }
             }
         }
     }
     /// nil when the connection broke.
-    private func send(_ event: FailureEvent) -> Bool? {
+    private func send(_ event: FailureEvent, _ scan: String, _ token: String) -> Bool? {
         if connection == nil {
             let new = NSXPCConnection(machServiceName: "us.myong.mugshot.Helper", options: .privileged)
             new.remoteObjectInterface = NSXPCInterface(with: MugshotFailureProtocol.self)
@@ -206,7 +209,7 @@ private final class FailureReporter {
         }
         let done = DispatchSemaphore(value: 0), answer = Answer()
         let proxy = connection?.remoteObjectProxyWithErrorHandler { _ in answer.broken = true; done.signal() } as? MugshotFailureProtocol
-        proxy?.record(event.rawValue) { answer.taken = $0; done.signal() }
+        proxy?.record(event.rawValue, scan: scan, token: token) { answer.taken = $0; done.signal() }
         if proxy != nil, done.wait(timeout: .now() + 5) == .success, !answer.broken { return answer.taken }
         let broken = answer.broken
         connection?.invalidate()

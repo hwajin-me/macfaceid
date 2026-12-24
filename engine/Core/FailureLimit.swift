@@ -46,32 +46,30 @@ enum FailureEvent: String, CaseIterable { case began, ended, faceMatched, faceFa
 struct FailureState: Codable, Equatable {
     var face = FailureLimit(), shape = FailureLimit()
     var shapePauses = 0
-    /// A scan began and did not end yet. Still so when the next one begins: its engine was killed,
-    /// maybe because it was about to fail.
-    var open = false
+    /// The scan that began and did not end yet. Still there when the next one begins: its engine was
+    /// killed, maybe because it was about to fail.
+    var open: String?
+    /// The last event taken, sent again when its answer was lost.
+    var last: String?
 
     func restored(_ now: TimeInterval) -> FailureState {
-        FailureState(face: face.restored(now), shape: shape.restored(now), shapePauses: max(0, min(shapePauses, 6)), open: open)
+        FailureState(face: face.restored(now), shape: shape.restored(now), shapePauses: max(0, min(shapePauses, 6)), open: open, last: last)
     }
     func stricter(_ other: FailureState) -> FailureState {
         FailureState(face: face.stricter(other.face), shape: shape.stricter(other.shape),
-                     shapePauses: max(shapePauses, other.shapePauses), open: open || other.open)
+                     shapePauses: max(shapePauses, other.shapePauses), open: open ?? other.open, last: last)
     }
-    mutating func apply(_ event: FailureEvent, now: TimeInterval, limits: SealLimits) {
+    /// The end of one scan never closes another.
+    mutating func apply(_ event: FailureEvent, scan: String, now: TimeInterval, limits: SealLimits) {
+        if ![.began, .shapeMatched, .shapeFailed].contains(event), open == scan { open = nil }
         switch event {
         case .began:
-            if open { face.failed(now, limits) }
-            open = true
-        case .ended: open = false
-        case .faceMatched:
-            open = false
-            face.matched()
-        case .faceFailed:
-            open = false
-            face.failed(now, limits)
-        case .faceHovered:
-            open = false
-            face.hovered()
+            if open != nil && open != scan { face.failed(now, limits) }
+            open = scan
+        case .ended: break
+        case .faceMatched: face.matched()
+        case .faceFailed: face.failed(now, limits)
+        case .faceHovered: face.hovered()
         case .shapeMatched:
             shapePauses = 0
             shape.matched()
@@ -121,5 +119,6 @@ struct FailureRecord: Codable {
 
 /// The only thing MugshotHelper does for the engine. The app has its own interface.
 @objc(MugshotFailureProtocol) protocol MugshotFailureProtocol {
-    func record(_ event: String, withReply reply: @escaping (Bool) -> Void)
+    /// `scan` and `token` are UUIDs; the token is new for each event and the same when it is sent again.
+    func record(_ event: String, scan: String, token: String, withReply reply: @escaping (Bool) -> Void)
 }
