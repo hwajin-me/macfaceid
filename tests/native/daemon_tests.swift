@@ -21,11 +21,14 @@ private final class SequenceCapture: DaemonCapture {
     var switches = 0
     func switchToBackup() -> Bool { switches += 1; return true }
     var rows: [DaemonObservation]
+    /// Decides the frame from what happened so far, once `rows` are gone: no counting of frames
+    /// against a clock that a busy machine stretches.
+    var scene: (() -> DaemonObservation?)?
     init(_ rows: [DaemonObservation]) { self.rows = rows }
     func next() throws -> DaemonObservation? {
         if interval > 0 { Thread.sleep(forTimeInterval: interval) }
-        guard !rows.isEmpty else { return nil }
-        var row = rows.removeFirst()
+        guard let next = rows.isEmpty ? scene?() : rows.removeFirst() else { return nil }
+        var row = next
         if even {
             clock = clock.map { $0 + interval } ?? ProcessInfo.processInfo.systemUptime
             row.arrived = clock
@@ -290,8 +293,9 @@ private final class PromptHUD: DaemonHUDSession {
               "dark scan runs all three synchronized tones before normal matching")
         prompts.seen = []
         prompts.illuminationCount = 2
-        let routes = SequenceCapture([blank, blank] + Array(repeating: dark, count: 50)
-                                     + Array(repeating: lit, count: 56))
+        let routes = SequenceCapture([blank, blank])
+        // Dark until the second camera has the second display.
+        routes.scene = { prompts.seen.filter { $0 == "DISPLAY 1" }.count < 2 ? dark : lit }
         routes.interval = 0.05
         litDeps.snapshot = { DaemonPolicy(enrolled: [[1]], liveness: false, backupCamera: "fixture") }
         litDeps.capture = { _, _ in routes }
