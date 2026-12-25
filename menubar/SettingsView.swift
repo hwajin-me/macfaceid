@@ -153,7 +153,7 @@ struct SettingsView: View {
             aliases = "overview status diagnostics uninstall 개요 상태 진단 제거"
         case .general:
             keys = ["menu.login", "ui.show-dock", "ui.show-menu", "settings.menuIcon",
-                    "camera.keepOnAC.title", "camera.keepOnAC.desc"]
+                    "camera.keepOnAC.title", "camera.keepOnAC.desc", "camera.always.title"]
             aliases = "general startup login dock menu bar camera name device location place power profiles standby always charging battery ac adapter plugged connected 일반 시작 로그인 독 메뉴 막대 카메라 이름 기기 장소 위치 전원 프로필 대기 항상 충전 배터리 전원연결 연결"
         case .update:
             keys = ["settings.version", "settings.update"]
@@ -2089,10 +2089,14 @@ private struct StandbyOptions: View {
     @State private var devices = Cameras.fixedDevices()
 
     var body: some View {
+        Toggle(isOn: $settings.standby.alwaysOn) {
+            SettingLabel(title: L("camera.always.title"), detail: L("camera.always.desc"))
+        }
         Toggle(isOn: $settings.standby.enabled) {
             SettingLabel(title: L("camera.keepOnAC.title"), detail: L("camera.keepOnAC.desc"))
         }
-        if settings.standby.enabled {
+        .disabled(settings.standby.alwaysOn)
+        if settings.standby.enabled && !settings.standby.alwaysOn {
             ForEach($settings.standby.rules) { $rule in
                 DisclosureGroup {
                     Picker(L("standby.power"), selection: $rule.filter.power) {

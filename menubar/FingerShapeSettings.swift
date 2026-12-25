@@ -57,7 +57,7 @@ struct FingerShapeSheet: View {
     }
 
     private var pad: some View {
-        PatternPad(frame: session.frame, showsPoints: false, result: session.result)
+        PatternPad(frame: session.frame, showsPoints: false, size: session.size, result: session.result)
             .aspectRatio(session.size.x / session.size.y, contentMode: .fit)
             .frame(height: 230)
             .accessibilityHidden(true)

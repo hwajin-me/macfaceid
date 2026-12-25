@@ -63,7 +63,7 @@ extension Feature {
         facts.allowed = environment.allowed
         facts.conditionsUsed = !environment.allowed || environment.configuration.profiles.contains { $0.rules.enabled }
         facts.backupSet = !settings.backupCameraID.isEmpty
-        facts.standby = settings.standby.enabled
+        facts.standby = settings.standby.active
         facts.hud = settings.hud
         facts.hasNotch = !NotchHaptics.connectedNotches().isEmpty
         facts.haptics = NotchHaptics.enabled()
@@ -166,7 +166,18 @@ extension Feature {
         case .install, .reinstall:
             switch feature {
             case .helper: renewHelper(done)
-            case .touchID: helper.withHelper({ helper.enableTouchID($0) }, needsApproval: L("feature.helper.approve"), done)
+            case .touchID:
+                // macOS refuses the helper's writes to /etc/pam.d without Full Disk Access, and a
+                // background service cannot ask for it.
+                helper.withHelper({ reply in
+                    helper.checkAccess { ok, _ in
+                        guard ok else {
+                            helper.openFullDiskAccess()
+                            return reply(false, L("setup.step.fda.detail") + " " + L("feature.touchid.access"))
+                        }
+                        helper.enableTouchID(reply)
+                    }
+                }, needsApproval: L("feature.helper.approve"), done)
             default: put(facts.parts(for: feature), done)
             }
         case .open: finish(nil)

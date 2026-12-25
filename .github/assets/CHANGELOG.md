@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+- Settings › General › Always keep the camera on: the camera runs from the start and comes back after sleep, a restart of the engine or use by another app, instead of only staying on after a scan. Test scans, dialogs and sudo share it.
+- sudo in Terminal asks for your face, your trackpad pattern, Touch ID and the password at the same time; the first to succeed is used and the others close. Update the sudo component to get it.
+- Turning on Touch ID for sudo no longer ends in "Operation not permitted": Mugshot opens Full Disk Access and says what to turn on.
+- Finger shapes accept a less exact placement.
+- The nine points of a drawn path are a phone-sized square in the middle of the trackpad instead of all of it. Paths you already set stay valid.
+
 ## [2.1.1] - 2026-12-25
 
 - The menu bar icon pulses while your face is being scanned.

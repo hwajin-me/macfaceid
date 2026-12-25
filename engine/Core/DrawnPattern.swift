@@ -1,19 +1,28 @@
 import Foundation
 
-// Beta: a path drawn with one finger over nine points of the trackpad, as on a phone. The points
-// are places on the trackpad itself, so its edges guide the hand. Like the finger shape it can be
+// Beta: a path drawn with one finger over nine points, as on a phone. The points
+// are a phone-sized square in the middle of the trackpad, the same in millimetres on every one. Like the finger shape it can be
 // watched and copied. The sealed value is in SealLimits.swift.
 
 extension DrawnPattern {
+    /// Millimetres between neighbouring points; less only on a trackpad too small for it.
+    static let pitch = 20.0
+    static func pitch(on size: FingerPoint) -> Double { min(pitch, size.x / 3, size.y / 3) }
     /// Centre of a point, 0...1 from the bottom left. Points count from the top left, row by row.
-    static func centre(_ node: Int) -> FingerPoint {
-        FingerPoint(x: (Double(node % 3) + 0.5) / 3, y: (2.5 - Double(node / 3)) / 3)
+    /// `size`: the trackpad in millimetres.
+    static func centre(_ node: Int, on size: FingerPoint) -> FingerPoint {
+        let step = pitch(on: size)
+        return FingerPoint(x: 0.5 + Double(node % 3 - 1) * step / size.x, y: 0.5 + Double(1 - node / 3) * step / size.y)
     }
     /// The point under a finger, if it is close to one.
-    static func node(at p: FingerPoint) -> Int? {
-        guard (0...1).contains(p.x), (0...1).contains(p.y) else { return nil }
-        let node = min(2, Int(p.x * 3)) + 3 * (2 - min(2, Int(p.y * 3))), c = centre(node)
-        return hypot((p.x - c.x) * 3, (p.y - c.y) * 3) <= 0.38 ? node : nil
+    static func node(at p: FingerPoint, on size: FingerPoint) -> Int? {
+        guard (0...1).contains(p.x), (0...1).contains(p.y), size.x > 0, size.y > 0 else { return nil }
+        let step = pitch(on: size)
+        // In steps from the middle point.
+        let x = (p.x - 0.5) * size.x / step, y = (0.5 - p.y) * size.y / step
+        let column = x.rounded(), row = y.rounded()
+        guard abs(column) <= 1, abs(row) <= 1, hypot(x - column, y - row) <= 0.38 else { return nil }
+        return Int(column) + 1 + 3 * (Int(row) + 1)
     }
 }
 
@@ -63,7 +72,7 @@ struct PatternStroke {
             // Moving before the rest is over is only the pointer.
             guard hypot(mm.x - landed.x, mm.y - landed.y) <= Self.drift else { end(.blocked); break }
             guard now - since >= Self.rest else { break }
-            guard let start = DrawnPattern.node(at: p) else { end(.blocked); break }
+            guard let start = DrawnPattern.node(at: p, on: size) else { end(.blocked); break }
             (phase, nodes, previous, tip) = (.drawing, [start], p, p)
         case .drawing:
             // A fast finger skips frames: look along the way too.
@@ -71,7 +80,7 @@ struct PatternStroke {
             for i in 1...steps {
                 let t = Double(i) / Double(steps)
                 let q = FingerPoint(x: previous.x + (p.x - previous.x) * t, y: previous.y + (p.y - previous.y) * t)
-                if let node = DrawnPattern.node(at: q) { nodes = DrawnPattern.adding(node, to: nodes) }
+                if let node = DrawnPattern.node(at: q, on: size) { nodes = DrawnPattern.adding(node, to: nodes) }
             }
             (previous, tip) = (p, p)
         case .blocked: break

@@ -236,6 +236,7 @@ extension Daemon {
     }
     static func native() -> Daemon {
         let gate = PeerGate(), failures = FailureReporter()
+        Camera.keepOn { (try? Seal().snapshot(required: true))?.camera }
         return Daemon(
             dependencies: DaemonDependencies(
                 protectedInstall: { protectedAssets() },

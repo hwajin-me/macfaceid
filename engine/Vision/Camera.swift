@@ -65,9 +65,66 @@ final class Camera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
 
     /// A camera for one scan: the idle one when it is the same choice and still there.
     static func open(index: Int?, uniqueID: String?, privileged: Bool) throws -> Camera {
+        // The keeper may be starting this very camera: waiting takes no longer than starting it here.
+        try starting.withLock {
+            let camera = try take(index: index, uniqueID: uniqueID, privileged: privileged)
+            idleLock.withLock { scanning.add(camera) }
+            return camera
+        }
+    }
+    /// The same device this choice would open, so a test, a dialog and sudo share the warm one.
+    private func suits(index: Int?, uniqueID: String?, privileged: Bool) -> Bool {
+        if let uniqueID { return device.uniqueID == uniqueID && !(privileged && isVirtual) }
+        return (privileged || index == nil) && device.deviceType == .builtInWideAngleCamera
+    }
+    private static let starting = NSLock()
+    /// Handed to a scan and not given back yet, started or not. Under `idleLock`.
+    private static let scanning = NSHashTable<Camera>.weakObjects()
+    private static var keeper: DispatchSourceTimer?
+    /// Keeps the camera on from now, when the settings say so. `choice`: the camera privileged scans use.
+    static func keepOn(choice: @escaping () -> String?) {
+        guard keeper == nil, filters.contains(where: { $0.resident == true }) else { return }
+        let timer = DispatchSource.makeTimerSource(queue: DispatchQueue(label: "faceid.camera.keeper", qos: .utility))
+        timer.schedule(deadline: .now(), repeating: .seconds(2), leeway: .milliseconds(200))
+        var retry: TimeInterval = 0
+        timer.setEventHandler {
+            guard ProcessInfo.processInfo.systemUptime >= retry else { return }
+            // A camera that does not start, or stops again, is left alone for a while: its light must not blink.
+            retry = ProcessInfo.processInfo.systemUptime + resume(choice)
+        }
+        keeper = timer
+        timer.resume()
+    }
+    /// Seconds to leave it alone.
+    private static func resume(_ choice: () -> String?) -> TimeInterval {
+        starting.withLock {
+            let busy = idleLock.withLock { !scanning.allObjects.isEmpty || idle?.camera.session.isRunning == true }
+            // Never the one to ask for permission.
+            guard !busy, AVCaptureDevice.authorizationStatus(for: .video) == .authorized else { return 0 }
+            guard let camera = (try? take(index: nil, uniqueID: choice(), privileged: true))
+                ?? (try? take(index: Config.cameraIndex, uniqueID: ProcessInfo.processInfo.environment["FACEID_CAMERA_ID"], privileged: false))
+            else { return 15 }
+            // Not a fixed choice: it could not be kept.
+            guard let key = camera.key else { return 15 }
+            guard camera.shouldStayOn, !camera.device.isSuspended, !camera.device.isInUseByAnotherApplication else {
+                // Configured, but off, until it is free.
+                idleLock.withLock { idle = (key, camera) }
+                return 0
+            }
+            guard camera.start(), camera.waitForFrame(timeout: 3) else {
+                camera.stop()
+                Log.log("camera: could not be kept on")
+                return 15
+            }
+            camera.park()
+            return 5
+        }
+    }
+    private static func take(index: Int?, uniqueID: String?, privileged: Bool) throws -> Camera {
         let key = "\(privileged) \(index ?? -1) \(uniqueID ?? "")"
         let kept = idleLock.withLock { () -> Camera? in
-            guard let idle, idle.key == key, idle.camera.device.isConnected,
+            guard let idle, idle.key == key || idle.camera.suits(index: index, uniqueID: uniqueID, privileged: privileged),
+                  idle.camera.device.isConnected,
                   !idle.camera.device.isSuspended else { return nil }
             Self.idle = nil
             powerMonitor?.cancel()
@@ -100,6 +157,7 @@ final class Camera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
     }
     /// Keeps a healthy configured session. Only a matching rule can keep the last used device running.
     func park() {
+        defer { Self.idleLock.withLock { Self.scanning.remove(self) } }
         let healthy = session.isRunning && recentlyDelivered
         guard healthy, let key else { stop(); return }
         let keepRunning = shouldStayOn && !device.isInUseByAnotherApplication

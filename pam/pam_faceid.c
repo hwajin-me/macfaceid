@@ -36,6 +36,9 @@
 #include <time.h>
 #include <OpenDirectory/OpenDirectory.h>
 #include <dlfcn.h>
+#include <dispatch/dispatch.h>
+#include <objc/message.h>
+#include <objc/runtime.h>
 
 #include <security/pam_appl.h>
 #include <security/pam_modules.h>
@@ -285,7 +288,113 @@ static void mugshot_restore_tty(int tty, const struct termios *saved, int when) 
     FACEID_FAIL("could not restore the terminal settings");
 }
 
-static int concurrent_sudo(const char *user, int fd, int timeout_s, bool touchid_allowed) {
+#ifndef MUGSHOT_TEST_TOUCHID
+/* LocalAuthentication, loaded only when used. Biometrics only (policy 1), for this account: 1019
+ * is the option Apple's pam_tid passes the user's ID with, 2 the public reason. */
+static void *mugshot_touchid_new(void) {
+    if (!dlopen("/System/Library/Frameworks/LocalAuthentication.framework/LocalAuthentication", RTLD_NOW)) return NULL;
+    id class = (id)objc_getClass("LAContext");
+    SEL evaluate = sel_registerName("evaluatePolicy:options:error:");
+    if (!class || !class_respondsToSelector((Class)class, evaluate)) return NULL;
+    id context = ((id (*)(id, SEL))objc_msgSend)(class, sel_registerName("new"));
+    /* No "Use Password" button: the terminal already asks for it. */
+    if (context) ((void (*)(id, SEL, CFStringRef))objc_msgSend)(context, sel_registerName("setLocalizedFallbackTitle:"), CFSTR(""));
+    return context;
+}
+static bool mugshot_touchid_evaluate(void *context, uid_t uid) {
+    int reason_key = 2, user_key = 1019, user = (int)uid;
+    const void *keys[] = { CFNumberCreate(NULL, kCFNumberIntType, &reason_key), CFNumberCreate(NULL, kCFNumberIntType, &user_key) };
+    const void *values[] = { CFSTR("sudo"), CFNumberCreate(NULL, kCFNumberIntType, &user) };
+    bool accepted = false;
+    if (keys[0] && keys[1] && values[1]) {
+        CFDictionaryRef options = CFDictionaryCreate(NULL, keys, values, 2,
+                                                     &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+        CFErrorRef error = NULL;
+        id result = options ? ((id (*)(id, SEL, long, CFDictionaryRef, CFErrorRef *))objc_msgSend)(
+            (id)context, sel_registerName("evaluatePolicy:options:error:"), 1, options, &error) : NULL;
+        accepted = result != NULL && error == NULL;
+        if (!accepted) FACEID_INFO("Touch ID next to Face ID: not accepted (%ld)", error ? (long)CFErrorGetCode(error) : 0L);
+        if (options) CFRelease(options);
+    }
+    if (keys[0]) CFRelease(keys[0]);
+    if (keys[1]) CFRelease(keys[1]);
+    if (values[1]) CFRelease(values[1]);
+    return accepted;
+}
+static void mugshot_touchid_invalidate(void *context) {
+    ((void (*)(id, SEL))objc_msgSend)((id)context, sel_registerName("invalidate"));
+}
+static void mugshot_touchid_release(void *context) {
+    ((void (*)(id, SEL))objc_msgSend)((id)context, sel_registerName("release"));
+}
+#endif
+extern void *objc_autoreleasePoolPush(void);
+extern void objc_autoreleasePoolPop(void *pool);
+
+/* Asks for Touch ID on another thread. `fd` gets one byte, '1' when accepted, then closes. */
+typedef struct { void *context; int fd; } mugshot_touchid;
+static mugshot_touchid mugshot_touchid_begin(uid_t uid) {
+    mugshot_touchid touch = { NULL, -1 };
+    /* PAM unloads this module when sudo is done: its code stays, should the thread still run. */
+    Dl_info self;
+    if (!dladdr((const void *)&mugshot_touchid_begin, &self) || !self.dli_fname) return touch;
+#ifndef MUGSHOT_TEST_TOUCHID
+    if (!dlopen(self.dli_fname, RTLD_NOW | RTLD_NODELETE)) return touch;
+#endif
+    void *context = mugshot_touchid_new();
+    int ends[2];
+    if (!context) return touch;
+    if (pipe(ends) != 0) { mugshot_touchid_release(context); return touch; }
+    fcntl(ends[0], F_SETFD, FD_CLOEXEC);
+    fcntl(ends[1], F_SETFD, FD_CLOEXEC);
+    fcntl(ends[1], F_SETNOSIGPIPE, 1);
+    touch.context = context;
+    touch.fd = ends[0];
+    const int out = ends[1];
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        void *pool = objc_autoreleasePoolPush();
+        char verdict = mugshot_touchid_evaluate(context, uid) ? '1' : '0';
+        (void)write(out, &verdict, 1);
+        close(out);
+        objc_autoreleasePoolPop(pool);
+    });
+    return touch;
+}
+/* The answer once `fd` is readable. Only a full, positive one accepts. */
+static bool mugshot_touchid_accepted(mugshot_touchid *touch) {
+    char verdict = '0';
+    ssize_t n;
+    do { n = read(touch->fd, &verdict, 1); } while (n < 0 && errno == EINTR);
+    close(touch->fd);
+    touch->fd = -1;
+    return n == 1 && verdict == '1';
+}
+static bool mugshot_readable(int fd, int ms) {
+    fd_set set;
+    if (fd < 0 || fd >= FD_SETSIZE) return false;
+    FD_ZERO(&set);
+    FD_SET(fd, &set);
+    struct timeval wait = { ms / 1000, (ms % 1000) * 1000 };
+    return select(fd + 1, &set, NULL, NULL, &wait) > 0;
+}
+/* Something else answered, or nothing did: the panel closes. */
+static void mugshot_touchid_end(mugshot_touchid *touch) {
+    if (!touch->context) return;
+    bool finished = touch->fd < 0;
+    if (!finished) {
+        mugshot_touchid_invalidate(touch->context);
+        finished = mugshot_readable(touch->fd, 1000);
+        close(touch->fd);
+        touch->fd = -1;
+    }
+    /* Left alone while the thread may still use it. */
+    if (finished) mugshot_touchid_release(touch->context);
+    touch->context = NULL;
+}
+
+/* `parallel`: Touch ID is asked for at the same time. Otherwise, or when it cannot be, the stack's
+ * own Touch ID rule follows the scan if `touchid_allowed`. */
+static int concurrent_sudo(const char *user, uid_t uid, int fd, int timeout_s, bool touchid_allowed, bool parallel) {
     int tty = open("/dev/tty", O_RDWR | O_NOCTTY | O_CLOEXEC);
     if (tty < 0) return wait_reply(fd, timeout_s);
     struct termios saved, quiet;
@@ -298,7 +407,8 @@ static int concurrent_sudo(const char *user, int fd, int timeout_s, bool touchid
     mugshot_signal_state signals;
     mugshot_signals_begin(&signals);
 
-    const bool touchid_next = touchid_allowed && mugshot_touchid_next();
+    mugshot_touchid touch = { NULL, -1 };
+    bool touchid_next = false;
     int result = PAM_AUTHINFO_UNAVAIL;
     int restore_mode = TCSAFLUSH;   /* discard what was typed unless it should carry over */
     char line[1024];
@@ -306,7 +416,17 @@ static int concurrent_sudo(const char *user, int fd, int timeout_s, bool touchid
     memset(line, 0, sizeof(line));
     /* TCSADRAIN, not FLUSH: like sudo, keep a password typed ahead of the prompt. */
     if (tcsetattr(tty, TCSADRAIN, &quiet) != 0) goto restore;
-    const char *prompt = touchid_next
+    if (parallel) {
+        touch = mugshot_touchid_begin(uid);
+        if (touch.fd >= FD_SETSIZE) mugshot_touchid_end(&touch);
+        /* No sensor, no finger enrolled or a closed lid is known at once. */
+        if (mugshot_readable(touch.fd, 150) && mugshot_touchid_accepted(&touch)) {
+            result = PAM_SUCCESS;
+            goto restore;
+        }
+    }
+    touchid_next = touchid_allowed && touch.fd < 0 && mugshot_touchid_next();
+    const char *prompt = touch.fd >= 0 ? "Password, Face ID or Touch ID: " : touchid_next
         ? "Password or Face ID (Return for Touch ID): " : "Password or Face ID: ";
     (void)write(tty, prompt, strlen(prompt));
 
@@ -332,10 +452,18 @@ static int concurrent_sudo(const char *user, int fd, int timeout_s, bool touchid
         fd_set readable;
         FD_ZERO(&readable);
         FD_SET(tty, &readable);
-        if (face_pending) FD_SET(fd, &readable);
+        int highest = tty;
+        if (face_pending) { FD_SET(fd, &readable); if (fd > highest) highest = fd; }
+        if (touch.fd >= 0) { FD_SET(touch.fd, &readable); if (touch.fd > highest) highest = touch.fd; }
         struct timeval tick = { 0, 250000 };
-        int ready = select((face_pending && fd > tty ? fd : tty) + 1, &readable, NULL, NULL, &tick);
+        int ready = select(highest + 1, &readable, NULL, NULL, &tick);
         if (ready < 0) { if (errno == EINTR) continue; break; }
+        /* Cancelled or not recognised: the face and the password go on. */
+        if (touch.fd >= 0 && FD_ISSET(touch.fd, &readable) && mugshot_touchid_accepted(&touch)) {
+            FACEID_INFO("Touch ID next to Face ID: accepted");
+            result = PAM_SUCCESS;
+            break;
+        }
         if (face_pending && FD_ISSET(fd, &readable)) {
             int verdict = read_reply(fd, timeout_s);   /* closes fd */
             fd = -1; face_pending = false;
@@ -373,6 +501,7 @@ restore:
     sigprocmask(SIG_BLOCK, &signals.handled, NULL);
     mugshot_restore_tty(tty, &saved, restore_mode);
     close(tty);
+    mugshot_touchid_end(&touch);
     if (fd >= 0) close(fd);   /* the engine sees the disconnect and stops the scan */
     return mugshot_signals_end(&signals) ? PAM_AUTHINFO_UNAVAIL : result;
 }
@@ -500,13 +629,17 @@ PAM_EXTERN int pam_sm_authenticate(pam_handle_t *pamh, int flags,
         if (mode == SUDO_TOUCHID_FIRST && tty && mugshot_touchid_first(pamh, flags))
             return PAM_SUCCESS;
         if (mode != SUDO_FACE_FIRST && tty) {
-            /* sudo in a terminal: scan and password prompt together. Touch ID already had
+            /* sudo in a terminal: scan, password prompt and (mode "together") Touch ID at once. Touch ID already had
              * its turn when it went first, so the scan does not hand over to it (an empty or
              * wrong line still runs the rest of the stack, pam_tid included if configured). */
             int timeout_s = 0;
             int fd = open_request(pw->pw_dir, pw->pw_uid, 0, NULL, &timeout_s);
             if (fd < 0) return PAM_AUTHINFO_UNAVAIL;
-            return concurrent_sudo(user, fd, timeout_s, mode != SUDO_TOUCHID_FIRST);
+            /* sudo -A shows no panel, as in Apple's module. */
+            const void *askpass = NULL;
+            bool panel = pam_get_data(pamh, "askpass-enabled", &askpass) != PAM_SUCCESS;
+            return concurrent_sudo(user, pw->pw_uid, fd, timeout_s, mode != SUDO_TOUCHID_FIRST,
+                                   mode == SUDO_TOGETHER && panel);
         }
     }
     if (fast) {

@@ -10,6 +10,10 @@ struct CameraStandby: Codable, Equatable {
         var target = Target.builtIn
         var deviceID = ""
         var name = ""
+        /// On from the start of the engine and turned on again whenever it went off, instead of
+        /// only staying on after a scan. Optional: absent in what older versions wrote.
+        var resident: Bool?
+        static let alwaysOn = Filter(power: .always, target: .any, resident: true)
 
         func matches(builtIn: Bool, id: String, label: String, external: Bool?, charging: Bool) -> Bool {
             switch power {
@@ -36,6 +40,15 @@ struct CameraStandby: Codable, Equatable {
     }
     var enabled = false
     var rules = [Rule()]
+    /// The camera never goes off, whatever the rules say. Nil when off, as older versions wrote it.
+    private var always: Bool?
+    var alwaysOn: Bool {
+        get { always == true }
+        set { always = newValue ? true : nil }
+    }
+    var active: Bool { enabled || alwaysOn }
+
+    init(enabled: Bool = false, rules: [Rule] = [Rule()]) { (self.enabled, self.rules) = (enabled, rules) }
 
     static let limit = 32
     var valid: Bool {
@@ -45,6 +58,7 @@ struct CameraStandby: Codable, Equatable {
     }
 
     func filters(mac: UUID, places: Set<UUID>) -> [Filter] {
+        if alwaysOn { return [.alwaysOn] }
         guard enabled, valid else { return [] }
         return rules.filter { rule in
             (rule.mac == nil || rule.mac == mac) && (rule.place.map(places.contains) ?? true)

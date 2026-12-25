@@ -25,7 +25,7 @@ final class RecognitionEnvironment: NSObject, ObservableObject, CLLocationManage
             let previousRules = oldValue.activeIndex.map { oldValue.profiles[$0].rules }
             if !persistenceFailed, oldValue.automaticSelection == configuration.automaticSelection,
                oldValue.selectedID == configuration.selectedID, previousRules == rules,
-               !automatic, !Settings.shared.standby.enabled { return }
+               !automatic, !Settings.shared.standby.active { return }
             if !automatic || oldValue.automaticSelection != configuration.automaticSelection {
                 invalidatePhoneSample()
             }
@@ -227,7 +227,7 @@ final class RecognitionEnvironment: NSObject, ObservableObject, CLLocationManage
     private var monitoredRules: [RecognitionRules] {
         var result = automatic ? configuration.candidates.map(\.rules) : [rules].filter(\.enabled)
         let policy = Settings.shared.standby
-        if policy.enabled, policy.rules.contains(where: { $0.place != nil }) {
+        if policy.enabled, !policy.alwaysOn, policy.rules.contains(where: { $0.place != nil }) {
             result.append(RecognitionRules(location: true, locations: standbyPlaces))
         }
         return result
