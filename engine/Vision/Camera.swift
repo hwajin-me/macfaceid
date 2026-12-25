@@ -1,5 +1,6 @@
 import AVFoundation
 import Accelerate
+import CoreMediaIO
 import CoreVideo
 import Foundation
 import IOKit.ps
@@ -17,6 +18,11 @@ final class Camera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
     private let queue = DispatchQueue(label: "faceid.camera")
     let device: AVCaptureDevice
     private(set) var reusedRunningSession = false
+    /// Started beside another app's stream, in its format: not kept on once the scan is over,
+    /// so that standby starts afresh in its own format when the camera is free.
+    private var joined = false
+    /// The format this session got. Another one later means another app has set the camera up.
+    private var started: (Int32, Int32)?
     var isVirtual: Bool {
         if device.transportType == 0x7669_7274 { return true }  // 'virt'
         if device.deviceType == .builtInWideAngleCamera || device.deviceType == .external { return false }
@@ -28,6 +34,35 @@ final class Camera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
             deviceTypes: [.builtInWideAngleCamera, .external, .continuityCamera],
             mediaType: .video, position: .unspecified
         ).devices
+    }
+    /// Another process is using this device. AVCaptureDevice's own flag does not cover every way
+    /// of sharing a Mac camera, so a device streaming while this session is off counts too.
+    private var inUseElsewhere: Bool {
+        device.isInUseByAnotherApplication || (!session.isRunning && Self.isStreaming(device.uniqueID))
+    }
+    private static func isStreaming(_ uniqueID: String) -> Bool {
+        func address(_ selector: Int) -> CMIOObjectPropertyAddress {
+            CMIOObjectPropertyAddress(mSelector: CMIOObjectPropertySelector(selector),
+                                      mScope: CMIOObjectPropertyScope(kCMIOObjectPropertyScopeGlobal),
+                                      mElement: CMIOObjectPropertyElement(kCMIOObjectPropertyElementMain))
+        }
+        let system = CMIOObjectID(kCMIOObjectSystemObject)
+        var list = address(kCMIOHardwarePropertyDevices)
+        var size: UInt32 = 0, used: UInt32 = 0
+        guard CMIOObjectGetPropertyDataSize(system, &list, 0, nil, &size) == 0, size > 0 else { return false }
+        var ids = [CMIOObjectID](repeating: 0, count: Int(size) / MemoryLayout<CMIOObjectID>.size)
+        guard CMIOObjectGetPropertyData(system, &list, 0, nil, size, &used, &ids) == 0 else { return false }
+        for id in ids {
+            var property = address(kCMIODevicePropertyDeviceUID)
+            var uid: Unmanaged<CFString>?
+            let width = UInt32(MemoryLayout<Unmanaged<CFString>?>.size)
+            guard CMIOObjectGetPropertyData(id, &property, 0, nil, width, &used, &uid) == 0,
+                  uid?.takeRetainedValue() as String? == uniqueID else { continue }
+            property = address(kCMIODevicePropertyDeviceIsRunningSomewhere)
+            var running: UInt32 = 0
+            return CMIOObjectGetPropertyData(id, &property, 0, nil, 4, &used, &running) == 0 && running != 0
+        }
+        return false
     }
     /// The last configured session, exclusively owned here between scans.
     private static let idleLock = NSLock()
@@ -106,7 +141,12 @@ final class Camera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
             else { return 15 }
             // Not a fixed choice: it could not be kept.
             guard let key = camera.key else { return 15 }
-            guard camera.shouldStayOn, !camera.device.isSuspended, !camera.device.isInUseByAnotherApplication else {
+            // A closed lid: asked again later, not rebuilt at every tick.
+            guard !camera.device.isSuspended else {
+                idleLock.withLock { idle = (key, camera) }
+                return 15
+            }
+            guard camera.shouldStayOn, !camera.inUseElsewhere else {
                 // Configured, but off, until it is free.
                 idleLock.withLock { idle = (key, camera) }
                 return 0
@@ -151,6 +191,11 @@ final class Camera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
         return camera
     }
     private var key: String?
+    private var dimensionsNow: (Int32, Int32) {
+        let size = CMVideoFormatDescriptionGetDimensions(device.activeFormat.formatDescription)
+        return (size.width, size.height)
+    }
+    private var reconfigured: Bool { started.map { $0 != dimensionsNow } ?? false }
     private var recentlyDelivered: Bool {
         let last = condition.withLock { delivered }
         return ProcessInfo.processInfo.systemUptime - last < 0.5
@@ -160,7 +205,7 @@ final class Camera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
         defer { Self.idleLock.withLock { Self.scanning.remove(self) } }
         let healthy = session.isRunning && recentlyDelivered
         guard healthy, let key else { stop(); return }
-        let keepRunning = shouldStayOn && !device.isInUseByAnotherApplication
+        let keepRunning = shouldStayOn && !joined && !device.isInUseByAnotherApplication
         if !keepRunning { stop() }
         condition.withLock { (latest, acceptingFrames) = (nil, false) }
         Self.idleLock.withLock {
@@ -175,7 +220,8 @@ final class Camera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
                 Self.idleLock.withLock {
                     guard Self.idle?.camera === self, Self.powerMonitor != nil else { return }
                     guard !self.shouldStayOn || !self.device.isConnected || self.device.isSuspended
-                        || self.device.isInUseByAnotherApplication || !self.recentlyDelivered else { return }
+                        || self.device.isInUseByAnotherApplication || !self.recentlyDelivered
+                        || self.reconfigured else { return }
                     // Finish stopping before a new scan can reopen this device.
                     self.stop()
                     Self.idle = nil
@@ -209,6 +255,9 @@ final class Camera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
         device = d
         super.init()
         if privileged && isVirtual { throw CoreError.invalid("virtual camera") }
+        // Another app's picture is shared as it is: holding the device keeps its format.
+        let held = inUseElsewhere && (try? d.lockForConfiguration()) != nil
+        defer { if held { d.unlockForConfiguration() } }
         session.beginConfiguration()
         defer { session.commitConfiguration() }
         let input = try AVCaptureDeviceInput(device: d)
@@ -216,7 +265,7 @@ final class Camera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
         session.addInput(input)
         if session.canSetSessionPreset(.vga640x480) {
             session.sessionPreset = .vga640x480
-        } else if !d.isInUseByAnotherApplication {
+        } else if !inUseElsewhere {
             // Changing the hardware format can disrupt another application's stream.
             let format = d.formats.min {
                 let a = CMVideoFormatDescriptionGetDimensions($0.formatDescription)
@@ -226,7 +275,7 @@ final class Camera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
             }
             if let f = format {
                 try d.lockForConfiguration()
-                if !d.isInUseByAnotherApplication { d.activeFormat = f }
+                if !inUseElsewhere { d.activeFormat = f }
                 d.unlockForConfiguration()
             }
         }
@@ -240,7 +289,13 @@ final class Camera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
     @discardableResult func start() -> Bool {
         guard !session.isRunning else { return true }
         let began = ProcessInfo.processInfo.systemUptime
+        // The preset would change the format under an app already streaming; a held device keeps it.
+        joined = inUseElsewhere
+        let held = joined && (try? device.lockForConfiguration()) != nil
+        if joined && !held { Log.log("camera: shared, but its format could not be held") }
         session.startRunning()
+        if held { device.unlockForConfiguration() }
+        started = dimensionsNow
         let took = ProcessInfo.processInfo.systemUptime - began
         // After commitConfiguration: the preset has picked the real device format by now.
         let d = device

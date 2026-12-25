@@ -15,13 +15,13 @@ extension DrawnPattern {
         return FingerPoint(x: 0.5 + Double(node % 3 - 1) * step / size.x, y: 0.5 + Double(1 - node / 3) * step / size.y)
     }
     /// The point under a finger, if it is close to one.
-    static func node(at p: FingerPoint, on size: FingerPoint) -> Int? {
+    static func node(at p: FingerPoint, on size: FingerPoint, within reach: Double = 0.38) -> Int? {
         guard (0...1).contains(p.x), (0...1).contains(p.y), size.x > 0, size.y > 0 else { return nil }
         let step = pitch(on: size)
         // In steps from the middle point.
         let x = (p.x - 0.5) * size.x / step, y = (0.5 - p.y) * size.y / step
         let column = x.rounded(), row = y.rounded()
-        guard abs(column) <= 1, abs(row) <= 1, hypot(x - column, y - row) <= 0.38 else { return nil }
+        guard abs(column) <= 1, abs(row) <= 1, hypot(x - column, y - row) <= reach else { return nil }
         return Int(column) + 1 + 3 * (Int(row) + 1)
     }
 }
@@ -30,12 +30,20 @@ extension DrawnPattern {
 /// moving the pointer; a second finger ends it.
 struct PatternStroke {
     static let rest: TimeInterval = 0.3, drift = 3.0
+    /// A landing finger rolls: moving this long after it touches only moves where the rest starts.
+    static let settle: TimeInterval = 0.08
+    /// A palm or thumb brushing the trackpad this briefly does not end the stroke.
+    static let graze: TimeInterval = 0.06
+    /// The first point is found blind, so it takes a finger from further off (in steps, under half).
+    static let startReach = 0.48
     private enum Phase { case idle, resting, drawing, blocked }
     private var phase = Phase.idle
     private let began: TimeInterval
     private var last: TimeInterval?
     private var id = 0
     private var since: TimeInterval = 0
+    private var touched: TimeInterval = 0
+    private var crowded: TimeInterval?
     private var landed = FingerPoint(x: 0, y: 0)
     private var previous = FingerPoint(x: 0, y: 0)
     private(set) var nodes: [Int] = []
@@ -62,17 +70,26 @@ struct PatternStroke {
             return drawn
         }
         guard phase != .blocked else { return nil }
+        var contacts = contacts
+        if phase != .idle, contacts.count > 1, let own = contacts[self.id] {
+            if crowded == nil { crowded = now }
+            guard now - (crowded ?? now) < Self.graze else { end(.blocked); return nil }
+            contacts = [self.id: own]   // the drawing finger goes on meanwhile
+        } else { crowded = nil }
         guard contacts.count == 1, let (id, mm) = contacts.first, phase == .idle || id == self.id,
               size.x > 0, size.y > 0 else { end(.blocked); return nil }
         let p = FingerPoint(x: mm.x / size.x, y: mm.y / size.y)
         switch phase {
         case .idle:
-            (phase, self.id, since, landed) = (.resting, id, now, mm)
+            (phase, self.id, since, touched, landed) = (.resting, id, now, now, mm)
         case .resting:
             // Moving before the rest is over is only the pointer.
-            guard hypot(mm.x - landed.x, mm.y - landed.y) <= Self.drift else { end(.blocked); break }
+            if hypot(mm.x - landed.x, mm.y - landed.y) > Self.drift {
+                if now - touched <= Self.settle { (since, landed) = (now, mm) } else { end(.blocked) }
+                break
+            }
             guard now - since >= Self.rest else { break }
-            guard let start = DrawnPattern.node(at: p, on: size) else { end(.blocked); break }
+            guard let start = DrawnPattern.node(at: p, on: size, within: Self.startReach) else { end(.blocked); break }
             (phase, nodes, previous, tip) = (.drawing, [start], p, p)
         case .drawing:
             // A fast finger skips frames: look along the way too.

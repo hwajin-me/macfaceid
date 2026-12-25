@@ -27,6 +27,18 @@ enum DialogSignals {
         count == 0 && originalKeys == currentKeys
     }
 
+    /// How long an unchanged dialog must ask again, untouched, before the password goes in once more.
+    static let askedAgain: TimeInterval = 4
+
+    /// Whether a dialog still on screen, its field empty again after the password was sent, gets it
+    /// again. A new request in the same window can look exactly like a refusal, so the refills since
+    /// a password was last accepted are capped: one for a text already answered, two in all.
+    /// `untouchedFor`: seconds since it was sent, nil when someone typed or clicked meanwhile.
+    static func mayRefill(refills: Int, noted: Bool, newText: Bool, untouchedFor: TimeInterval?) -> Bool {
+        if noted || newText { return refills < 2 }
+        return refills < 1 && (untouchedFor ?? 0) >= askedAgain
+    }
+
     static func canConfirm(expected: Int, current: Int?, originalKeys: UInt32,
                            currentKeys: UInt32, sameTarget: Bool) -> Bool {
         expected > 0 && current == expected && originalKeys == currentKeys && sameTarget
