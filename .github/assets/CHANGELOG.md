@@ -6,6 +6,13 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [2.1.3] - 2026-12-25
+
+- A second administrator or keychain password prompt is filled as the first one was, including when macOS reuses the same window; a password Mac refuses is not sent again and again.
+- Other apps can use the camera while Always keep the camera on is set: Mugshot does not change the format another app is streaming in.
+- Drawn patterns: a finger can start a little further from the first point, a brief brush of another finger no longer cancels the stroke, and each point is felt as it is reached.
+- Finger shapes: a single finger flicker during a hold no longer restarts it.
+
 ## [2.1.2] - 2026-12-25
 
 - Settings › General › Always keep the camera on: the camera runs from the start and comes back after sleep, a restart of the engine or use by another app, instead of only staying on after a scan. Test scans, dialogs and sudo share it.

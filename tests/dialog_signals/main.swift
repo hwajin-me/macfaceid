@@ -18,6 +18,13 @@ check(DialogSignals.canTypeAfterWrite(unsupported: true, initial: 0, current: 0,
       "untouched unsupported field permits fallback")
 check(!DialogSignals.canTypeAfterWrite(unsupported: true, initial: 2, current: 0, sameInput: true),
       "cleared partial entry is not retyped")
+// Refills of a dialog kept on screen.
+check(DialogSignals.mayRefill(refills: 0, noted: false, newText: false, untouchedFor: 4), "asks the same again")
+check(!DialogSignals.mayRefill(refills: 0, noted: false, newText: false, untouchedFor: 2), "may still be checking")
+check(!DialogSignals.mayRefill(refills: 0, noted: false, newText: false, untouchedFor: nil), "someone took over")
+check(!DialogSignals.mayRefill(refills: 1, noted: false, newText: false, untouchedFor: 60), "the same text once")
+check(DialogSignals.mayRefill(refills: 1, noted: true, newText: false, untouchedFor: nil), "a second new request")
+check(!DialogSignals.mayRefill(refills: 2, noted: true, newText: true, untouchedFor: 60), "never more than two")
 for (count, keys, target, allowed) in [(8 as Int?, UInt32(3), true, true), (0, 3, true, false),
     (7, 3, true, false), (8, 5, true, false), (8, 3, false, false), (nil, 3, true, false)] {
     check(DialogSignals.canConfirm(expected: 8, current: count, originalKeys: 3, currentKeys: keys,

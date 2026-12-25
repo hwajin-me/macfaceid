@@ -64,8 +64,23 @@ final class SecurityDialogFace {
         let token = UUID()
         /// Mugshot began to change the password field: what it holds may be the stored password.
         var written = false
+        /// Since when its window has been off its app's list.
+        var missing: Date?
+        /// When it was confirmed, and the input counters then.
+        var sent: (at: Date, keys: UInt32, clicks: UInt32)?
+        /// What it said when the scan for it started.
+        var asked: String?
     }
     private var handled: [Handled] = []
+    /// Engine notes so far. After a new one, a dialog says nothing about an earlier submission.
+    private var requests = 0
+    /// Dialogs filled again while still on screen since the password was last seen accepted:
+    /// capped by `DialogSignals.mayRefill`.
+    private var refills = 0
+    /// What the dialogs answered since then said.
+    private var answered: Set<String> = []
+    /// A changed text has already excused one submission from counting as refused.
+    private var excused = false
     private var biometrics: (available: Bool, checked: Date)?
     private static let systemRetry: TimeInterval = 30
 
@@ -89,7 +104,25 @@ final class SecurityDialogFace {
         // A second authorization request cannot inherit a match from the first, nor give its own
         // to a dialog that was already open.
         let open = Self.agentWindows()
-        earlierDialogs = (open ?? []) + (activePrompt.map { [$0.element] } ?? [])
+        // The note comes before its dialog is drawn: a prompt hidden by now is finished, even
+        // if its window is kept and shown again for this right.
+        // One kept on screen and empty again is taken to ask for the new right. A rejected
+        // password usually sends no note, but another request can: hence the cap.
+        requests += 1
+        var released: [AXUIElement] = []
+        handled.removeAll { entry in
+            if Self.isDismissed(entry.element) { return true }
+            guard entry.written, entry.kind.needsAccount, !StalePasswordGuard.doubtful,
+                  DialogSignals.mayRefill(refills: refills, noted: true, newText: false, untouchedFor: nil),
+                  let field = Self.secureField(in: entry.element), Self.characterCount(field) == 0,
+                  Self.isEnabled(field) else { return false }
+            refills += 1
+            released.append(entry.element)
+            return true
+        }
+        if let pid = Self.agentPID(), !blindSeen.isEmpty { forgetClosed(open: DialogSignals.windows(of: pid)) }
+        let kept = (open ?? []) + (activePrompt.map { Self.isDismissed($0.element) ? [] : [$0.element] } ?? [])
+        earlierDialogs = kept.filter { window in !released.contains { CFEqual($0, window) } }
         invalidateDelivery()
         cancelScan()
         authorizationHint = Date()
@@ -266,11 +299,13 @@ final class SecurityDialogFace {
     }
 
     private func schedule() {
-        let hot = scanning != nil || prescanning || pendingAdmin != nil || !blindSeen.isEmpty
+        // A window that just left the list is looked at again soon, before it comes back.
+        let leaving = handled.contains { $0.missing != nil }
+        let hot = leaving || scanning != nil || prescanning || pendingAdmin != nil || !blindSeen.isEmpty
             || authorizationHint.map { Date().timeIntervalSince($0) < 15 } == true
             || NSWorkspace.shared.frontmostApplication?.bundleIdentifier.map(Self.promptApps.contains) == true
         // A prompt already dealt with (scanned, filled or typed into) needs no 8 Hz tree walks.
-        let next = DialogSignals.pollInterval(hot: hot, settled: settled, scanning: scanning != nil)
+        let next = DialogSignals.pollInterval(hot: hot, settled: settled && !leaving, scanning: scanning != nil)
         guard timer == nil || next != interval else { return }
         timer?.invalidate()
         let t = Timer(timeInterval: next, repeats: true) { [weak self] _ in
@@ -427,7 +462,8 @@ final class SecurityDialogFace {
         if kind.isAgent, originalField.flatMap(Self.characterCount) == nil { return }
         if kind == .system, Self.characterCount(id) == nil { return }
         let epoch = generation
-        let entry = Handled(element: id, kind: kind, keys: keyBaseline)
+        var entry = Handled(element: id, kind: kind, keys: keyBaseline)
+        if kind.isAgent { entry.asked = Self.fingerprint(id) }
         let appeared = entry.at
         let grace = Self.graceDelay(for: kind, touchID: touchIDAvailable)
         // Set when the match may first be filled: typing holds it back for a few seconds at most.
@@ -517,6 +553,32 @@ final class SecurityDialogFace {
     /// Forget prompts that closed, and system fields whose single attempt is old.
     private func prune() {
         let now = Date()
+        // Off the list for two looks a moment apart: one hiccup of Accessibility forgets nothing.
+        for i in handled.indices {
+            handled[i].missing = Self.isDismissed(handled[i].element) ? handled[i].missing ?? now : nil
+        }
+        // A written account dialog that only hides may have refused the password: it is let go
+        // at the next note, not on its own.
+        if !earlierDialogs.isEmpty { earlierDialogs.removeAll { Self.isDismissed($0) || Self.isGone($0) } }
+        // Answered, still on screen and empty again: another request that sent no note, or a refusal.
+        handled.removeAll { entry in
+            guard refills < 2, !StalePasswordGuard.doubtful, entry.written, entry.kind == .admin || entry.kind == .keychain, entry.missing == nil,
+                  let field = Self.secureField(in: entry.element),
+                  Self.characterCount(field) == 0, Self.isEnabled(field),
+                  let text = Self.fingerprint(entry.element) else { return false }
+            let untouched = entry.sent.flatMap {
+                $0.keys == LockScreenInput.keyPressCount && $0.clicks == Self.pointerButtonCount
+                    ? now.timeIntervalSince($0.at) : nil
+            }
+            guard DialogSignals.mayRefill(refills: refills, noted: false, newText: !answered.contains(text),
+                                          untouchedFor: untouched) else { return false }
+            refills += 1
+            return true
+        }
+        handled.removeAll { entry in
+            !(entry.written && entry.kind.needsAccount)
+                && entry.missing.map { now.timeIntervalSince($0) >= 0.3 } ?? false
+        }
         handled.removeAll { entry in
             Self.isGone(entry.element)
                 || (Self.role(entry.element) == kAXTextFieldRole as String
@@ -680,6 +742,9 @@ final class SecurityDialogFace {
         if windows.count > 1 {
             invalidateDelivery()
             cancelScan()
+            // One already dealt with is usually closing while the next is drawn: wait for one
+            // to remain, and leave the new one and the engine's note for then.
+            if windows.contains(where: { blindDone.contains($0.id) }) { return false }
             authorizationHint = nil
             for window in windows { blindDone.insert(window.id) }
             return false
@@ -784,18 +849,36 @@ final class SecurityDialogFace {
 
     /// Whether the dialog took the submitted password. Asking again after 3 s may still be a slow
     /// check, so it counts only when the dialog stays, or when someone then had to type.
-    private static func judge(keys: UInt32, clicks: UInt32, gone: @escaping () -> Bool, asking: @escaping () -> Bool) {
+    private static func judge(keys: UInt32, clicks: UInt32, gone: @escaping () -> Bool, asking: @escaping () -> Bool,
+                              hidden: @escaping () -> Bool = { false }, changed: @escaping () -> Bool = { false }) {
+        let request = shared.requests
         func look(after delay: TimeInterval, _ then: @escaping (_ gone: Bool, _ typed: Bool, _ clicked: Bool) -> Void) {
             DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
                 // Behind a lock screen or another user nothing can be seen.
                 guard sessionAllowsTyping else { return }
-                then(gone(), LockScreenInput.keyPressCount != keys, pointerButtonCount != clicks)
+                let typed = LockScreenInput.keyPressCount != keys, clicked = pointerButtonCount != clicks
+                let closed = gone()
+                // A refusal keeps the dialog on screen: one that left it untouched took the password.
+                if !typed && !clicked && (closed || hidden()) {
+                    (shared.refills, shared.answered, shared.excused) = (0, [], false)
+                    StalePasswordGuard.dialog(open: false, touched: false)
+                }
+                if !closed && !typed {
+                    // Hidden is no refusal. A later request or a new text may be one or not, so
+                    // that is excused once and then counts.
+                    guard !hidden() else { return }
+                    if shared.requests != request || changed(), !shared.excused { shared.excused = true; return }
+                }
+                then(closed, typed, clicked)
             }
         }
         look(after: 3) { gone, typed, clicked in
             if gone { return StalePasswordGuard.dialog(open: false, touched: typed || clicked) }
-            guard !typed, asking() else { return }
+            guard !typed else { return }
+            let asked = asking()
             look(after: 5) { gone, typed, clicked in
+                // Never seen asking again: it may only be working.
+                guard gone || asked || asking() else { return }
                 StalePasswordGuard.dialog(open: typed || !gone, touched: clicked)
             }
         }
@@ -849,12 +932,15 @@ final class SecurityDialogFace {
     private func deliver(to id: AXUIElement, originalField: AXUIElement, kind: Kind, pid: pid_t, clickBaseline: UInt32, keyBaseline: UInt32) {
         let keys = keyBaseline
         let epoch = generation
+        let asked = handled.first { $0.token == pendingScan.token }?.asked
         // Reacquire only the original dialog and only while the user has not started
         // interacting again. A failed focus attempt never writes credentials.
         func attempt(_ remaining: Int) {
             guard self.generation == epoch, Self.sessionAllowsTyping, LockScreenInput.keyPressCount == keys,
                   let (window, current, owner) = Self.openDialog(allowRestore: true), CFEqual(window, id),
                   current == kind, owner == pid, let field = Self.secureField(in: window), CFEqual(originalField, field), Self.characterCount(field) != nil else { return }
+            // The same window now asks something else: the match was not for this. Scan again.
+            guard !Self.promptChanged(window, from: asked) else { self.invalidateDelivery(); return }
             if kind.isKeychain {
                 guard Settings.shared.dialogKeychain,
                       !HelperManager.shared.sealPending, !HelperManager.sealedLimits.skipKeychain else { return }
@@ -892,7 +978,7 @@ final class SecurityDialogFace {
                       CFEqual(same, window), let secure = Self.secureField(in: same),
                       CFEqual(secure, field), Self.isFocused(field) else { return }
             }
-            Self.fill(field, in: window, pid: pid, submit: kind != .keychainAdmin && Self.submits, originalKeys: keys)
+            Self.fill(field, in: window, pid: pid, submit: kind != .keychainAdmin && Self.submits, originalKeys: keys, asked: asked)
         }
         attempt(2)
     }
@@ -989,7 +1075,7 @@ final class SecurityDialogFace {
     /// exactly the password's length before anything is submitted, and submitting presses the
     /// dialog's default button itself (Return only when it has none, with the field focused).
     private static func fill(_ field: AXUIElement, in window: AXUIElement?, pid: pid_t, submit: Bool,
-                             originalKeys keys: UInt32, retries: Int = 2, clearing: Bool = true) {
+                             originalKeys keys: UInt32, retries: Int = 2, clearing: Bool = true, asked: String? = nil) {
         let epoch = shared.generation
         let clicks = pointerButtonCount
         guard let window, isSecureField(field), isFocused(field),
@@ -1012,6 +1098,8 @@ final class SecurityDialogFace {
             let all = descendants(of: window, requireComplete: true)
             let fields = all.filter(isSecureField)
             let pin = promptMessages(window, all).contains(where: DialogSignals.mentionsPIN)
+            // The window went on to another request: the match was not for that one.
+            guard !promptChanged(window, from: asked) else { return false }
             return DialogSignals.samePasswordTarget(
                 sameWindow: Self.window(of: field).map { CFEqual($0, window) } == true,
                 sameField: fields.count == 1 && CFEqual(fields[0], field), focused: isFocused(field),
@@ -1025,6 +1113,7 @@ final class SecurityDialogFace {
             if let token = shared.pendingScan.token { _ = shared.pendingScan.finish(token) }
             if let i = shared.handled.firstIndex(where: { CFEqual($0.element, field) || CFEqual($0.element, window) }) {
                 shared.handled[i].written = true
+                if let text = Self.fingerprint(window) { shared.answered.insert(text) }
             }
         }
         /// After a key of the user's: once they pause, everything is checked and filled again.
@@ -1035,7 +1124,7 @@ final class SecurityDialogFace {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { again(until: limit) }
                 return
             }
-            fill(field, in: window, pid: pid, submit: submit, originalKeys: LockScreenInput.keyPressCount, retries: retries - 1)
+            fill(field, in: window, pid: pid, submit: submit, originalKeys: LockScreenInput.keyPressCount, retries: retries - 1, asked: asked)
         }
         var settable: DarwinBoolean = false
         let writable = AXUIElementIsAttributeSettable(field, kAXValueAttribute as CFString, &settable) == .success && settable.boolValue
@@ -1051,7 +1140,7 @@ final class SecurityDialogFace {
                 guard shared.generation == epoch, pointerButtonCount == clicks else { return }
                 guard LockScreenInput.keyPressCount == keys else { return again() }
                 if characterCount(field) == 0 {
-                    return fill(field, in: window, pid: pid, submit: submit, originalKeys: keys, retries: retries, clearing: false)
+                    return fill(field, in: window, pid: pid, submit: submit, originalKeys: keys, retries: retries, clearing: false, asked: asked)
                 }
                 guard DispatchTime.now() < limit else { return }
                 DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(15)) { awaitEmpty() }
@@ -1086,6 +1175,12 @@ final class SecurityDialogFace {
                   }) else { return again() }
         }
         guard submit else { return }
+        let prompt = fingerprint(window)
+        func sent() {
+            if let i = shared.handled.firstIndex(where: { CFEqual($0.element, window) }) {
+                shared.handled[i].sent = (Date(), keys, clicks)
+            }
+        }
         func mayConfirm() -> Bool {
             let count = characterCount(field)
             let sameTarget = live()
@@ -1106,11 +1201,13 @@ final class SecurityDialogFace {
                 if pressed == nil || pressed == .actionUnsupported, mayConfirm() {
                     LockScreenUnlockCoordinator.postReturn(to: pid)
                 }
+                sent()
                 // An unreadable field says nothing: only a window that no longer exists is gone.
                 judge(keys: keys, clicks: clicks, gone: {
                     var role: CFTypeRef?
                     return AXUIElementCopyAttributeValue(window, kAXRoleAttribute as CFString, &role) == .invalidUIElement
-                }, asking: { characterCount(field) == 0 })
+                }, asking: { characterCount(field) == 0 },
+                   hidden: { isDismissed(window) }, changed: { promptChanged(window, from: prompt) })
                 return
             }
             DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(15)) {
@@ -1435,6 +1532,39 @@ final class SecurityDialogFace {
     static func isGone(_ element: AXUIElement) -> Bool {
         var value: CFTypeRef?
         return AXUIElementCopyAttributeValue(element, kAXRoleAttribute as CFString, &value) == .invalidUIElement
+    }
+
+    /// Apple's prompt hosts, which may keep a closed window and show it again for the next request.
+    private static let windowReusers: Set<String> = ["com.apple.SecurityAgent", "com.apple.LocalAuthentication.UIAgent"]
+
+    /// The prompt's window is no longer among its app's windows, though it may still exist. Only a
+    /// successful read says so, and only for a window (never a sheet) of the hosts above.
+    static func isDismissed(_ element: AXUIElement) -> Bool {
+        var pid: pid_t = 0
+        guard AXUIElementGetPid(element, &pid) == .success, pid > 0,
+              let identifier = appleIdentifier(pid), windowReusers.contains(identifier),
+              let window = role(element) == kAXWindowRole as String ? element : window(of: element),
+              role(window) == kAXWindowRole as String else { return false }
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, 0.25)
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &value) == .success,
+              let windows = value as? [AXUIElement] else { return false }
+        return !windows.contains { CFEqual($0, window) }
+    }
+
+    /// The title and fixed texts of a dialog, or nil when its tree cannot be read whole.
+    private static func fingerprint(_ window: AXUIElement) -> String? {
+        let all = descendants(of: window, requireComplete: true)
+        guard !all.isEmpty else { return nil }
+        let texts = [string(window, kAXTitleAttribute)].compactMap { $0 }
+            + all.filter { role($0) == kAXStaticTextRole as String }.compactMap(stringValue)
+        return texts.isEmpty ? nil : texts.joined(separator: "\n")
+    }
+    /// Only two successful reads that differ count as a change.
+    private static func promptChanged(_ window: AXUIElement, from before: String?) -> Bool {
+        guard let before, let now = fingerprint(window) else { return false }
+        return now != before
     }
 
     static func role(_ element: AXUIElement) -> String? { string(element, kAXRoleAttribute) }

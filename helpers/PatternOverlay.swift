@@ -72,9 +72,15 @@ final class PatternOverlay {
         let start = max(began, started)
         var hand = hands[device].flatMap { $0.started == started ? $0 : nil }
             ?? Hand(started: started, hold: shapes ? FingerHold(now: start) : nil, stroke: paths ? PatternStroke(now: start) : nil)
+        let points = hand.stroke?.nodes.count ?? 0
         _ = hand.hold?.update(contacts, now: now)
         let path = hand.stroke?.update(contacts, size: size, now: now)
         hands[device] = hand
+        // Felt as each point is taken, as in Settings: the path can be drawn without looking.
+        // Before the frame limit, and not while the app's own sheet (which taps too) is open.
+        if visible, (hand.stroke?.nodes.count ?? 0) > points {
+            NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+        }
         let holding = hand.hold?.progress ?? 0, drawing = hand.stroke?.drawing == true
         // Moving the pointer or scrolling must not bring it up.
         let active = holding > 0.12 || drawing

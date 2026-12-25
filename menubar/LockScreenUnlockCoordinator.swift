@@ -65,6 +65,8 @@ enum StalePasswordGuard {
     static var paused: Bool { pending != nil || rejected }
     /// The saved password no longer works anywhere: dialogs stop filling it too.
     static var rejected: Bool { UserDefaults.standard.integer(forKey: key) >= limit }
+    /// Refused once already: it may still go into a new prompt, never again into the same one.
+    static var doubtful: Bool { UserDefaults.standard.integer(forKey: key) > 0 }
 
     /// A submitted dialog a few seconds later: it asks again (`open`), or it went away. One closed by
     /// hand says nothing.

@@ -126,6 +126,8 @@ struct FingerHold {
     /// Frames arrive about every 10 ms while anything touches. A longer gap starts the hold over; it
     /// does not prove a lift, only an empty frame does.
     static let gap: TimeInterval = 0.25
+    /// A contact flickering out, or a brush beside the hand, this briefly does not restart the hold.
+    static let flicker: TimeInterval = 0.05
     private let began: TimeInterval
     /// The only number of fingers that matters, once a shape is known: one landing late is no miss.
     private var count: Int?
@@ -136,6 +138,7 @@ struct FingerHold {
     private var anchor: [Int: FingerPoint] = [:]
     private var sum: [Int: FingerPoint] = [:]
     private var frames = 0.0
+    private var changed: TimeInterval?
     private(set) var progress = 0.0
 
     init(now: TimeInterval, count: Int? = nil) { (began, self.count) = (now, count) }
@@ -150,7 +153,7 @@ struct FingerHold {
         else if now - began < 0.15, !contacts.isEmpty { armed = false }
         last = now
         guard !contacts.isEmpty else {
-            (armed, landed, anchor, progress) = (true, [:], [:], 0)
+            (armed, landed, anchor, changed, progress) = (true, [:], [:], nil, 0)
             return nil
         }
         for (id, p) in contacts {
@@ -158,6 +161,13 @@ struct FingerHold {
             landed[id] = start
             if hypot(start.x - p.x, start.y - p.y) > Self.travel { armed = false }
         }
+        // Only while a hold is under way, and only with every held finger or all but one of them.
+        if progress > 0, contacts.count != anchor.count,
+           Set(contacts.keys).symmetricDifference(anchor.keys).count == 1 {
+            if changed == nil { changed = now }
+            if now - (changed ?? now) < Self.flicker { return nil }
+        }
+        changed = nil
         let still = contacts.count == anchor.count && contacts.allSatisfy { id, p in
             anchor[id].map { hypot($0.x - p.x, $0.y - p.y) <= Self.drift } ?? false
         }

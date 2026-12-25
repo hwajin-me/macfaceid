@@ -120,6 +120,13 @@ private final class Screen: DaemonHUDSession {
         var five = FingerHold(now: 0, count: 5)
         check(feed(&five, 1, 2) { _ in contacts(Array(spider.prefix(4))) } == 0, "a finger still missing is no miss")
         check(feed(&five, 2, 3) { _ in contacts(spider) } == 1, "and then it lands")
+        // The fifth finger drops out of one frame in the middle of the hold.
+        var flickering = FingerHold(now: 0, count: 5)
+        check(feed(&flickering, 1, 1.66) { contacts($0 > 1.3 && $0 < 1.325 ? Array(spider.prefix(4)) : spider) } == 1,
+              "a flicker does not restart the hold")
+        var lifting = FingerHold(now: 0, count: 5)
+        check(feed(&lifting, 1, 1.66) { contacts($0 > 1.3 && $0 < 1.45 ? Array(spider.prefix(4)) : spider) } == 0,
+              "a real lift does")
         var three = FingerHold(now: 0)
         check(feed(&three, 1, 3) { _ in contacts(Array(spider.prefix(3))) } == 0, "three fingers")
     }
@@ -284,7 +291,7 @@ private final class Screen: DaemonHUDSession {
             return FingerPoint(x: c.x * pad.x, y: c.y * pad.y)
         }
         /// Rests, then passes the points with a frame every 10 ms, then lifts.
-        func draw(_ nodes: [Int], rest: Double = 0.4, frames: Int = 12, second: Bool = false, pause: Double = 0, start: Double = 1) -> [Int]? {
+        func draw(_ nodes: [Int], rest: Double = 0.4, frames: Int = 12, second: Bool = false, graze: Bool = false, pause: Double = 0, start: Double = 1) -> [Int]? {
             var stroke = PatternStroke(now: 0), t = start, result: [Int]?
             func step(_ c: [Int: FingerPoint], _ dt: Double = 0.01) { t += dt; result = stroke.update(c, size: pad, now: t) ?? result }
             step([:])
@@ -294,7 +301,7 @@ private final class Screen: DaemonHUDSession {
                 for i in 1...frames {
                     let f = Double(i) / Double(frames), p = at(a), q = at(b)
                     let here = FingerPoint(x: p.x + (q.x - p.x) * f, y: p.y + (q.y - p.y) * f)
-                    step(second && i == 5 ? [7: here, 8: at(4)] : [7: here])
+                    step(second && i >= 5 || graze && i == 5 ? [7: here, 8: at(4)] : [7: here])
                 }
             }
             step([:])
@@ -304,8 +311,22 @@ private final class Screen: DaemonHUDSession {
         check(draw([0, 2, 8], frames: 1) == [0, 1, 2, 5, 8], "a fast finger skips no point")
         check(draw([0, 1, 2, 5, 8], rest: 0.1) == nil, "moving the pointer is no pattern")
         check(draw([0, 1, 2, 5, 8], second: true) == nil, "a second finger ends it")
+        check(draw([0, 1, 2, 5, 8], graze: true) == [0, 1, 2, 5, 8], "a brief brush beside it does not")
+        /// Moves 4 mm at `after` seconds from touching down, then rests and draws.
+        func rolls(after: Double) -> Bool {
+            var stroke = PatternStroke(now: 0), t = 1.0
+            let first = at(0), moved = FingerPoint(x: first.x + 4, y: first.y)
+            _ = stroke.update([:], size: pad, now: t)
+            for i in 1...50 { t += 0.01; _ = stroke.update([1: Double(i) * 0.01 < after ? first : moved], size: pad, now: t) }
+            return stroke.drawing
+        }
+        check(rolls(after: 0.05), "a landing finger may roll")
+        check(!rolls(after: 0.2), "a later move is the pointer")
         check(draw([0, 1, 2, 5, 8], pause: 0.5) == nil, "after a gap the finger has to lift")
         check(draw([4]) == nil, "resting alone is nothing")
+        let beside = FingerPoint(x: DrawnPattern.centre(0, on: pad).x - 9 / pad.x, y: DrawnPattern.centre(0, on: pad).y)
+        check(DrawnPattern.node(at: beside, on: pad) == nil && DrawnPattern.node(at: beside, on: pad, within: PatternStroke.startReach) == 0,
+              "the first point takes a finger from further off")
         var stroke = PatternStroke(now: 0), t = 0.02
         while t < 1 { check(stroke.update([1: at(0)], size: pad, now: t) == nil, "resting"); t += 0.01 }
         check(!stroke.drawing, "a finger already down does not count")
