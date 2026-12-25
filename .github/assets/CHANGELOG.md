@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [2.1.1] - 2026-12-25
+
 - The menu bar icon pulses while your face is being scanned.
 
 ## [2.1.0] - 2026-12-24
