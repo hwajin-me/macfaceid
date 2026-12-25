@@ -130,6 +130,39 @@ for labels in [["Use Password…"], ["Cancel", "Verify PIN"], ["Use PIN", "Use P
 check(DialogSignals.pinChoiceIndex(labels: ["Use PIN"], messages: privacy, hasPasswordChoice: true) == nil, "mixed methods")
 check(DialogSignals.pinChoiceIndex(labels: ["Use PIN"], messages: [], hasPasswordChoice: false) == nil, "missing context")
 check(Prompt.pinPanel.grace(touchID: true, delay: 0, keychainMinimum: 0) == 1, "Touch ID grace on PIN panel")
+// The keychain dialog with a user name: a second request in the same window.
+check(DialogSignals.mayRefillAccount(refills: 0, account: "", count: 0, untyped: true), "both fields emptied: ask again")
+for (account, count) in [("jane", 0), ("", 3), ("jane", 3)] {
+    check(!DialogSignals.mayRefillAccount(refills: 0, account: account, count: count, untyped: true), "kept name or password")
+}
+check(!DialogSignals.mayRefillAccount(refills: 0, account: nil, count: 0, untyped: true), "unreadable name")
+check(!DialogSignals.mayRefillAccount(refills: 0, account: "", count: nil, untyped: true), "unreadable password")
+check(!DialogSignals.mayRefillAccount(refills: 0, account: "", count: 0, untyped: false), "the user cleared it")
+check(!DialogSignals.mayRefillAccount(refills: 2, account: "", count: 0, untyped: true), "capped")
+// SecurityAgent's account sheet, as macOS 27 shows it for system extensions.
+check(DialogSignals.pinConfirmIndex(["OK", "Cancel"]) == 0, "PIN sheet confirmation")
+check(DialogSignals.pinConfirmIndex(["취소", "확인"]) == 1, "Korean PIN sheet confirmation")
+for labels in [["Cancel"], ["OK", "OK"], ["Allow", "Cancel"], []] {
+    check(DialogSignals.pinConfirmIndex(labels) == nil, "no single known confirmation")
+}
+let ours = "us.myong.mugshot.tokenhost.token:A", system = ["com.apple.setoken", "com.apple.ctkcard:user", "com.apple.setoken:aks"]
+check(DialogSignals.onlyMugshotCard(system + [ours]), "Mugshot's card alone")
+for tokens in [system, [], system + [ours, "com.apple.pivtoken:1"], ["com.apple.pivtoken:1"], [ours, "us.myong.mugshot.tokenhost.token:B"],
+               ["us.myong.mugshot.tokenhost.tokenx:A"]] {
+    check(!DialogSignals.onlyMugshotCard(tokens), "another or no card: \(tokens)")
+}
+func sheet(accounts: [String] = ["Jane Roe"], messages: [String] = ["Enter your PIN to continue"], count: Int? = 0,
+           card: Bool = true, unchanged: Bool = true, confirm: Bool = true) -> Bool {
+    DialogSignals.maySubmitAccountSheet(accounts: accounts, user: ["jane", "Jane Roe"], messages: messages, count: count,
+                                        onlyMugshotCard: card, unchanged: unchanged, autoConfirm: confirm)
+}
+check(sheet(), "blank PIN sheet of this account")
+for accounts in [["Other"], [], [""], ["Jane Roe", "Other"]] { check(!sheet(accounts: accounts), "account: \(accounts)") }
+for count in [nil, 1, -1] as [Int?] { check(!sheet(count: count), "typed or unreadable PIN") }
+check(!sheet(messages: ["Enter your password"]), "not a PIN sheet")
+check(!sheet(card: false), "another card could take the PIN")
+check(!sheet(unchanged: false), "keyboard elsewhere")
+check(!sheet(confirm: false), "manual confirmation")
 let mugshot = ["Mugshot Face ID", "Enter PIN"]
 check(DialogSignals.mayRequestTokenMatch(labels: mugshot, count: 0, unchanged: true, autoConfirm: true), "identified blank token request")
 for labels in [["Enter PIN"], ["Other Card", "PIN"], ["Mugshot Face ID"], ["Mugshot Face ID backup", "PIN"]] {
