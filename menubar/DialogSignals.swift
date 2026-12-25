@@ -39,6 +39,13 @@ enum DialogSignals {
         return refills < 1 && (untouchedFor ?? 0) >= askedAgain
     }
 
+    /// The keychain dialog with a user name is only filled: the user clicks Allow. A new request in
+    /// that window empties both fields, a refused password keeps the name. Keys typed since the
+    /// fill mean the user cleared them.
+    static func mayRefillAccount(refills: Int, account: String?, count: Int?, untyped: Bool) -> Bool {
+        refills < 2 && account == "" && count == 0 && untyped
+    }
+
     static func canConfirm(expected: Int, current: Int?, originalKeys: UInt32,
                            currentKeys: UInt32, sameTarget: Bool) -> Bool {
         expected > 0 && current == expected && originalKeys == currentKeys && sameTarget
@@ -211,6 +218,30 @@ enum DialogSignals {
     static func mayRequestTokenMatch(labels: [String], count: Int?, unchanged: Bool, autoConfirm: Bool) -> Bool {
         autoConfirm && unchanged && count == 0 && labels.contains(where: mentionsPIN)
             && labels.contains { $0.trimmingCharacters(in: .whitespacesAndNewlines) == "Mugshot Face ID" }
+    }
+
+    /// SecurityAgent's PIN sheet names the account, not the card, and reports no default button.
+    /// Its one confirmation button, by exact title.
+    static func pinConfirmIndex(_ labels: [String]) -> Int? {
+        let matches = labels.indices.filter {
+            ["ok", "확인", "승인"].contains(labels[$0].trimmingCharacters(in: .whitespacesAndNewlines).lowercased())
+        }
+        return matches.count == 1 ? matches.first : nil
+    }
+
+    /// Mugshot's is the only card on this Mac, so a blank PIN can reach no other one. Apple's
+    /// built-in Secure Enclave tokens are no cards. Anything unknown counts as another card.
+    static func onlyMugshotCard(_ tokens: [String]) -> Bool {
+        let builtIn: Set<String> = ["com.apple.setoken", "com.apple.setoken:aks", "com.apple.ctkcard:user"]
+        let cards = tokens.filter { !builtIn.contains($0) }
+        return cards.count == 1 && cards[0].hasPrefix("us.myong.mugshot.tokenhost.token:")
+    }
+
+    /// The account sheet may be confirmed blank: this user's account, no other card, nothing typed.
+    static func maySubmitAccountSheet(accounts: [String], user: [String], messages: [String], count: Int?,
+                                      onlyMugshotCard: Bool, unchanged: Bool, autoConfirm: Bool) -> Bool {
+        autoConfirm && unchanged && onlyMugshotCard && count == 0 && messages.contains(where: mentionsPIN)
+            && accounts.count == 1 && !accounts[0].isEmpty && user.contains(accounts[0])
     }
 
     /// "PIN" as a word (smart cards), not as letters inside "typing" or "Pinterest". No `\b`:

@@ -6,6 +6,11 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [2.1.4] - 2026-12-26
+
+- A second keychain prompt that asks for a user name and password in the same window is filled as the first one was.
+- Administrator prompts that offer "Touch ID or enter your PIN", such as those for system extensions, are answered by your face, as is their PIN sheet. The PIN stays empty and is only confirmed for your account when Mugshot's is the only smart card.
+
 ## [2.1.3] - 2026-12-25
 
 - A second administrator or keychain password prompt is filled as the first one was, including when macOS reuses the same window; a password Mac refuses is not sent again and again.

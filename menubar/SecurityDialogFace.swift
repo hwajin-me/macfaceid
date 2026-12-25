@@ -2,6 +2,7 @@ import AppKit
 import ApplicationServices
 import Darwin
 import Foundation
+import CryptoTokenKit
 import LocalAuthentication
 import Security
 import os
@@ -57,6 +58,9 @@ final class SecurityDialogFace {
     /// Prompts already scanned once, and when. Dialogs stay until they close; a system field
     /// gets another scan after `systemRetry` seconds (a sheet kept open after a failure).
     private struct Handled {
+        /// Seen as the PIN sheet itself, and whether Mugshot switched the panel to it.
+        var sheet = false
+        var switched = false
         let element: AXUIElement
         let kind: Kind
         let keys: UInt32
@@ -361,6 +365,7 @@ final class SecurityDialogFace {
             invalidateDelivery(); cancelScan(); return
         }
         let target: (element: AXUIElement, kind: Kind, pid: pid_t)
+        var sheet = false
         if admin || keychain, let (window, kind, pid) = Self.openDialog(),
            kind == .keychainAdmin ? (admin && keychain) : (kind == .admin ? admin : keychain) {
             target = (window, kind, pid)
@@ -369,6 +374,7 @@ final class SecurityDialogFace {
         } else if system || pin, let panel = Self.touchIDPanel(),
                   panel.kind == .pinPanel ? pin : system {
             target = (panel.window, panel.kind, panel.pid)
+            sheet = panel.sheet
         } else {
             pendingAdmin = nil
             prune()
@@ -403,6 +409,12 @@ final class SecurityDialogFace {
             }
             invalidateDelivery()
             cancelScan()
+        }
+        // The user chose the PIN: the same window, now a sheet, is a new prompt, once.
+        if sheet, handled.contains(where: { CFEqual($0.element, id) && !$0.sheet && !$0.switched }) {
+            invalidateDelivery()
+            cancelScan()
+            handled.removeAll { CFEqual($0.element, id) }
         }
         activePrompt = (id, kind, pid)
         prune()
@@ -463,6 +475,7 @@ final class SecurityDialogFace {
         if kind == .system, Self.characterCount(id) == nil { return }
         let epoch = generation
         var entry = Handled(element: id, kind: kind, keys: keyBaseline)
+        entry.sheet = sheet
         if kind.isAgent { entry.asked = Self.fingerprint(id) }
         let appeared = entry.at
         let grace = Self.graceDelay(for: kind, touchID: touchIDAvailable)
@@ -518,7 +531,13 @@ final class SecurityDialogFace {
                       let panel = Self.touchIDPanel(), panel.kind == .pinPanel, panel.pid == pid,
                       CFEqual(panel.window, id), Self.focusIsIn(id),
                       Self.pointerButtonCount == clickBaseline, LockScreenInput.keyPressCount == keyBaseline else { return }
-                guard self.pendingScan.finish(entry.token) else { return }
+                guard panel.sheet == entry.sheet, self.pendingScan.finish(entry.token) else { return }
+                if panel.sheet {
+                    // Already the PIN sheet, blank: confirming it asks the token for a face check.
+                    _ = AXUIElementPerformAction(panel.button, kAXPressAction as CFString)
+                    return
+                }
+                if let i = self.handled.firstIndex(where: { $0.token == entry.token }) { self.handled[i].switched = true }
                 if AXUIElementPerformAction(panel.button, kAXPressAction as CFString) == .success {
                     self.requestTokenMatch(in: id, pid: pid, keys: keyBaseline, clicks: clickBaseline, token: entry.token)
                 }
@@ -572,6 +591,18 @@ final class SecurityDialogFace {
             }
             guard DialogSignals.mayRefill(refills: refills, noted: false, newText: !answered.contains(text),
                                           untouchedFor: untouched) else { return false }
+            refills += 1
+            return true
+        }
+        handled.removeAll { entry in
+            guard !StalePasswordGuard.doubtful, entry.written, entry.kind == .keychainAdmin, entry.missing == nil,
+                  let field = Self.secureField(in: entry.element), Self.isEnabled(field) else { return false }
+            let names = Self.descendants(of: entry.element).filter {
+                Self.role($0) == kAXTextFieldRole as String && !Self.isSecureField($0)
+            }
+            guard names.count == 1, DialogSignals.mayRefillAccount(
+                refills: refills, account: Self.stringValue(names[0]), count: Self.characterCount(field),
+                untyped: entry.sent.map { $0.keys == LockScreenInput.keyPressCount } == true) else { return false }
             refills += 1
             return true
         }
@@ -1002,12 +1033,24 @@ final class SecurityDialogFace {
                 && !HelperManager.shared.sealPending && Settings.dialogModeStored == "together"
                 && Settings.shared.autofillSystem && Self.sessionAllowsTyping && Self.submits
                 && !HelperManager.sealedLimits.skipSystem && Status.tokenActive
-                && Self.appleIdentifier(pid) == "com.apple.LocalAuthentication.UIAgent"
+                && Self.appleIdentifier(pid).map(Self.panelAgents.contains) == true
         }
         func check() {
             guard stillCurrent(), !Self.isGone(window) else { return }
             let all = Self.descendants(of: window, requireComplete: true)
+            if let button = Self.accountSheetButton(window, all, pid: pid) {
+                guard stillCurrent(), Self.focusIsIn(window) else { return }
+                _ = AXUIElementPerformAction(button, kAXPressAction as CFString)
+                return
+            }
             let fields = all.filter { Self.role($0) == kAXTextFieldRole as String }
+            // The account sheet may still be loading: look again until the deadline.
+            if all.contains(where: { Self.role($0) == kAXPopUpButtonRole as String }),
+               Self.appleIdentifier(pid) == "com.apple.SecurityAgent", Self.focusIsIn(window),
+               fields.allSatisfy({ Self.characterCount($0) ?? 0 == 0 }) {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { check() }
+                return
+            }
             // AX can publish the field, its label and the default button on different ticks.
             guard fields.count <= 1, !all.contains(where: {
                 Self.role($0) == kAXPopUpButtonRole as String || Self.role($0) == kAXComboBoxRole as String
@@ -1113,6 +1156,7 @@ final class SecurityDialogFace {
             if let token = shared.pendingScan.token { _ = shared.pendingScan.finish(token) }
             if let i = shared.handled.firstIndex(where: { CFEqual($0.element, field) || CFEqual($0.element, window) }) {
                 shared.handled[i].written = true
+                if !submit { shared.handled[i].sent = (Date(), keys, clicks) }
                 if let text = Self.fingerprint(window) { shared.answered.insert(text) }
             }
         }
@@ -1292,21 +1336,54 @@ final class SecurityDialogFace {
         return texts
     }
 
-    private static func touchIDPanel() -> (window: AXUIElement, pid: pid_t, kind: Kind, button: AXUIElement)? {
-        guard let agent = NSRunningApplication.runningApplications(
-                withBundleIdentifier: "com.apple.LocalAuthentication.UIAgent").first(where: { !$0.isTerminated })
+    /// Apple's processes that draw the Touch ID panel: LocalAuthentication for apps, and
+    /// SecurityAgent for administrator rights once a smart card is paired.
+    private static let panelAgents: Set<String> = ["com.apple.LocalAuthentication.UIAgent", "com.apple.SecurityAgent"]
+    private static let tokenWatcher = TKTokenWatcher()
+
+    private typealias Panel = (window: AXUIElement, pid: pid_t, kind: Kind, button: AXUIElement, sheet: Bool)
+
+    private static func touchIDPanel() -> Panel? {
+        for identifier in panelAgents.sorted() {
+            for agent in NSRunningApplication.runningApplications(withBundleIdentifier: identifier) where !agent.isTerminated {
+                // SecurityAgent's password dialogs have their own path: only its PIN prompts count here.
+                if let panel = touchIDPanel(of: agent.processIdentifier, identifier),
+                   identifier != "com.apple.SecurityAgent" || panel.kind == .pinPanel { return panel }
+            }
+        }
+        return nil
+    }
+
+    /// The confirmation button of SecurityAgent's blank PIN sheet (account menu, PIN, OK), when
+    /// confirming it can only ask Mugshot's own token for a face check.
+    private static func accountSheetButton(_ window: AXUIElement, _ all: [AXUIElement], pid: pid_t) -> AXUIElement? {
+        let fields = all.filter { role($0) == kAXTextFieldRole as String }
+        guard appleIdentifier(pid) == "com.apple.SecurityAgent", fields.count == 1, isSecureField(fields[0]),
+              isEnabled(fields[0]), !all.contains(where: { role($0) == kAXComboBoxRole as String }) else { return nil }
+        let accounts = all.filter { role($0) == kAXPopUpButtonRole as String }.map { stringValue($0) ?? "" }
+        let buttons = all.filter { role($0) == kAXButtonRole as String }
+        let labels = buttons.map { string($0, kAXDescriptionAttribute) ?? string($0, kAXTitleAttribute) ?? "" }
+        guard let index = DialogSignals.pinConfirmIndex(labels), isEnabled(buttons[index]),
+              DialogSignals.maySubmitAccountSheet(
+                accounts: accounts, user: [NSUserName(), NSFullUserName()], messages: promptMessages(window, all),
+                count: characterCount(fields[0]), onlyMugshotCard: DialogSignals.onlyMugshotCard(tokenWatcher.tokenIDs),
+                unchanged: DialogSignals.secureInputPID().map { $0 == pid } ?? true, autoConfirm: submits)
         else { return nil }
-        let pid = agent.processIdentifier
+        return buttons[index]
+    }
+
+    private static func touchIDPanel(of pid: pid_t, _ identifier: String) -> Panel? {
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, 0.25)
         var value: CFTypeRef?
         guard AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &value) == .success,
               let windows = value as? [AXUIElement], !windows.isEmpty,
-              appleIdentifier(pid) == "com.apple.LocalAuthentication.UIAgent" else { return nil }
+              appleIdentifier(pid) == identifier else { return nil }
         guard let index = focusedIndex(in: windows) else { return nil }
         let window = windows[index]
         let all = descendants(of: window, requireComplete: true)
         guard !all.isEmpty else { return nil }
+        if let button = accountSheetButton(window, all, pid: pid) { return (window, pid, .pinPanel, button, true) }
         // AX attributes are cross-process calls. Read each label once, and require
         // independent PIN context so a button cannot corroborate its own title.
         var messages = [string(window, kAXTitleAttribute)].compactMap { $0 }
@@ -1331,10 +1408,10 @@ final class SecurityDialogFace {
         if hasPINButton || messages.contains(where: DialogSignals.mentionsPIN) {
             guard let i = DialogSignals.pinChoiceIndex(labels: labels, messages: messages,
                                                         hasPasswordChoice: !passwords.isEmpty) else { return nil }
-            return (window, pid, .pinPanel, buttons[i])
+            return (window, pid, .pinPanel, buttons[i], false)
         }
         guard passwords.count == 1 else { return nil }
-        return (window, pid, .panel, passwords[0])
+        return (window, pid, .panel, passwords[0], false)
     }
 
     private static let passwordWords = ["password", "passwort", "contraseña", "mot de passe", "wachtwoord",
