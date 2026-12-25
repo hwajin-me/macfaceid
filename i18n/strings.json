@@ -406,17 +406,17 @@
       "zh-Hans": "终端中的 sudo"
     },
     "order.sudo.together": {
-      "de": "Die Passwortabfrage erscheint sofort, während Face ID scannt; Touch ID folgt, wenn das Gesicht nicht erkannt wird. Funktioniert in jeder lokalen Terminal-App.",
-      "en": "The password prompt appears at once while Face ID scans; Touch ID follows if the face is not recognised. Works in every local terminal app.",
-      "es": "La solicitud de contraseña aparece al instante mientras Face ID escanea; Touch ID sigue si no se reconoce la cara. Funciona en cualquier app de terminal local.",
-      "fr": "La demande de mot de passe s'affiche aussitôt pendant que Face ID analyse ; Touch ID suit si le visage n'est pas reconnu. Fonctionne dans toute app de terminal locale.",
-      "it": "La richiesta della password appare subito mentre Face ID esegue la scansione; Touch ID segue se il volto non è riconosciuto. Funziona in ogni app terminale locale.",
-      "ja": "Face IDのスキャン中にすぐパスワード入力が表示され、顔が認識されなければTouch IDが続きます。すべてのローカル端末アプリで動作します。",
-      "ko": "Face ID가 스캔하는 동안 암호 입력이 바로 표시되고, 얼굴을 인식하지 못하면 Touch ID가 이어집니다. 모든 로컬 터미널 앱에서 동작합니다.",
-      "nl": "De wachtwoordvraag verschijnt meteen terwijl Face ID scant; Touch ID volgt als het gezicht niet wordt herkend. Werkt in elke lokale terminal-app.",
-      "pt-BR": "O pedido de senha aparece na hora enquanto o Face ID escaneia; o Touch ID vem depois se o rosto não for reconhecido. Funciona em qualquer app de terminal local.",
-      "ru": "Запрос пароля появляется сразу, пока Face ID сканирует; если лицо не распознано, следует Touch ID. Работает в любом локальном терминале.",
-      "zh-Hans": "面容 ID 扫描时立即显示密码提示；若未识别面孔，则接着使用触控 ID。适用于所有本地终端应用。"
+      "de": "Passwortabfrage, Face ID und Touch ID starten gleichzeitig; was zuerst gelingt, zählt. Funktioniert in jeder lokalen Terminal-App.",
+      "en": "The password prompt, Face ID and Touch ID start together; whichever succeeds first is used. Works in every local terminal app.",
+      "es": "La solicitud de contraseña, Face ID y Touch ID empiezan a la vez; vale lo primero que funcione. Funciona en cualquier app de terminal local.",
+      "fr": "La demande de mot de passe, Face ID et Touch ID démarrent ensemble ; le premier qui réussit est retenu. Fonctionne dans toute app de terminal locale.",
+      "it": "Richiesta della password, Face ID e Touch ID partono insieme; vale il primo che riesce. Funziona in ogni app terminale locale.",
+      "ja": "パスワード入力、Face ID、Touch IDが同時に始まり、最初に成功したものが使われます。すべてのローカル端末アプリで動作します。",
+      "ko": "암호 입력, Face ID, Touch ID가 동시에 시작되고 먼저 성공한 것을 사용합니다. 모든 로컬 터미널 앱에서 동작합니다.",
+      "nl": "De wachtwoordvraag, Face ID en Touch ID starten tegelijk; wat het eerst lukt, telt. Werkt in elke lokale terminal-app.",
+      "pt-BR": "O pedido de senha, o Face ID e o Touch ID começam juntos; vale o primeiro que funcionar. Funciona em qualquer app de terminal local.",
+      "ru": "Запрос пароля, Face ID и Touch ID запускаются одновременно; засчитывается первый успешный. Работает в любом локальном терминале.",
+      "zh-Hans": "密码提示、面容 ID 和触控 ID 同时开始，以最先成功者为准。适用于所有本地终端应用。"
     },
     "order.sudo.faceFirst": {
       "de": "Face ID scannt zuerst; danach fragt macOS wie gewohnt nach Touch ID oder dem Passwort.",
@@ -2220,8 +2220,8 @@
       "ko": "기능이 꺼져 있거나 사용할 수 없습니다. 스캔 테스트는 얼굴 인식만 확인합니다."
     },
     "diag.sudo.together": {
-      "en": "Face + password prompt → Touch ID if needed",
-      "ko": "얼굴 인식과 암호 입력 동시 시작 → 필요 시 Touch ID"
+      "en": "Face + Touch ID + password prompt",
+      "ko": "얼굴 인식, Touch ID, 암호 입력 동시 시작"
     },
     "diag.sudo.face-first": {
       "en": "Face → Touch ID or password",
@@ -2306,6 +2306,10 @@
     "diag.sudoTouch.none": {
       "en": "No Touch ID sensor",
       "ko": "Touch ID 센서 없음"
+    },
+    "feature.touchid.access": {
+      "en": "Turn on Mugshot (or MugshotHelper) in the list that opened, wait 30 seconds, then try again.",
+      "ko": "열린 목록에서 Mugshot(또는 MugshotHelper)을 켜고 30초 뒤 다시 시도하세요."
     },
     "feature.all": {
       "en": "All features",
@@ -3805,6 +3809,14 @@
     "camera.keepOnAC.title": {
       "en": "Keep the camera ready after a scan",
       "ko": "스캔 후 카메라 대기 유지"
+    },
+    "camera.always.desc": {
+      "en": "The camera and its light stay on from the start, on battery too, so every scan begins at once. It pauses while another app uses the camera, then comes back. Idle frames are discarded.",
+      "ko": "Mugshot이 시작될 때부터 배터리 사용 중에도 카메라와 표시등을 켜두어 스캔이 바로 시작됩니다. 다른 앱이 카메라를 쓰는 동안 멈췄다가 다시 켜집니다. 대기 중 화면은 저장하지 않습니다."
+    },
+    "camera.always.title": {
+      "en": "Always keep the camera on",
+      "ko": "카메라 항상 켜두기"
     },
     "camera.keepOnAC.desc": {
       "en": "Keep the camera and its light on for faster scans. Idle frames are discarded. Other apps take priority.",
@@ -7710,8 +7722,8 @@
       "ko": "그리기 패턴 테스트"
     },
     "path.sheet.desc": {
-      "en": "The picture is your whole trackpad. Rest one finger on a point until the outline fills, draw through at least five points, then lift.",
-      "ko": "그림은 트랙패드 전체입니다. 테두리가 찰 때까지 한 손가락을 점에 댔다가 점을 5개 이상 지나도록 그리고 떼세요."
+      "en": "The picture is your whole trackpad; the points are in its middle. Rest one finger on a point until the outline fills, draw through at least five points, then lift.",
+      "ko": "그림은 트랙패드 전체이고 점은 가운데에 모여 있습니다. 테두리가 찰 때까지 한 손가락을 점에 댔다가 점을 5개 이상 지나도록 그리고 떼세요."
     },
     "path.state.start": {
       "en": "Rest one finger on a point",

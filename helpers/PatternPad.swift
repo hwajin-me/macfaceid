@@ -13,6 +13,8 @@ final class PatternPadView: NSView {
     }
 
     var accent = NSColor.controlAccentColor { didSet { paint() } }
+    /// The trackpad in millimetres: the points keep their real place and size on it.
+    var surface = FingerPoint(x: 157.8, y: 97.8) { didSet { if surface != oldValue { needsLayout = true } } }
     var showsPoints = true { didSet { dots.forEach { $0.isHidden = !showsPoints } } }
     /// Hides fingers and path from anyone looking on; only the hold is shown.
     var concealed = false { didSet { paint() } }
@@ -42,7 +44,10 @@ final class PatternPadView: NSView {
     @available(*, unavailable) required init?(coder: NSCoder) { nil }
 
     private var unit: CGFloat { min(bounds.width / 3, bounds.height / 3) }
-    private var dotSize: CGFloat { max(6, unit * 0.16) }
+    /// Between two points.
+    private var step: CGFloat { bounds.width * DrawnPattern.pitch(on: surface) / surface.x }
+    private var dotSize: CGFloat { max(5, step * 0.18) }
+    private func centre(_ node: Int) -> CGPoint { place(DrawnPattern.centre(node, on: surface)) }
     private func place(_ p: FingerPoint) -> CGPoint { CGPoint(x: p.x * bounds.width, y: p.y * bounds.height) }
 
     override func layout() {
@@ -55,11 +60,11 @@ final class PatternPadView: NSView {
                 plate.path = CGPath(roundedRect: edge, cornerWidth: radius, cornerHeight: radius, transform: nil)
                 ring.path = plate.path
             }
-            trail.lineWidth = max(3, unit * 0.09)
+            trail.lineWidth = max(3, step * 0.12)
             for (node, dot) in dots.enumerated() {
                 dot.bounds = CGRect(x: 0, y: 0, width: dotSize, height: dotSize)
                 dot.cornerRadius = dotSize / 2
-                dot.position = place(DrawnPattern.centre(node))
+                dot.position = centre(node)
             }
         }
         draw(frameShown)
@@ -107,8 +112,8 @@ final class PatternPadView: NSView {
             ring.strokeEnd = tone != nil ? 1 : min(1, max(0, f.progress))
             let path = CGMutablePath()
             if !concealed, let first = f.nodes.first {
-                path.move(to: place(DrawnPattern.centre(first)))
-                f.nodes.dropFirst().forEach { path.addLine(to: place(DrawnPattern.centre($0))) }
+                path.move(to: centre(first))
+                f.nodes.dropFirst().forEach { path.addLine(to: centre($0)) }
                 if let tip = f.tip { path.addLine(to: place(tip)) }
             }
             trail.path = path
@@ -130,7 +135,7 @@ final class PatternPadView: NSView {
     }
 
     private func arrive(_ id: Int) -> CALayer {
-        let finger = CALayer(), size = max(20, unit * 0.52)
+        let finger = CALayer(), size = max(20, unit * (showsPoints ? 0.34 : 0.52))
         still {
             finger.bounds = CGRect(x: 0, y: 0, width: size, height: size)
             finger.cornerRadius = size / 2

@@ -82,7 +82,7 @@ for test in tests/parity/*.swift; do
  job "$name" run "$name" "${sources[@]}" "$test" "${frameworks[@]}"
 done
 job face-archive face_archive
-job pam-module c_module pam-module -DTEST_PAM -framework CoreFoundation -framework Security -framework OpenDirectory -lbsm -lpam
+job pam-module c_module pam-module -DTEST_PAM -lobjc -framework CoreFoundation -framework Security -framework OpenDirectory -lbsm -lpam
 job auth-plugin c_module auth-plugin -framework CoreFoundation -framework Security -framework SystemConfiguration -lbsm
 job peer-proof compile_run peer-proof menubar/PeerProof.swift tests/peer_proof.swift
 job dialog-signals compile_run dialog-signals menubar/DialogSignals.swift tests/dialog_signals/main.swift

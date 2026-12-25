@@ -87,6 +87,7 @@ final class PatternOverlay {
             appear()
         }
         guard visible else { return }
+        pad.surface = size
         // A finished path stays until the engine has answered, or until the next touch.
         if let path {
             pad.show(.init(nodes: path))

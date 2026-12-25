@@ -6,7 +6,7 @@ import Foundation
 // the face, which is why it is off by default and never unlocks the screen, signs or opens a keychain.
 
 extension FingerShape {
-    static let fingerTolerance = 6.0, meanTolerance = 4.0
+    static let fingerTolerance = 8.0, meanTolerance = 5.5
     static let maximumTurn = 20.0 * .pi / 180
 
     /// Fingers in a row or close together look like any resting hand: refused when enrolling.
@@ -122,7 +122,7 @@ extension FingerShape {
 /// all lift before the next one counts. Fingers already resting at the start, and fingers that
 /// scrolled or swiped before they stopped, never count.
 struct FingerHold {
-    static let duration: TimeInterval = 0.6, drift = 2.5, travel = 8.0
+    static let duration: TimeInterval = 0.6, drift = 4.0, travel = 10.0
     /// Frames arrive about every 10 ms while anything touches. A longer gap starts the hold over; it
     /// does not prove a lift, only an empty frame does.
     static let gap: TimeInterval = 0.25

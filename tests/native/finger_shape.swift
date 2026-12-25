@@ -73,7 +73,7 @@ private final class Screen: DaemonHUDSession {
         check(FingerShape(spider)!.distinctive && FingerShape(Array(spider.dropLast()))!.distinctive, "a spread hand is accepted")
         check(FingerShape(points([(0.1, 0), (8.1, 0), (40, 0), (60, 9)])) != nil, "exactly eight millimetres apart")
         func shifted(_ d: Double) -> [FingerPoint] { var p = spider; p[2].y += d; return p }
-        check(shape.matches(shifted(5)) && !shape.matches(shifted(9)), "tolerance of one finger")
+        check(shape.matches(shifted(9)) && !shape.matches(shifted(12)), "tolerance of one finger")
     }
     static func sealing() {
         var limits = SealLimits()
@@ -243,9 +243,16 @@ private final class Screen: DaemonHUDSession {
             check(DrawnPattern(code: DrawnPattern(nodes)!.code)?.nodes == nodes, "one number and back")
         }
         for code in [0, -5, 1234, 12344, 13254, 102345, Int.max] { check(DrawnPattern(code: code) == nil, "refuses \(code)") }
-        for node in 0..<9 { check(DrawnPattern.node(at: DrawnPattern.centre(node)) == node, "centre of \(node)") }
-        check(DrawnPattern.node(at: FingerPoint(x: 1 / 3.0, y: 0.5)) == nil, "between two points")
-        check(DrawnPattern.node(at: FingerPoint(x: .nan, y: 0.5)) == nil && DrawnPattern.node(at: FingerPoint(x: 1.2, y: 0.5)) == nil, "off the trackpad")
+        for size in [FingerPoint(x: 157.8, y: 97.8), FingerPoint(x: 160, y: 115), FingerPoint(x: 105, y: 50)] {
+            func at(_ x: Double, _ y: Double) -> Int? { DrawnPattern.node(at: FingerPoint(x: 0.5 + x / size.x, y: 0.5 + y / size.y), on: size) }
+            for node in 0..<9 { check(DrawnPattern.node(at: DrawnPattern.centre(node, on: size), on: size) == node, "centre of \(node)") }
+            let step = DrawnPattern.pitch(on: size)
+            check(step <= 20 && at(0, 0) == 4 && at(-step, step) == 0 && at(step, -step) == 8, "a square in the middle")
+            check(at(step / 2, 0) == nil && at(2 * step, 0) == nil && at(0, 1.45 * step) == nil, "between and outside the points")
+        }
+        let size = FingerPoint(x: 160, y: 100)
+        check(DrawnPattern.node(at: FingerPoint(x: .nan, y: 0.5), on: size) == nil && DrawnPattern.node(at: FingerPoint(x: 1.2, y: 0.5), on: size) == nil
+              && DrawnPattern.node(at: FingerPoint(x: 0.5, y: 0.5), on: FingerPoint(x: 0, y: 0)) == nil, "off the trackpad")
 
         var limits = SealLimits()
         check(limits.dictionary["path"] == nil && limits.dictionary["patternUnlock"] == nil, "older seals stay the same")
@@ -263,7 +270,7 @@ private final class Screen: DaemonHUDSession {
         for _ in 0..<2 {
             for i in 0...80 {
                 clock += 0.01
-                let from = DrawnPattern.centre(0), to = DrawnPattern.centre(2), t = min(1, max(0, Double(i - 40) / 40))
+                let from = DrawnPattern.centre(0, on: pad), to = DrawnPattern.centre(2, on: pad), t = min(1, max(0, Double(i - 40) / 40))
                 let p = FingerPoint(x: (from.x + (to.x - from.x) * t) * pad.x, y: (from.y + (to.y - from.y) * t) * pad.y)
                 if let nodes = again.update([1: p], size: pad, now: clock) { drawn.append(nodes) }
             }
@@ -273,7 +280,7 @@ private final class Screen: DaemonHUDSession {
         }
         check(drawn == [[0, 1, 2], [0, 1, 2]], "drawn again after a pause")
         func at(_ node: Int) -> FingerPoint {
-            let c = DrawnPattern.centre(node)
+            let c = DrawnPattern.centre(node, on: pad)
             return FingerPoint(x: c.x * pad.x, y: c.y * pad.y)
         }
         /// Rests, then passes the points with a frame every 10 ms, then lifts.

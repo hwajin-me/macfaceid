@@ -41,6 +41,16 @@ import ImageIO
             policy.rules.append(.init(filter: rule.filter))
             let copy = try JSONDecoder().decode(CameraStandby.self, from: JSONEncoder().encode(policy))
             check(copy == policy && copy.filters(mac: mac, places: []).count == 1, "standby rule alternatives and round trip")
+            var always = CameraStandby(enabled: false, rules: [rule])
+            always.alwaysOn = true
+            let kept = try JSONDecoder().decode(CameraStandby.self, from: JSONEncoder().encode(always))
+            check(kept == always && kept.active && kept.filters(mac: UUID(), places: []) == [.alwaysOn], "always on needs no rule")
+            check(CameraStandby.Filter.alwaysOn.matches(builtIn: true, id: "", label: "", external: false, charging: false) &&
+                  CameraStandby.Filter.alwaysOn.matches(builtIn: false, id: "usb", label: "", external: nil, charging: false), "always on, on battery too")
+            always.alwaysOn = false
+            check(!always.active && always.filters(mac: mac, places: [place]).isEmpty, "and off again")
+            let old = try JSONDecoder().decode(CameraStandby.self, from: Data(#"{"enabled":true,"rules":[]}"#.utf8))
+            check(!old.alwaysOn && old.enabled, "settings of older versions")
         }
         // Even a correctly signed pairing proof must never authorize the daemon.
         let requester = Curve25519.Signing.PrivateKey(), approver = Curve25519.Signing.PrivateKey()

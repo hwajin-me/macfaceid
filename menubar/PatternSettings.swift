@@ -6,6 +6,8 @@ import SwiftUI
 struct PatternPad: NSViewRepresentable {
     var frame: PatternPadView.Frame
     var showsPoints: Bool
+    /// The trackpad in millimetres.
+    var size: FingerPoint
     /// The last result, with a number so that two wrong ones in a row both show.
     var result: Result?
     struct Result: Equatable { let ok: Bool; let number: Int }
@@ -19,6 +21,7 @@ struct PatternPad: NSViewRepresentable {
     }
     func updateNSView(_ view: PatternPadView, context: Context) {
         view.reduceMotion = context.environment.accessibilityReduceMotion
+        view.surface = size
         view.show(frame)
         guard result != context.coordinator.result else { return }
         context.coordinator.result = result
@@ -145,7 +148,7 @@ struct DrawnPatternSheet: View {
             Text(L("path.sheet.desc"))
                 .font(.callout).foregroundStyle(.secondary)
                 .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
-            PatternPad(frame: session.frame, showsPoints: true, result: session.result)
+            PatternPad(frame: session.frame, showsPoints: true, size: session.size, result: session.result)
                 .aspectRatio(session.size.x / session.size.y, contentMode: .fit)
                 .frame(height: 230)
                 .accessibilityHidden(true)

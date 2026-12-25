@@ -9,6 +9,23 @@
 #include <util.h>
 
 #ifdef TEST_PAM
+/* Touch ID replaced: answers after a while, or once it is cancelled. */
+#include <stdatomic.h>
+#include <stdbool.h>
+#include <unistd.h>
+#define MUGSHOT_TEST_TOUCHID
+static bool touch_wanted, touch_answer;
+static int touch_ms;                    /* negative: no sensor */
+static atomic_int touch_cancelled, touch_released;
+static void *mugshot_touchid_new(void) { return touch_ms < 0 ? NULL : (void *)&touch_ms; }
+static bool mugshot_touchid_evaluate(void *context, uid_t uid) {
+    (void)context;
+    if (uid != 4242) return false;
+    for (int i = 0; i < touch_ms / 10; i++) { if (touch_cancelled) return false; usleep(10000); }
+    return touch_answer;
+}
+static void mugshot_touchid_invalidate(void *context) { (void)context; touch_cancelled = 1; }
+static void mugshot_touchid_release(void *context) { (void)context; touch_released++; }
 #include "../../pam/pam_faceid.c"
 
 static double seconds(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec + t.tv_nsec / 1e9; }
@@ -30,7 +47,8 @@ static int child(bool terminal, const char *answer, int expected, int expected_s
     int pair[2];
     if (socketpair(AF_UNIX, SOCK_STREAM, 0, pair) != 0) return 10;
     if (answer) (void)write(pair[1], answer, strlen(answer));
-    int rc = terminal ? concurrent_sudo("nobody", pair[0], 5, false) : wait_reply(pair[0], 5);
+    int rc = terminal ? concurrent_sudo("nobody", 4242, pair[0], 5, false, touch_wanted) : wait_reply(pair[0], 5);
+    if (touch_wanted && touch_ms >= 0 && touch_released != 1) return 15;   /* no panel is left behind */
     sigprocmask(SIG_BLOCK, NULL, &after);
     if (memcmp(&before, &after, sizeof(before)) != 0) return 11;   /* the caller's mask is back */
     if (sudo_saw) return 12;                                      /* still pending, as sudo expects */
@@ -67,6 +85,20 @@ int main(void) {
     scenario("face at the prompt", true, "OK\n", NULL, PAM_SUCCESS, 0);
     scenario("face without prompt", false, "OK\n", NULL, PAM_SUCCESS, 0);
     scenario("no match without prompt", false, "FAIL\n", NULL, PAM_AUTH_ERR, 0);
+    touch_wanted = true;
+    (touch_ms = 700, touch_answer = true);
+    scenario("Touch ID during the scan", true, NULL, NULL, PAM_SUCCESS, 0);
+    scenario("Touch ID after the face was not recognised", true, "FAIL\n", NULL, PAM_SUCCESS, 0);
+    touch_ms = 0;
+    scenario("Touch ID at once", true, NULL, NULL, PAM_SUCCESS, 0);
+    touch_ms = 60000;
+    scenario("the face closes the Touch ID panel", true, "OK\n", NULL, PAM_SUCCESS, 0);
+    scenario("so does Return", true, NULL, "\n", PAM_AUTHINFO_UNAVAIL, 0);
+    scenario("and Ctrl-C", true, NULL, "\x03", PAM_AUTHINFO_UNAVAIL, SIGINT);
+    (touch_ms = 200, touch_answer = false);
+    scenario("a refused finger leaves the prompt", true, NULL, "\n", PAM_AUTHINFO_UNAVAIL, 0);
+    touch_ms = -1;
+    scenario("no sensor", true, "OK\n", NULL, PAM_SUCCESS, 0);
     puts("pam module: ok");
 }
 #else
