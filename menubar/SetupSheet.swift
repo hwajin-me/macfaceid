@@ -150,6 +150,10 @@ struct LockScreenSetupSheet: View {
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: flow.step)
         .onAppear { flow.start() }
         .onDisappear { if flow.step == .done { flow.stop() } else { flow.cancel() }; password = "" }
+        .onReceive(NotificationCenter.default.publisher(for: .mugshotSessionInactive)) { _ in
+            password = ""
+            passwordFocused = false
+        }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             flow.refresh()
         }

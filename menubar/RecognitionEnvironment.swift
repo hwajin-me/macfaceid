@@ -3,7 +3,6 @@ import CoreLocation
 import CoreWLAN
 import IOBluetooth
 import IOKit
-import LocalAuthentication
 
 final class RecognitionEnvironment: NSObject, ObservableObject, CLLocationManagerDelegate {
     static let shared = RecognitionEnvironment()
@@ -392,7 +391,7 @@ final class RecognitionEnvironment: NSObject, ObservableObject, CLLocationManage
 
 struct AccessProfilePicker: View {
     @ObservedObject private var monitor = RecognitionEnvironment.shared
-    @State private var switching = false
+    @StateObject private var authentication = SettingsAuthentication()
 
     var body: some View {
         Picker(L("ui.mugshot-profile"), selection: Binding(
@@ -402,22 +401,20 @@ struct AccessProfilePicker: View {
             ForEach(monitor.configuration.profiles) { profile in
                 Text(profile.name).tag(Optional(profile.id))
             }
-        }.disabled(switching || monitor.automatic)
+        }.disabled(authentication.pending || monitor.automatic)
+        .onDisappear { authentication.cancel() }
     }
 
     private func select(_ id: UUID?) {
-        guard !switching, id != monitor.configuration.selectedID else { return }
+        guard !authentication.pending, id != monitor.configuration.selectedID else { return }
         let original = monitor.configuration
         guard let target = original.profiles.first(where: { $0.id == id }), target.savedSettings != nil else {
             monitor.activate(id)
             return
         }
-        switching = true
-        Task { @MainActor in
-            defer { switching = false }
-            let granted = try? await LAContext().evaluatePolicy(.deviceOwnerAuthentication,
-                localizedReason: "Apply Mugshot settings for " + target.name)
-            guard granted == true, NSApp.isActive, monitor.configuration == original else { return }
+        authentication.evaluate("Apply Mugshot settings for " + target.name) { granted, _ in
+            guard granted, NSApp.isActive, LockScreenDestination.peerSessionActive,
+                  monitor.configuration == original else { return }
             monitor.activate(id)
         }
     }
@@ -427,33 +424,25 @@ struct AccessProfilePicker: View {
 struct RecognitionOptions: View {
     @ObservedObject var monitor = RecognitionEnvironment.shared
     @State private var presetStatus = ""
-    @State private var restoring = false
+    @StateObject private var authentication = SettingsAuthentication()
     @State private var macInput = ""
     @State private var removing = false
 
     private func setAutomatic(_ enabled: Bool) {
-        guard !restoring else { return }
         let original = monitor.configuration
-        restoring = true
-        Task { @MainActor in
-            defer { restoring = false }
-            let granted = try? await LAContext().evaluatePolicy(.deviceOwnerAuthentication,
-                localizedReason: "Change automatic Mugshot profile selection")
-            guard granted == true, NSApp.isActive, monitor.configuration == original else { return }
+        authentication.evaluate("Change automatic Mugshot profile selection") { granted, _ in
+            guard granted, NSApp.isActive, LockScreenDestination.peerSessionActive,
+                  monitor.configuration == original else { return }
             monitor.saveCurrentSettings()
             monitor.configuration.automaticSelection = enabled
         }
     }
 
     private func applyPreset(_ profile: RecognitionProfile) {
-        guard !restoring, let data = profile.savedSettings,
+        guard let data = profile.savedSettings,
               let preset = try? JSONDecoder().decode(SyncOptions.self, from: data), preset.valid else { return }
-        restoring = true
-        Task { @MainActor in
-            defer { restoring = false }
-            let granted = try? await LAContext().evaluatePolicy(.deviceOwnerAuthentication,
-                localizedReason: "Apply saved Mugshot appearance, recognition and security settings")
-            guard granted == true, let index = monitor.configuration.activeIndex,
+        authentication.evaluate("Apply saved Mugshot appearance, recognition and security settings") { granted, _ in
+            guard granted, LockScreenDestination.peerSessionActive, let index = monitor.configuration.activeIndex,
                   monitor.configuration.profiles[index] == profile, NSApp.isActive else { return }
             monitor.restore(preset)
             presetStatus = profile.name + " · " + (HelperManager.shared.sealNeedsAttention ? HelperManager.shared.sealMessage : "Applied")
@@ -513,7 +502,7 @@ struct RecognitionOptions: View {
         Section {
             Toggle(L("profiles.automatic"), isOn: Binding(
                 get: { monitor.automatic }, set: setAutomatic
-            )).disabled(restoring || (!monitor.automatic && monitor.configuration.candidates.isEmpty))
+            )).disabled(authentication.pending || (!monitor.automatic && monitor.configuration.candidates.isEmpty))
             if monitor.automatic {
                 Label(monitor.allowed ? monitor.profileName : status,
                       systemImage: monitor.allowed ? "checkmark.circle.fill" : "pause.circle")
@@ -561,7 +550,7 @@ struct RecognitionOptions: View {
                         presetStatus = "Saved · " + profile.name
                     }
                     Button(L("profiles.restore")) { applyPreset(profile) }
-                        .disabled(profile.savedSettings == nil || restoring)
+                        .disabled(profile.savedSettings == nil || authentication.pending)
                 }
                 Text(L("profiles.switchHelp"))
                     .font(.caption).foregroundStyle(.secondary)

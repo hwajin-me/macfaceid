@@ -1,5 +1,6 @@
 // SecuritySettings.swift — Settings › Security: password dialogs, the smart card and the lid. Scans are under Face.
 import SwiftUI
+import Combine
 import LocalAuthentication
 import Security
 import AVFoundation
@@ -229,6 +230,11 @@ struct AuthenticationDiagnostics: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             installationChanged()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .mugshotSessionInactive)
+            .merge(with: NotificationCenter.default.publisher(for: .mugshotSettingsDismissed))) { _ in cancel() }
+        .onReceive(NotificationCenter.default.publisher(for: .mugshotAuthenticationChanged)) { _ in
+            results[.touch] = nil
         }
         .onDisappear { cancel() }
     }

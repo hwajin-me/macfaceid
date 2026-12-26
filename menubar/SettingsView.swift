@@ -298,8 +298,13 @@ struct SettingsView: View {
         .onChange(of: settings.backupCameraID) { _, _ in sealHelper.scheduleSeal(threshold: settings.threshold) }
         .onChange(of: settings.cameraIndex) { _, _ in sealHelper.scheduleSeal(threshold: settings.threshold) }
         .onChange(of: settings.parallax) { _, _ in sealHelper.scheduleSeal(threshold: settings.threshold) }
-        .onChange(of: page) { _, _ in note = ""; stopPreview() }
+        .onChange(of: page) { _, _ in
+            note = ""
+            NotificationCenter.default.post(name: .mugshotSettingsDismissed, object: nil)
+        }
         .onDisappear { stopPreview() }
+        .onReceive(NotificationCenter.default.publisher(for: .mugshotSessionInactive)) { _ in stopPreview() }
+        .onReceive(NotificationCenter.default.publisher(for: .mugshotSettingsDismissed)) { _ in stopPreview() }
         .onAppear {
             refreshStatus()
             resumeLockSetup()

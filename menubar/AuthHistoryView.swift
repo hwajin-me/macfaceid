@@ -19,6 +19,7 @@ struct AuthHistoryView: View {
     @State private var selected: String?
     @State private var image: NSImage?
     @State private var loading = false
+    @State private var session: UUID?
     @State private var removing = false
     @State private var deleting: Row?
     @State private var failed = false
@@ -79,7 +80,14 @@ struct AuthHistoryView: View {
         }
         .frame(minWidth: 680, idealWidth: 720, maxWidth: .infinity, minHeight: 460, idealHeight: 560, maxHeight: .infinity)
         .quitsWhileOpen()
-        .onAppear(perform: load)
+        .onAppear {
+            if session == nil { session = UUID(); load() }
+        }
+        .onDisappear(perform: clearHistoryView)
+        .onReceive(NotificationCenter.default.publisher(for: .mugshotSessionInactive)) { _ in
+            clearHistoryView()
+            dismiss()
+        }
         .onChange(of: selected) { _, _ in show() }
         .onChange(of: source) { _, _ in unselectHidden() }
         .onChange(of: outcome) { _, _ in unselectHidden() }
@@ -164,16 +172,30 @@ struct AuthHistoryView: View {
         Date(timeIntervalSince1970: seconds).formatted(date: .abbreviated, time: .standard)
     }
 
+    private func clearHistoryView() {
+        session = nil
+        selected = nil
+        image = nil
+        deleting = nil
+        removing = false
+        loading = false
+        rows = []
+        pictures = [:]
+        copies = [:]
+    }
+
     private func load() {
-        guard !loading else { return }
+        guard let ticket = session, !loading else { return }
         loading = true
         let days = Settings.shared.historyDays
         DispatchQueue.global(qos: .userInitiated).async {
             let folder = URL(fileURLWithPath: Paths.supportDir)
             let scans = LocalHistory.scans(in: folder, days: days), photos = LocalHistory.photos(in: folder)
             DispatchQueue.main.async {
+                guard ticket == session else { return }
                 pictures = photos
                 sync.others { found in
+                    guard ticket == session else { return }
                     // Legacy rows use their array position as an ID, which can change on refresh.
                     if current?.scan.id == nil { selected = nil }
                     source = source.available(in: found)
@@ -203,24 +225,25 @@ struct AuthHistoryView: View {
             image = pictures[id].flatMap { NSImage(contentsOf: $0) }
             return
         }
-        guard row.scan.outcome == "ok" else { return }
+        guard let ticket = session, row.scan.outcome == "ok" else { return }
         sync.photo(id, of: mac) { data in
-            if selected == row.id { image = data.flatMap(NSImage.init(data:)) }
+            if ticket == session, selected == row.id { image = data.flatMap(NSImage.init(data:)) }
         }
     }
     private func delete(_ row: Row) {
-        guard let id = row.scan.id else { return }
+        guard let ticket = session, let id = row.scan.id else { return }
         loading = true
         failed = false
         let env = Settings.shared.env
         DispatchQueue.global(qos: .userInitiated).async {
             let result = Run.faceid(["face-data", "forget-scan", id], env: env)
             DispatchQueue.main.async {
+                sync.poll()
+                guard ticket == session else { return }
                 loading = false
                 failed = result.code != 0
                 if !failed { selected = nil }
                 load()
-                sync.poll()
             }
         }
     }
@@ -251,6 +274,11 @@ struct HistoryPassphraseSheet: View {
                 .keyboardShortcut(.defaultAction).disabled(busy || passphrase.count < 12 || passphrase != again)
             }
         }.padding(20).frame(width: 420).interactiveDismissDisabled(busy).quitsWhileOpen()
+        .onReceive(NotificationCenter.default.publisher(for: .mugshotSessionInactive)) { _ in
+            passphrase = ""
+            again = ""
+            dismiss()
+        }
     }
 }
 

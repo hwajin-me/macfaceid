@@ -30,6 +30,7 @@ struct FaceLibraryView: View {
     @State private var password = ""
     @State private var pending: Action?
     @State private var session = UUID()
+    @StateObject private var authentication = SettingsAuthentication()
     @State private var showingValues = false
     private enum Action: String, Identifiable {
         case sample = "ui.delete-this-vector"
@@ -73,7 +74,8 @@ struct FaceLibraryView: View {
         .onChange(of: monitor.configuration.selectedID) { _, _ in profileJob?.cancel() }
         .opacity(confirmingImport ? 0 : 1)
         .disabled(confirmingImport)
-        .onReceive(DistributedNotificationCenter.default().publisher(for: .init("com.apple.screenIsLocked"))) { _ in lock() }
+        .onReceive(NotificationCenter.default.publisher(for: .mugshotSessionInactive)
+            .merge(with: NotificationCenter.default.publisher(for: .mugshotSettingsDismissed))) { _ in lock() }
         .confirmationDialog(pending.map { L($0.rawValue) } ?? "", isPresented: Binding(
             get: { pending != nil }, set: { if !$0 { pending = nil } }), titleVisibility: .visible) {
             if let action = pending {
@@ -302,14 +304,12 @@ struct FaceLibraryView: View {
         guard !target.isEmpty, action == .upload ? monitor.configuration.selectedID?.uuidString == target : candidate?.id == target else { return }
         let ticket = session
         busy = true
-        Task { @MainActor in
-            guard session == ticket else { return }
-            confirmingImport = true
-            let granted = try? await LAContext().evaluatePolicy(.deviceOwnerAuthentication,
-                localizedReason: L("library.reason"))
+        confirmingImport = true
+        authentication.evaluate(L("library.reason")) { granted, _ in
             guard session == ticket else { return }
             confirmingImport = false; busy = false
-            guard granted == true, NSApp.isActive, archive?.revision == local.revision else { lock(); return }
+            guard granted, NSApp.isActive, LockScreenDestination.peerSessionActive,
+                  archive?.revision == local.revision else { lock(); return }
             if action == .upload {
                 guard monitor.configuration.selectedID?.uuidString == target else { return }
                 exchangeProfiles(local, upload: true)
@@ -350,6 +350,7 @@ struct FaceLibraryView: View {
     }
 
     private func lock() {
+        authentication.cancel()
         profileJob?.cancel(); profileJob = nil
         copies = nil; selectedCopy = ""; profileAction = nil; confirmingImport = false
         session = UUID()
@@ -358,20 +359,27 @@ struct FaceLibraryView: View {
     }
 
     private func unlock() {
+        guard !busy else { return }
         let ticket = session
         busy = true
-        Task { @MainActor in
-            do {
-                let granted = try await LAContext().evaluatePolicy(.deviceOwnerAuthentication,
-                    localizedReason: L("ui.manage-mugshot-face-enrollments"))
-                guard granted, ticket == session else { return }
-                let local = try await Task.detached { try FaceArchive.local() }.value
+        authentication.evaluate(L("ui.manage-mugshot-face-enrollments")) { granted, error in
+            guard ticket == session else { return }
+            guard granted, LockScreenDestination.peerSessionActive else {
+                message = error?.localizedDescription ?? ""
+                busy = false
+                return
+            }
+            Task { @MainActor in
                 guard ticket == session else { return }
-                guard NSApp.isActive else { lock(); return }
-                archive = local
-                message = ""
-            } catch { if ticket == session { message = error.localizedDescription } }
-            if ticket == session { busy = false }
+                defer { if ticket == session { busy = false } }
+                do {
+                    let local = try await Task.detached { try FaceArchive.local() }.value
+                    guard ticket == session else { return }
+                    guard NSApp.isActive, LockScreenDestination.peerSessionActive else { lock(); return }
+                    archive = local
+                    message = ""
+                } catch { if ticket == session { message = error.localizedDescription } }
+            }
         }
     }
 

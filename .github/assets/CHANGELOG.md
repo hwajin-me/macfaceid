@@ -8,6 +8,7 @@ All notable changes to this project are documented here. The format is based on
 
 ## [2.1.5] - 2026-12-26
 
+- Locking, sleeping or switching users closes History and cancels pending Face Library and profile authentication prompts. On macOS 15 and later, changing authentication settings also refreshes Touch ID availability.
 - Lock-screen input monitoring recovers on wake and after switching users. Locking, sleeping or switching away stops interactive enrollment and dialog scans.
 - Paired Macs retry discovery while the desktop is becoming available. History sync drops obsolete cache entries and skips sequence writes when the index is unchanged.
 - History returns to All Macs when the selected Mac disappears or becomes unavailable. Refreshing clears the selection for older records without stable IDs.
