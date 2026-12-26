@@ -14,7 +14,7 @@ enum SettingsPolicy {
         // Specific actions take precedence over a generic prefix like “face recognition”.
         if contains(["history", "images", "privacy", "data", "기록", "이미지", "개인정보", "데이터"] + data) { return .data }
         if contains(["head", "turn", "blink", "gaze", "attention", "고개", "깜박임", "시선"] + security) { return .security }
-        if contains(cameraTerms + recognition) { return .recognition }
+        if contains(cameraTerms + ["confidence", "정확도"] + recognition) { return .recognition }
         return .faces
     }
 

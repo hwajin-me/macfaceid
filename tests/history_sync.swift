@@ -37,6 +37,15 @@ enum Run { static func faceidCmd(_ arguments: [String]) -> (String, [String]) { 
         check(key != other, "each Mac has its own key")
         check((try? HistoryCloud.key("short", mac: a)) == nil, "short passphrase")
         var index = HistoryIndex(name: "Desk", days: 30, scans: scans)
+        let source = HistorySource.remote(a)
+        check(source.includes(a) && !source.includes(b) && !source.includes(nil), "only the selected Mac")
+        check(HistorySource.local.includes(nil) && !HistorySource.local.includes(a), "local history filter")
+        check(HistorySource.local.available(in: [:]) == .local, "local filter survives a refresh")
+        check(source.available(in: [a: .ready(index)]) == source, "keep an available Mac")
+        check(source.available(in: [b: .ready(index)]) == .all, "removed Mac no longer in picker")
+        for copy in [HistoryCloud.Copy.locked, .downloading, .outdated] {
+            check(source.available(in: [a: copy]) == .all, "unavailable Mac no longer in picker")
+        }
         func publish(_ pictures: [String: URL], write: Bool = true, batch: Int = 40) throws -> Bool {
             try HistoryCloud.publish(index, photos: pictures, root: root, mac: a, key: key, writeIndex: write, batch: batch).more
         }
@@ -44,6 +53,15 @@ enum Run { static func faceidCmd(_ arguments: [String]) -> (String, [String]) { 
         func names() throws -> Set<String> { Set(try fm.contentsOfDirectory(atPath: folder.path)) }
         check(try publish(photos, batch: 2), "more to come")
         check(try !publish(photos, batch: 2) && names().count == 4, "index and three pictures")
+        var advances = 0
+        func advance() -> Int { advances += 1; return index.sequence }
+        _ = try HistoryCloud.publish(index, photos: photos, root: root, mac: a, key: key,
+                                     writeIndex: false, nextSequence: advance)
+        check(advances == 0, "unchanged poll must not advance the stored sequence")
+        try fm.removeItem(at: folder.appendingPathComponent("index.encrypted"))
+        _ = try HistoryCloud.publish(index, photos: photos, root: root, mac: a, key: key,
+                                     writeIndex: false, nextSequence: advance)
+        check(advances == 1, "restoring a missing index needs a fresh sequence")
         for name in try names() {
             let text = String(decoding: try Data(contentsOf: folder.appendingPathComponent(name)), as: UTF8.self)
             check(!text.contains("picture") && !text.contains("Desk") && !text.contains("sudo"), "nothing readable in iCloud")

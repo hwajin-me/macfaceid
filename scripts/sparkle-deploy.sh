@@ -1,21 +1,17 @@
 #!/usr/bin/env bash
-# Signs the notarized DMG with the Sparkle EdDSA key, adds the entry to the update feed and,
-# with --publish, uploads the DMG and installer package to the tap and pushes the feed.
-#
-#   scripts/sparkle-deploy.sh                 # sign and print the feed entry (no changes made)
-#   scripts/sparkle-deploy.sh --publish       # upload both artifacts and push updates/mugshot.xml
-#
-# Needs: dist/Mugshot.dmg from build-release.sh, the Sparkle key in the login keychain, gh auth
-# for hwajin-me/homebrew-tap, and a section for the version in .github/assets/CHANGELOG.md.
-#
-# If macOS refuses the keychain item (exit 3), approve sign_update once in a GUI terminal:
-#   vendor/sparkle/bin/sign_update dist/Mugshot.dmg   → click "Always Allow".
+# Sign the notarized DMG and verify its appcast against the bundled Sparkle key.
+# With --publish the tap's release workflow updates the feed and cask from the three assets.
+# Run after scripts/build-release.sh, with gh authenticated and the signing key available.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$HERE"
 PUBLISH=0
-[ "${1:-}" = "--publish" ] && PUBLISH=1
+case "${1:-}" in
+  --publish) PUBLISH=1 ;;
+  "") ;;
+  *) echo "Usage: $0 [--publish]" >&2; exit 2 ;;
+esac
 
 APP="$HERE/dist/Mugshot.app"
 DMG="$HERE/dist/Mugshot.dmg"
@@ -32,11 +28,10 @@ if [ "$PUBLISH" = 1 ]; then
   [ -f "$PKG" ] || { echo "❌ $PKG missing: run scripts/build-release.sh first" >&2; exit 1; }
   swift "$HERE/scripts/verify-release.swift" "$VERSION" "$BUILD"
 fi
-# The DMG must be the one built from this app: its stapled ticket names the same version.
+# A dry run also requires a stapled disk image.
 xcrun stapler validate "$DMG" >/dev/null 2>&1 || { echo "❌ $DMG is not stapled" >&2; exit 1; }
 
-OUT="$("$SIGN" "$DMG" 2>&1)" || true
-if ! printf '%s' "$OUT" | grep -q 'edSignature='; then
+if ! OUT="$("$SIGN" "$DMG" 2>&1)"; then
   if printf '%s' "$OUT" | grep -q 'blocked access to the Keychain'; then
     echo "❌ macOS blocks the Sparkle key for this process (exit 3). Approve it once in a GUI terminal:" >&2
     echo "   vendor/sparkle/bin/sign_update dist/Mugshot.dmg   (click Always Allow)" >&2
@@ -48,53 +43,65 @@ fi
 SIG="$(printf '%s' "$OUT" | sed -n 's/.*sparkle:edSignature="\([^"]*\)".*/\1/p')"
 LEN="$(printf '%s' "$OUT" | sed -n 's/.*length="\([0-9]*\)".*/\1/p')"
 [ "$LEN" = "$(stat -f%z "$DMG")" ] || { echo "❌ signed length $LEN does not match the DMG" >&2; exit 1; }
+[ -n "$SIG" ] || { echo "Missing Sparkle signature" >&2; exit 1; }
+PUBLIC_KEY="$(/usr/libexec/PlistBuddy -c 'Print :SUPublicEDKey' "$APP/Contents/Info.plist")"
+swift scripts/verify-update.swift "$DMG" "$PUBLIC_KEY" "$SIG"
 echo "signed $VERSION ($BUILD): length $LEN"
 
 NOTES="$(awk -v v="$VERSION" '
-  $0 ~ "^## \\[" v "\\]" { on = 1; next }
+  $1 == "##" && $2 == "[" v "]" { on = 1; next }
   on && /^## \[/ { exit }
   on && NF { print }' .github/assets/CHANGELOG.md)"
 [ -n "$NOTES" ] || { echo "❌ no CHANGELOG section for $VERSION" >&2; exit 1; }
 
 T="$(mktemp -d)"
 trap 'rm -rf "$T"' EXIT
-gh repo clone "$TAP" "$T/tap" -- -q
-python3 - "$T/tap/updates/mugshot.xml" "$VERSION" "$BUILD" "$LEN" "$SIG" "$NOTES" "$TAG_PREFIX" <<'PY'
-import email.utils, html, sys, xml.dom.minidom
-path, version, build, length, sig, notes, prefix = sys.argv[1:8]
-s = open(path, encoding="utf-8").read()
-if f"<sparkle:shortVersionString>{version}</sparkle:shortVersionString>" in s:
-    sys.exit(f"feed already lists {version}")
-item = f'''        <item>
-            <title>{version}</title>
-            <pubDate>{email.utils.formatdate(localtime=False, usegmt=True)}</pubDate>
-            <sparkle:version>{build}</sparkle:version>
-            <sparkle:shortVersionString>{version}</sparkle:shortVersionString>
-            <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
-            <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
-            <enclosure url="https://github.com/hwajin-me/homebrew-tap/releases/download/{prefix}{version}/Mugshot.dmg" length="{length}" type="application/octet-stream" sparkle:edSignature="{sig}"/>
-            <description>&lt;pre&gt;{html.escape(notes)}&lt;/pre&gt;</description>
-        </item>
-'''
-i = s.index("        <item>")
-s = s[:i] + item + s[i:]
-xml.dom.minidom.parseString(s.encode("utf-8"))
-open(path, "w", encoding="utf-8").write(s)
-PY
-echo "feed entry for $VERSION added in $T/tap"
+gh api "repos/$TAP/contents/updates/mugshot.xml" -H "Accept: application/vnd.github.raw+json" > "$T/live.xml"
+swift scripts/release-check.swift monotonic "$BUILD" "$T/live.xml"
+
+URL="https://github.com/$TAP/releases/download/$TAG_PREFIX$VERSION"
+python3 - "$T" "$VERSION" "$BUILD" "$LEN" "$SIG" "$NOTES" "$URL" <<'PYTHON'
+import email.utils
+import html
+import sys
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+directory, version, build, length, signature, notes, url = sys.argv[1:]
+sparkle = "http://www.andymatuschak.org/xml-namespaces/sparkle"
+ET.register_namespace("sparkle", sparkle)
+ns = "{" + sparkle + "}"
+feed = ET.parse(Path(directory) / "live.xml")
+channel = feed.find("channel")
+if channel is None or not channel.findall("item"):
+    sys.exit("Missing live Sparkle items")
+for previous in channel.findall("item"):
+    if previous.findtext(ns + "shortVersionString") == version:
+        sys.exit(f"Feed already lists {version}")
+    channel.remove(previous)
+
+item = ET.SubElement(channel, "item")
+ET.SubElement(item, "title").text = version
+ET.SubElement(item, "pubDate").text = email.utils.formatdate(usegmt=True)
+ET.SubElement(item, ns + "version").text = build
+ET.SubElement(item, ns + "shortVersionString").text = version
+ET.SubElement(item, ns + "minimumSystemVersion").text = "14.0"
+ET.SubElement(item, ns + "hardwareRequirements").text = "arm64"
+ET.SubElement(item, "enclosure", {
+    "url": url + "/Mugshot.dmg", "length": length,
+    "type": "application/octet-stream", ns + "edSignature": signature,
+})
+ET.SubElement(item, "description").text = f"<pre>{html.escape(notes)}</pre>"
+feed.write(Path(directory) / "appcast.xml", encoding="utf-8", xml_declaration=True)
+PYTHON
 
 if [ "$PUBLISH" = 0 ]; then
-  echo "dry run: nothing uploaded or pushed. Re-run with --publish."
+  cat "$T/appcast.xml"
   exit 0
 fi
-gh release create "$TAG_PREFIX$VERSION" "$DMG" "$PKG" --repo "$TAP" --title "Mugshot $VERSION" --notes "Mugshot $VERSION. Changelog in the update feed."
-git -C "$T/tap" add updates/mugshot.xml
-git -C "$T/tap" -c user.name="Hwajin Lee" commit -q -m "Add Mugshot $VERSION to update feed
-
-Co-Authored-By: Claude Haiku 5.5 <noreply@anthropic.com>"
-git -C "$T/tap" push -q origin HEAD:main
-for artifact in Mugshot.dmg Mugshot.pkg; do
-  curl -fsSL --max-time 60 -o /dev/null -w "$artifact %{http_code} %{size_download} bytes\n" \
-    "https://github.com/$TAP/releases/download/$TAG_PREFIX$VERSION/$artifact"
+gh release create "$TAG_PREFIX$VERSION" "$DMG" "$PKG" "$T/appcast.xml" \
+  --repo "$TAP" --title "Mugshot $VERSION" --notes "$NOTES" --latest=false
+for artifact in Mugshot.dmg Mugshot.pkg appcast.xml; do
+  curl -fsSL --max-time 60 -o /dev/null -w "$artifact %{http_code} %{size_download} bytes\n" "$URL/$artifact"
 done
 echo "published Mugshot $VERSION"

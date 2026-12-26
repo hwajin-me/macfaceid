@@ -72,6 +72,16 @@ struct PermissionTests {
                                      "kCGSessionLoginDoneKey": true,
                                      "kCGSSessionUserIDKey": 501]
         precondition(LockScreenDestination.sessionIsEligible(session, userID: 501))
+        precondition(!LockScreenDestination.activeConsoleSession(session, userID: 501))
+        var desktop = session
+        desktop["CGSSessionScreenIsLocked"] = false
+        precondition(LockScreenDestination.activeConsoleSession(desktop, userID: 501))
+        precondition(!LockScreenDestination.activeConsoleSession(desktop, userID: 502))
+        desktop["kCGSSessionOnConsoleKey"] = false
+        precondition(!LockScreenDestination.activeConsoleSession(desktop, userID: 501))
+        desktop["kCGSSessionOnConsoleKey"] = true
+        desktop["kCGSessionLoginDoneKey"] = false
+        precondition(!LockScreenDestination.activeConsoleSession(desktop, userID: 501))
         precondition(!LockScreenDestination.sessionIsEligible(session, userID: 502), "Never target another user's session")
         session["kCGSSessionOnConsoleKey"] = false
         precondition(!LockScreenDestination.sessionIsEligible(session, userID: 501), "Fast user switching must cancel delivery")

@@ -213,11 +213,17 @@ enum PeerSigningKey {
     private var destination: String { Self.sealedPeerKey.map(Self.serviceName) ?? address }
     private func endpoint() -> NWEndpoint? { routes[destination] }
 
+    private var observing = false
+
     func start() {
+        guard !observing else { return }
+        observing = true
         addressDefaultsChanged()
         NotificationCenter.default.addObserver(self, selector: #selector(addressDefaultsChanged),
                                                name: UserDefaults.didChangeNotification, object: defaults)
         NotificationCenter.default.addObserver(self, selector: #selector(sealUpdated), name: HelperManager.sealChanged, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(displayChanged),
+                                               name: NSApplication.didChangeScreenParametersNotification, object: nil)
         let ws = NSWorkspace.shared.notificationCenter
         for name in [NSWorkspace.willSleepNotification, NSWorkspace.screensDidSleepNotification,
                      NSWorkspace.sessionDidResignActiveNotification] {
@@ -230,6 +236,19 @@ enum PeerSigningKey {
         let dist = DistributedNotificationCenter.default()
         dist.addObserver(self, selector: #selector(suspend), name: .init("com.apple.screenIsLocked"), object: nil)
         dist.addObserver(self, selector: #selector(configure), name: .init("com.apple.screenIsUnlocked"), object: nil)
+        configure()
+    }
+
+    func stop() {
+        observing = false
+        NotificationCenter.default.removeObserver(self)
+        NSWorkspace.shared.notificationCenter.removeObserver(self)
+        DistributedNotificationCenter.default().removeObserver(self)
+        suspend()
+    }
+
+    @objc private func displayChanged() {
+        guard availabilityIssue == "ui.waiting-session", !busy, LockScreenDestination.peerSessionActive else { return }
         configure()
     }
 
@@ -258,17 +277,36 @@ enum PeerSigningKey {
             // While locked, unlocking or the next request starts it again.
             guard let self, token == self.generation, LockScreenDestination.peerSessionActive else { return }
             // Not in the middle of a request, but not forgotten either.
-            guard self.connection == nil else { self.retryLater(); return }
+            guard !self.busy else { self.retryLater(); return }
+            self.configure()
+        }
+    }
+
+    // Wake and fast user switching can precede both the console change and display wake.
+    // A later suspend/configure invalidates the whole retry chain.
+    private func retrySession(remaining: Int = 5) {
+        guard remaining > 0 else { return }
+        let token = generation
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
+            guard let self, token == self.generation, self.active else { return }
+            guard !self.busy, LockScreenDestination.peerSessionActive, self.available else {
+                self.retrySession(remaining: remaining - 1)
+                return
+            }
             self.configure()
         }
     }
 
     @objc func configure() {
         suspend()
-        guard active else { return }
+        guard observing, active else { return }
         if key == nil { key = PeerSigningKey.loadOrCreate() }
         guard key != nil else { availabilityIssue = "ui.listener-unavailable"; retryLater(); return }
-        guard available else { availabilityIssue = "ui.waiting-session"; return }
+        guard available else {
+            availabilityIssue = "ui.waiting-session"
+            retrySession()
+            return
+        }
         let token = generation
         let discovery = NWBrowser(for: .bonjour(type: Self.serviceType, domain: "local."),
                                   using: Self.parameters())
@@ -302,12 +340,7 @@ enum PeerSigningKey {
         // From the lock screen only this Mac's own request goes out: nothing is accepted there.
         guard enabled else { return }
         guard LockScreenDestination.peerSessionActive else {
-            // The unlock notification can come just before the session reads as unlocked.
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
-                guard let self, token == self.generation, self.connection == nil, self.waitingNonce == nil,
-                      LockScreenDestination.peerSessionActive else { return }
-                self.configure()
-            }
+            retrySession()
             return
         }
         do {

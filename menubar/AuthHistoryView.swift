@@ -14,7 +14,7 @@ struct AuthHistoryView: View {
     @State private var rows: [Row] = []
     @State private var pictures: [String: URL] = [:]
     @State private var copies: [UUID: HistoryCloud.Copy] = [:]
-    @State private var source = ""   // everything, "local", or the id of a Mac
+    @State private var source = HistorySource.all
     @State private var outcome = Outcome.all
     @State private var selected: String?
     @State private var image: NSImage?
@@ -23,20 +23,24 @@ struct AuthHistoryView: View {
     @State private var deleting: Row?
     @State private var failed = false
 
-    private var shown: [Row] {
-        rows.filter { row in
-            (source.isEmpty || source == (row.mac?.uuidString ?? "local"))
-                && (outcome == .all || (outcome == .ok) == (row.scan.outcome == "ok"))
+    private var matches: (Row) -> Bool {
+        { [source, outcome] row in
+            source.includes(row.mac) && (outcome == .all || (outcome == .ok) == (row.scan.outcome == "ok"))
         }
     }
-    private var current: Row? { shown.first { $0.id == selected } }
+    private var current: Row? {
+        guard let selected, let row = rows.first(where: { $0.id == selected }), matches(row) else { return nil }
+        return row
+    }
     private var others: [(UUID, HistoryIndex)] {
         copies.compactMap { mac, copy in if case .ready(let index) = copy { return (mac, index) } else { return nil } }
             .sorted { $0.1.name < $1.1.name }
     }
-    private func waiting(_ copy: HistoryCloud.Copy) -> Int { copies.values.filter { $0 == copy }.count }
-
     var body: some View {
+        let shown = source == .all && outcome == .all ? rows : rows.filter(matches)
+        let locked = copies.values.contains(.locked)
+        let downloading = copies.values.contains(.downloading)
+        let outdated = copies.values.contains(.outdated)
         VStack(spacing: 0) {
             HStack(spacing: 12) {
                 // Long names and languages: one below the other rather than cut off.
@@ -57,12 +61,12 @@ struct AuthHistoryView: View {
                 Divider()
                 detail.frame(width: 300)
             }
-            if waiting(.locked) > 0 || waiting(.downloading) > 0 || waiting(.outdated) > 0 {
+            if locked || downloading || outdated {
                 Divider()
                 VStack(alignment: .leading, spacing: 4) {
-                    if waiting(.locked) > 0 { Label(L("history.locked"), systemImage: "lock").foregroundStyle(mugshotWarning) }
-                    if waiting(.outdated) > 0 { Label(L("history.outdated"), systemImage: "exclamationmark.triangle").foregroundStyle(mugshotWarning) }
-                    if waiting(.downloading) > 0 { Label(L("history.downloading"), systemImage: "icloud.and.arrow.down").foregroundStyle(.secondary) }
+                    if locked { Label(L("history.locked"), systemImage: "lock").foregroundStyle(mugshotWarning) }
+                    if outdated { Label(L("history.outdated"), systemImage: "exclamationmark.triangle").foregroundStyle(mugshotWarning) }
+                    if downloading { Label(L("history.downloading"), systemImage: "icloud.and.arrow.down").foregroundStyle(.secondary) }
                 }.font(.callout).frame(maxWidth: .infinity, alignment: .leading).padding(10)
             }
             Divider()
@@ -85,16 +89,16 @@ struct AuthHistoryView: View {
         }
         .confirmationDialog(L("history.forget-mac.confirm"), isPresented: $removing, titleVisibility: .visible) {
             Button(L("history.forget-mac"), role: .destructive) {
-                if let mac = UUID(uuidString: source) { source = ""; sync.forget(mac, load) }
+                if case .remote(let mac) = source { source = .all; sync.forget(mac, load) }
             }
         }
     }
 
     private var macPicker: some View {
         Picker(L("history.mac"), selection: $source) {
-            Text(L("history.all-macs")).tag("")
-            Text(L("history.this-mac")).tag("local")
-            ForEach(others, id: \.0) { Text(verbatim: $0.1.name).tag($0.0.uuidString) }
+            Text(L("history.all-macs")).tag(HistorySource.all)
+            Text(L("history.this-mac")).tag(HistorySource.local)
+            ForEach(others, id: \.0) { Text(verbatim: $0.1.name).tag(HistorySource.remote($0.0)) }
         }
     }
     private var outcomePicker: some View {
@@ -146,7 +150,7 @@ struct AuthHistoryView: View {
                     }
                 }.padding(14)
             }
-        } else if UUID(uuidString: source) != nil {
+        } else if case .remote = source {
             VStack(spacing: 12) {
                 Text(L("history.select")).foregroundStyle(.secondary)
                 Button(L("history.forget-mac"), role: .destructive) { removing = true }
@@ -170,8 +174,12 @@ struct AuthHistoryView: View {
             DispatchQueue.main.async {
                 pictures = photos
                 sync.others { found in
+                    // Legacy rows use their array position as an ID, which can change on refresh.
+                    if current?.scan.id == nil { selected = nil }
+                    source = source.available(in: found)
                     copies = found
-                    var all = scans.enumerated().map { Row(id: $1.id ?? "local-\($0)", mac: nil, name: L("history.this-mac"), scan: $1) }
+                    let localName = L("history.this-mac")
+                    var all = scans.enumerated().map { Row(id: $1.id ?? "local-\($0)", mac: nil, name: localName, scan: $1) }
                     for (mac, copy) in found {
                         guard case .ready(let index) = copy else { continue }
                         all += index.scans.enumerated().map { Row(id: "\(mac)/\($1.id ?? String($0))", mac: mac, name: index.name, scan: $1) }

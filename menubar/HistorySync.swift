@@ -44,6 +44,24 @@ enum LocalHistory {
     }
 }
 
+enum HistorySource: Hashable {
+    case all, local, remote(UUID)
+
+    func includes(_ mac: UUID?) -> Bool {
+        switch self {
+        case .all: return true
+        case .local: return mac == nil
+        case .remote(let id): return mac == id
+        }
+    }
+
+    func available(in copies: [UUID: HistoryCloud.Copy]) -> Self {
+        guard case .remote(let id) = self else { return self }
+        guard case .ready? = copies[id] else { return .all }
+        return self
+    }
+}
+
 /// The encrypted copies in iCloud Drive. Each Mac writes only its own folder, so two Macs never
 /// write the same file and there is nothing to merge.
 enum HistoryCloud {
@@ -91,14 +109,17 @@ enum HistoryCloud {
     /// Brings this Mac's folder up to date. `more` when pictures are left for the next pass, `digest`
     /// of the index when it was written.
     static func publish(_ index: HistoryIndex, photos: [String: URL], root: URL, mac: UUID, key: SymmetricKey,
-                        writeIndex: Bool, batch: Int = 40) throws -> (more: Bool, digest: Data?) {
+                        writeIndex: Bool, batch: Int = 40,
+                        nextSequence: (() -> Int)? = nil) throws -> (more: Bool, digest: Data?) {
         let fm = FileManager.default, folder = root.appendingPathComponent(mac.uuidString)
         try fm.createDirectory(at: folder, withIntermediateDirectories: true)
         guard isFolder(root), isFolder(folder) else { throw CocoaError(.fileWriteNoPermission) }
         let there = names(folder)
         var digest: Data?
         if writeIndex || !there.contains("index.encrypted") {
-            let sealed = try seal(JSONEncoder().encode(index), key, mac, "index")
+            var stamped = index
+            if let nextSequence { stamped.sequence = nextSequence() }
+            let sealed = try seal(JSONEncoder().encode(stamped), key, mac, "index")
             try sealed.write(to: folder.appendingPathComponent("index.encrypted"), options: .atomic)
             digest = Data(SHA256.hash(data: sealed))
         }
@@ -350,11 +371,10 @@ final class HistorySync: ObservableObject {
                 let root = try Self.root(), key = try self.key(mac)
                 let index = HistoryIndex(name: Host.current().localizedName ?? "Mac", days: days,
                                          scans: LocalHistory.scans(in: Self.local, days: days))
-                var stamped = index
-                stamped.sequence = Self.nextSequence()
                 let pass = try HistoryCloud.publish(
-                    stamped, photos: photos ? LocalHistory.photos(in: Self.local) : [:], root: root, mac: mac, key: key,
-                    writeIndex: index != self.published || !HistoryCloud.intact(root: root, mac: mac, digest: self.digest))
+                    index, photos: photos ? LocalHistory.photos(in: Self.local) : [:], root: root, mac: mac, key: key,
+                    writeIndex: index != self.published || !HistoryCloud.intact(root: root, mac: mac, digest: self.digest),
+                    nextSequence: Self.nextSequence)
                 self.published = index
                 if let digest = pass.digest { self.digest = digest }
                 return pass.more
@@ -375,10 +395,16 @@ final class HistorySync: ObservableObject {
         guard enabled else { return done([:]) }
         let mac = mac
         queue.async {
+            let previous = Self.seen
             let copies = (try? Self.root()).map {
-                HistoryCloud.others(root: $0, mac: mac, seen: Self.seen, active: { Self.active }, key: self.key)
+                HistoryCloud.others(root: $0, mac: mac, seen: previous, active: { Self.active }, key: self.key)
             } ?? [:]
-            for case (let other, .ready(let index)) in copies where index.sequence > Self.seen[other] ?? 0 { Self.seen[other] = index.sequence }
+            self.keys = self.keys.filter { $0.key == mac || copies[$0.key] != nil }
+            var seen = previous
+            for case (let other, .ready(let index)) in copies where index.sequence > (seen[other] ?? 0) {
+                seen[other] = index.sequence
+            }
+            if seen != previous { Self.seen = seen }
             DispatchQueue.main.async { done(copies) }
         }
     }
@@ -392,6 +418,7 @@ final class HistorySync: ObservableObject {
     func forget(_ other: UUID, _ done: @escaping () -> Void) {
         queue.async {
             if let root = try? Self.root() { try? HistoryCloud.remove(root: root, mac: other) }
+            self.keys[other] = nil
             Self.seen[other] = nil
             DispatchQueue.main.async(execute: done)
         }
