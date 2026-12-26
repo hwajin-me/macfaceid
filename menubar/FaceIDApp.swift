@@ -270,8 +270,26 @@ extension AppController: SPUUpdaterDelegate {
         image?.size = NSSize(width: 18, height: 18)
         menuImage = image
         button.image = image
-        button.imagePosition = .imageOnly
-        button.toolTip = "Mugshot"
+        showPromptNotice(SecurityDialogFace.shared.reviewNotice)
+    }
+
+    private func promptMessage(_ notice: DialogSignals.ReviewNotice) -> String {
+        switch notice {
+        case .multiple(let count): return String(format: L("dialog.review.multiple"), count)
+        case .needsAttention: return L("dialog.review.focus")
+        }
+    }
+
+    private func showPromptNotice(_ notice: DialogSignals.ReviewNotice?) {
+        guard let button = statusItem.button else { return }
+        switch notice {
+        case .multiple(let count): button.title = " \(count)"
+        case .needsAttention: button.title = " !"
+        case nil: button.title = ""
+        }
+        button.imagePosition = notice == nil ? .imageOnly : .imageLeading
+        button.toolTip = notice.map(promptMessage) ?? "Mugshot"
+        button.setAccessibilityLabel(button.toolTip)
     }
 
     private var menuImage: NSImage?
@@ -371,6 +389,7 @@ extension AppController: SPUUpdaterDelegate {
         // Only an unexpected exit reaches here (stop() detaches first): bring the engine back so
         // Face ID does not silently stay off until the app is relaunched.
         daemon.onExit = { [weak self] in self?.refresh(); self?.recoverDaemon() }
+        SecurityDialogFace.shared.noticeChanged = { [weak self] in self?.showPromptNotice($0) }
         applyMenuIcon()
         let environment = RecognitionEnvironment.shared
         environment.changed = { [weak self] allowed in
@@ -677,6 +696,13 @@ extension AppController: SPUUpdaterDelegate {
         header.view = hv
         m.addItem(header)
         m.addItem(.separator())
+
+        if let notice = SecurityDialogFace.shared.reviewNotice {
+            let guidance = NSMenuItem(title: promptMessage(notice), action: nil, keyEquivalent: "")
+            guidance.isEnabled = false
+            m.addItem(guidance)
+            m.addItem(.separator())
+        }
 
         if !protectedInstall {
             m.addItem(item(L("install.untrusted.menu"), #selector(openSettings), "", "exclamationmark.triangle.fill"))

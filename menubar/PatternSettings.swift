@@ -2,6 +2,63 @@
 import AppKit
 import SwiftUI
 
+/// These sheets read raw device frames, which do not follow AppKit's event focus.
+/// Stop immediately on blur. Only resume after the actual sheet becomes key again.
+struct TrackpadSheetFocus: NSViewRepresentable {
+    let resume: () -> Void
+    let pause: () -> Void
+    let close: () -> Void
+
+    func makeNSView(context: Context) -> Probe {
+        let view = Probe()
+        view.actions = self
+        return view
+    }
+    func updateNSView(_ view: Probe, context: Context) { view.actions = self }
+    static func dismantleNSView(_ view: Probe, coordinator: ()) {
+        view.detach(closing: true)
+        view.actions = nil
+    }
+
+    final class Probe: NSView {
+        var actions: TrackpadSheetFocus?
+        private var activity = TrackpadSheetActivity()
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            detach()
+            guard let window, !activity.closed else { return }
+            let center = NotificationCenter.default
+            for name in [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification] {
+                center.addObserver(self, selector: #selector(focus(_:)), name: name, object: window)
+            }
+            for name in [NSApplication.didBecomeActiveNotification, NSApplication.didResignActiveNotification,
+                         .mugshotSessionInactive, .mugshotSettingsDismissed] {
+                center.addObserver(self, selector: #selector(focus(_:)), name: name, object: nil)
+            }
+            DispatchQueue.main.async { [weak self] in self?.refresh() }
+        }
+        func detach(closing: Bool = false) {
+            NotificationCenter.default.removeObserver(self)
+            if activity.pause(closing: closing) { actions?.pause() }
+        }
+        @objc private func focus(_ event: Notification) {
+            switch event.name {
+            case .mugshotSessionInactive, .mugshotSettingsDismissed:
+                detach(closing: true)
+                actions?.close()
+            case NSApplication.didResignActiveNotification, NSWindow.didResignKeyNotification:
+                if activity.pause() { actions?.pause() }
+            default: refresh()
+            }
+        }
+        private func refresh() {
+            guard activity.resume(key: window?.isKeyWindow == true, active: NSApp.isActive,
+                                  onConsole: LockScreenDestination.peerSessionActive) else { return }
+            actions?.resume()
+        }
+    }
+}
+
 /// The animated trackpad of the sheets.
 struct PatternPad: NSViewRepresentable {
     var frame: PatternPadView.Frame
@@ -103,6 +160,7 @@ struct PatternsPage: View {
         // With nothing left that needs the seal it is not written by itself, yet it still holds the pattern.
         guard !ready, HelperManager.sealedLimits.patterns != next else { return }
         HelperManager.shared.sealEnrollment(threshold: settings.threshold) { _, _ in
+            guard settings.limits.patterns == next else { return }
             settings.limits.patterns = HelperManager.sealedLimits.patterns
         }
     }
@@ -174,7 +232,8 @@ struct DrawnPatternSheet: View {
         }
         .padding(22)
         .frame(width: 440)
-        .onAppear { session.start(mode) }
+        .background(TrackpadSheetFocus(resume: { session.start(mode) }, pause: session.pause,
+                                       close: { session.end(); dismiss() }))
         .onDisappear { session.end() }
     }
 }
@@ -206,7 +265,7 @@ struct DrawnPatternSheet: View {
     }
 
     func start(_ mode: FingerShapeSheet.Mode) {
-        guard listener == nil else { return }
+        guard listener == nil, pattern == nil else { return }
         self.mode = mode
         expected = mode == .test ? Settings.shared.limits.path : nil
         guard mode == .enroll || expected != nil else { return }
@@ -226,9 +285,15 @@ struct DrawnPatternSheet: View {
         if listener == nil || Trackpad.shared.count == 0 { say("shape.state.unavailable", "exclamationmark.triangle", false) }
     }
     private func stop() {
-        if let listener { Trackpad.shared.stop(listener) }
+        let previous = listener
         listener = nil
         reset()
+        if let previous { Trackpad.shared.stop(previous) }
+    }
+    func pause() {
+        guard listener != nil else { return }
+        stop()
+        frame = .init()
     }
     /// The sheet is gone; the lock lasts as long as it is open.
     func end() {

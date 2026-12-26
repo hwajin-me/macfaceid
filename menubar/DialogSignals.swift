@@ -11,6 +11,17 @@ import IOKit
 /// secure text field turns secure input on), whether the user typed since it appeared and, with
 /// the engine's note, that it is an administrator dialog for a right Mugshot wraps.
 enum DialogSignals {
+    /// Presentation only. A window count never selects a target or grants approval.
+    enum ReviewNotice: Equatable {
+        case multiple(Int)
+        case needsAttention
+
+        static func notice(count: Int, hasUniqueFocus: Bool) -> Self? {
+            if count > 1 { return .multiple(count) }
+            return count == 1 && !hasUniqueFocus ? .needsAttention : nil
+        }
+    }
+
     /// A successful or ambiguous AX write can be followed by the user clearing the field.
     /// Only a known unsupported operation permits the keyboard fallback.
     static func canTypeAfterWrite(unsupported: Bool, initial: Int, current: Int?, sameInput: Bool) -> Bool {

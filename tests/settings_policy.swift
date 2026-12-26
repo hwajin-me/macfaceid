@@ -48,6 +48,20 @@ private final class TestContext: LAContext, @unchecked Sendable {
 
     @MainActor static func main() async {
         await authenticationLifecycle()
+        var sheet = TrackpadSheetActivity()
+        for _ in 0..<3 {
+            precondition(!sheet.resume(key: false, active: true, onConsole: true))
+            precondition(!sheet.resume(key: true, active: false, onConsole: true))
+            precondition(!sheet.resume(key: true, active: true, onConsole: false))
+            precondition(sheet.resume(key: true, active: true, onConsole: true))
+            precondition(!sheet.resume(key: true, active: true, onConsole: true))
+            precondition(sheet.pause())
+            precondition(!sheet.pause())
+        }
+        precondition(sheet.resume(key: true, active: true, onConsole: true))
+        precondition(sheet.pause(closing: true))
+        precondition(!sheet.resume(key: true, active: true, onConsole: true))
+        print("PASS trackpad sheet focus, repeat sessions and late activation after close")
         typealias Policy = SettingsPolicy
         typealias Path = SettingsPolicy.ApprovalPath
         for term in ["backup", "primary", "기본", "보조"] {

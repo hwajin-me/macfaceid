@@ -2603,6 +2603,32 @@
       "ko": "광원 밝기",
       "ja": "発光の明るさ"
     },
+    "dialog.review.multiple": {
+      "en": "%d macOS prompts open. Review each one separately.",
+      "ko": "macOS 요청 창 %d개가 열려 있습니다. 하나씩 확인하세요.",
+      "ja": "macOSの確認画面が%d件あります。1件ずつ確認してください。",
+      "zh-Hans": "有 %d 个 macOS 提示窗口，请逐一确认。",
+      "de": "%d macOS-Anfragen offen. Einzeln prüfen.",
+      "fr": "%d demandes macOS ouvertes. Vérifiez-les une par une.",
+      "es": "Hay %d solicitudes de macOS. Revísalas una a una.",
+      "it": "%d richieste di macOS aperte. Verificale una alla volta.",
+      "pt-BR": "%d solicitações do macOS abertas. Revise uma por vez.",
+      "nl": "%d macOS-verzoeken open. Controleer ze één voor één.",
+      "ru": "Открыто запросов macOS: %d. Проверьте каждый отдельно."
+    },
+    "dialog.review.focus": {
+      "en": "Select the macOS prompt and review it directly.",
+      "ko": "macOS 요청 창을 선택해 직접 확인하세요.",
+      "ja": "macOSの確認画面を選んで直接確認してください。",
+      "zh-Hans": "请选择 macOS 提示窗口并直接确认。",
+      "de": "macOS-Anfrage auswählen und direkt prüfen.",
+      "fr": "Sélectionnez la demande macOS et vérifiez-la directement.",
+      "es": "Selecciona la solicitud de macOS y revísala directamente.",
+      "it": "Seleziona la richiesta di macOS e verificala direttamente.",
+      "pt-BR": "Selecione a solicitação do macOS e revise-a diretamente.",
+      "nl": "Selecteer het macOS-verzoek en controleer het zelf.",
+      "ru": "Выберите запрос macOS и проверьте его вручную."
+    },
     "dialog.restoreFocus": {
       "en": "Refocus administrator prompts after clicking elsewhere",
       "ko": "다른 곳을 클릭해도 관리자 창 포커스 복구",

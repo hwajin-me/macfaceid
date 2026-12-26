@@ -44,6 +44,24 @@ extension Notification.Name {
     }
 }
 
+/// A detached sheet may still have a queued AppKit focus notification.
+struct TrackpadSheetActivity {
+    private(set) var listening = false
+    private(set) var closed = false
+
+    mutating func resume(key: Bool, active: Bool, onConsole: Bool) -> Bool {
+        guard !closed, !listening, key, active, onConsole else { return false }
+        listening = true
+        return true
+    }
+
+    mutating func pause(closing: Bool = false) -> Bool {
+        if closing { closed = true }
+        defer { listening = false }
+        return listening
+    }
+}
+
 /// Decisions shared by the overview, search and the diagnostic previews.
 enum SettingsPolicy {
     static let cameraTerms = ["camera", "primary", "backup", "카메라", "기본", "보조"]
