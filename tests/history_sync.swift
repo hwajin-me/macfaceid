@@ -53,6 +53,15 @@ enum Run { static func faceidCmd(_ arguments: [String]) -> (String, [String]) { 
         func names() throws -> Set<String> { Set(try fm.contentsOfDirectory(atPath: folder.path)) }
         check(try publish(photos, batch: 2), "more to come")
         check(try !publish(photos, batch: 2) && names().count == 4, "index and three pictures")
+        var advances = 0
+        func advance() -> Int { advances += 1; return index.sequence }
+        _ = try HistoryCloud.publish(index, photos: photos, root: root, mac: a, key: key,
+                                     writeIndex: false, nextSequence: advance)
+        check(advances == 0, "unchanged poll must not advance the stored sequence")
+        try fm.removeItem(at: folder.appendingPathComponent("index.encrypted"))
+        _ = try HistoryCloud.publish(index, photos: photos, root: root, mac: a, key: key,
+                                     writeIndex: false, nextSequence: advance)
+        check(advances == 1, "restoring a missing index needs a fresh sequence")
         for name in try names() {
             let text = String(decoding: try Data(contentsOf: folder.appendingPathComponent(name)), as: UTF8.self)
             check(!text.contains("picture") && !text.contains("Desk") && !text.contains("sudo"), "nothing readable in iCloud")

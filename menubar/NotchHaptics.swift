@@ -89,9 +89,11 @@ struct NotchHoverGate {
         // already be on the notch when it comes back.
         let distributed = DistributedNotificationCenter.default()
         observe(distributed, .init("com.apple.screenIsLocked")) { $0.suspend() }
+        observe(workspace, NSWorkspace.willSleepNotification) { $0.suspend() }
         observe(workspace, NSWorkspace.screensDidSleepNotification) { $0.suspend() }
         observe(workspace, NSWorkspace.sessionDidResignActiveNotification) { $0.suspend() }
         observe(distributed, .init("com.apple.screenIsUnlocked")) { $0.resume() }
+        observe(workspace, NSWorkspace.didWakeNotification) { if Self.sessionIsActive { $0.resume() } }
         observe(workspace, NSWorkspace.screensDidWakeNotification) { if Self.sessionIsActive { $0.resume() } }
         observe(workspace, NSWorkspace.sessionDidBecomeActiveNotification) { if Self.sessionIsActive { $0.resume() } }
         gate.suspended = !Self.sessionIsActive

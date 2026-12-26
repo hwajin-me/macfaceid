@@ -105,7 +105,9 @@ import Sparkle
         p.environment = e
         p.terminationHandler = { [weak self] ended in
             DispatchQueue.main.async {
-                guard let self, self.proc === ended else { return }
+                guard let self else { return }
+                if self.stopping === ended { self.stopping = nil }
+                guard self.proc === ended else { return }
                 self.stop()
                 self.onExit?()
             }
@@ -122,8 +124,10 @@ import Sparkle
     var isStopping: Bool { stopping?.isRunning == true }
 
     func stop() {
-        if let proc, proc.isRunning { proc.terminate() }
-        if let proc { stopping = proc }
+        if let proc, proc.isRunning {
+            stopping = proc
+            proc.terminate()
+        }
         proc = nil
         output?.readabilityHandler = nil
         output = nil
@@ -375,6 +379,20 @@ extension AppController: SPUUpdaterDelegate {
         LockScreenSetupFlow.installIsProtected = { InstallIntegrity.isProtected() }
         LockScreenUnlockCoordinator.peerStepRequired = { PeerApproval.sealRequiresPeer }
         PeerApproval.shared.start()
+        let workspace = NSWorkspace.shared.notificationCenter
+        for name in [NSWorkspace.willSleepNotification, NSWorkspace.screensDidSleepNotification,
+                     NSWorkspace.sessionDidResignActiveNotification] {
+            workspace.addObserver(self, selector: #selector(pauseInteractiveWork), name: name, object: nil)
+        }
+        for name in [NSWorkspace.didWakeNotification, NSWorkspace.screensDidWakeNotification,
+                     NSWorkspace.sessionDidBecomeActiveNotification] {
+            workspace.addObserver(self, selector: #selector(resumeInteractiveWork), name: name, object: nil)
+        }
+        let distributed = DistributedNotificationCenter.default()
+        distributed.addObserver(self, selector: #selector(pauseInteractiveWork),
+                                name: .init("com.apple.screenIsLocked"), object: nil)
+        distributed.addObserver(self, selector: #selector(resumeInteractiveWork),
+                                name: .init("com.apple.screenIsUnlocked"), object: nil)
         // The engine only trusts peer approvals for this Mac's own sealed key: a seal from before
         // that pin (or for another key) is resealed once, with an administrator confirmation.
         // Without a readable key a new seal would be no better, only another password prompt at login.
@@ -432,7 +450,23 @@ extension AppController: SPUUpdaterDelegate {
         }
     }
 
+    @objc private func pauseInteractiveWork() {
+        SecurityDialogFace.shared.stop()
+        // Closing the panel cancels capture and invalidates pending camera permission callbacks.
+        switch enroll.phase {
+        case .intro, .scanning, .betweenPasses: onboardingWC?.close()
+        default: break
+        }
+    }
+
+    @objc private func resumeInteractiveWork() {
+        guard !daemon.uninstalling else { return }
+        SecurityDialogFace.shared.start()
+    }
+
     func applicationWillTerminate(_ n: Notification) {
+        NSWorkspace.shared.notificationCenter.removeObserver(self)
+        DistributedNotificationCenter.default().removeObserver(self)
         stopServices()
     }
 
@@ -463,7 +497,7 @@ extension AppController: SPUUpdaterDelegate {
     func removalFailed() {
         guard daemon.uninstalling else { return }
         daemon.uninstalling = false
-        PeerApproval.shared.configure()
+        PeerApproval.shared.start()
         SecurityDialogFace.shared.start()
         NotchHaptics.shared.start()
         if RecognitionEnvironment.shared.allowed {
@@ -475,7 +509,7 @@ extension AppController: SPUUpdaterDelegate {
     }
 
     private func stopServices() {
-        PeerApproval.shared.suspend()
+        PeerApproval.shared.stop()
         lockScreenUnlock.stop()
         daemon.stop()
     }

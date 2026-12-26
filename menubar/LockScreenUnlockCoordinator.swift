@@ -16,10 +16,14 @@ private func CGSessionCopyCurrentDictionary() -> CFDictionary?
 enum LockScreenDestination {
     static var peerSessionActive: Bool {
         guard let values = CGSessionCopyCurrentDictionary() as? [String: Any] else { return false }
+        return activeConsoleSession(values)
+    }
+
+    static func activeConsoleSession(_ values: [String: Any], userID: uid_t = getuid()) -> Bool {
         return values["CGSSessionScreenIsLocked"] as? Bool != true
             && values[kCGSessionOnConsoleKey as String] as? Bool == true
             && values[kCGSessionLoginDoneKey as String] as? Bool == true
-            && (values[kCGSessionUserIDKey as String] as? NSNumber)?.uint32Value == getuid()
+            && (values[kCGSessionUserIDKey as String] as? NSNumber)?.uint32Value == userID
     }
 
     static func sessionIsEligible(_ values: [String: Any], userID: uid_t = getuid()) -> Bool {
@@ -285,7 +289,12 @@ final class LockScreenUnlockCoordinator {
 
     private func startObservingLid() {
         lidService = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("IOPMrootDomain"))
-        guard lidService != 0, let port = IONotificationPortCreate(kIOMainPortDefault) else { return }
+        guard lidService != 0 else { return }
+        guard let port = IONotificationPortCreate(kIOMainPortDefault) else {
+            IOObjectRelease(lidService)
+            lidService = 0
+            return
+        }
         lidNotifications = port
         IONotificationPortSetDispatchQueue(port, .main)
         IOServiceAddInterestNotification(port, lidService, kIOGeneralInterest, { context, _, type, argument in
@@ -370,6 +379,7 @@ final class LockScreenUnlockCoordinator {
 
     private func invalidateAppearance() {
         policy.invalidate()
+        holdDisplayAwake(false)
         // Its answer no longer counts: free the camera now, not at the end of the scan.
         lockRequest?.cancel()
         refreshWork?.cancel()
@@ -389,7 +399,12 @@ final class LockScreenUnlockCoordinator {
         guard running else { return }
         let wasLocked = policy.isLocked
         policy.setLocked(sessionCanScan)
-        if !Settings.shared.scanOnLockInput || (wasLocked && !policy.isLocked) { resetLockInput() }
+        if !Settings.shared.scanOnLockInput || (wasLocked && !policy.isLocked) {
+            resetLockInput()
+        } else if policy.isLocked {
+            // Wake, user switching or a synced setting may arrive without a new lock notification.
+            watchLockInput()
+        }
         startLockInputTimerIfNeeded()
         let now = ProcessInfo.processInfo.systemUptime
         let closed = lidSnapshot ?? currentLidState()
@@ -452,7 +467,9 @@ final class LockScreenUnlockCoordinator {
 
     private func watchLockInput() {
         guard Settings.shared.scanOnLockInput, lockInputTrigger == nil else { return }
-        lockInputTrigger = LockScreenInputTrigger(initial: .current, shortcut: Settings.shared.lockScreenShortcut)
+        let input = LockScreenInput.current
+        guard keysAtLock == nil || keysAtLock == input.keyPresses else { return }
+        lockInputTrigger = LockScreenInputTrigger(initial: input, shortcut: Settings.shared.lockScreenShortcut)
     }
 
     private func resetLockInput() {

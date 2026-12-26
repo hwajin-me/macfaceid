@@ -105,6 +105,7 @@ final class SecurityDialogFace {
     /// ready by the time the dialog appears and is typed at once (used once, within
     /// `earlyMatchLifetime`, for an administrator dialog only).
     func noteAuthorizationDeferred() {
+        guard timer != nil, LockScreenDestination.peerSessionActive else { return }
         // A second authorization request cannot inherit a match from the first, nor give its own
         // to a dialog that was already open.
         let open = Self.agentWindows()
@@ -131,7 +132,7 @@ final class SecurityDialogFace {
         cancelScan()
         authorizationHint = Date()
         let eligible = currentEligibility()
-        if open != nil, eligible.admin, eligible.ready, !LockScreenDestination.sessionIsEligible, scanning == nil, stopping == nil {
+        if open != nil, eligible.admin, eligible.ready, LockScreenDestination.peerSessionActive, scanning == nil, stopping == nil {
             prescanning = true
             Self.log.info("administrator right deferred: scanning ahead of the dialog")
             scan(kind: .admin) { [weak self] ok in
@@ -252,7 +253,7 @@ final class SecurityDialogFace {
 
     /// Typing is allowed at all right now.
     private static var sessionAllowsTyping: Bool {
-        !LockScreenDestination.sessionIsEligible && InstallIntegrity.isProtected()
+        shared.timer != nil && LockScreenDestination.peerSessionActive && InstallIntegrity.isProtected()
     }
 
     // MARK: watching
@@ -298,6 +299,7 @@ final class SecurityDialogFace {
     ///
     /// The timer itself runs at that rate: idle, the app wakes once a second, not eight times.
     private func tick() {
+        guard timer != nil else { return }
         poll()
         if timer != nil { schedule() }
     }
@@ -357,10 +359,16 @@ final class SecurityDialogFace {
             // A cancelled request ends within a poll interval; never wait on one for long.
             if !s.request.isRunning || Date().timeIntervalSince(s.since) > 1 { stopping = nil }
         }
+        guard LockScreenDestination.peerSessionActive else {
+            settled = true
+            invalidateDelivery()
+            cancelScan()
+            return
+        }
         let (admin, keychain, system, pin, ready) = currentEligibility()
         // The lock state is one cheap session lookup: checked every time.
         // The dialog that confirms the seal is for a person to read: Face ID never answers it.
-        guard admin || keychain || system || pin, ready, !HelperManager.shared.sealPending, !LockScreenDestination.sessionIsEligible else {
+        guard admin || keychain || system || pin, ready, !HelperManager.shared.sealPending else {
             settled = true
             invalidateDelivery(); cancelScan(); return
         }

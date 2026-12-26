@@ -8,6 +8,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [2.1.5] - 2026-12-26
 
+- Lock-screen input monitoring recovers on wake and after switching users. Locking, sleeping or switching away stops interactive enrollment and dialog scans.
+- Paired Macs retry discovery while the desktop is becoming available. History sync drops obsolete cache entries and skips sequence writes when the index is unchanged.
 - History returns to All Macs when the selected Mac disappears or becomes unavailable. Refreshing clears the selection for older records without stable IDs.
 - Large histories open and filter with fewer passes through the records. Settings search reuses localized terms and opens Recognition for confidence and camera options.
 - The installer, disk image and signed Sparkle appcast now ship together so Homebrew can update from the same release.
