@@ -300,9 +300,11 @@ struct SettingsView: View {
         .onChange(of: settings.parallax) { _, _ in sealHelper.scheduleSeal(threshold: settings.threshold) }
         .onChange(of: page) { _, _ in
             note = ""
-            leavePage()
+            NotificationCenter.default.post(name: .mugshotSettingsDismissed, object: nil)
         }
-        .onDisappear { leavePage() }
+        .onDisappear { stopPreview() }
+        .onReceive(NotificationCenter.default.publisher(for: .mugshotSessionInactive)) { _ in stopPreview() }
+        .onReceive(NotificationCenter.default.publisher(for: .mugshotSettingsDismissed)) { _ in stopPreview() }
         .onAppear {
             refreshStatus()
             resumeLockSetup()
@@ -920,11 +922,6 @@ struct SettingsView: View {
             guard !ok else { return }
             if enabled { note = msg } else { removalFailed(msg, component) }
         }
-    }
-
-    private func leavePage() {
-        NotificationCenter.default.post(name: .mugshotSettingsDismissed, object: nil)
-        stopPreview()
     }
 
     // ---- HUD ----

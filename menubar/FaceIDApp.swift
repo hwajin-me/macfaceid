@@ -9,7 +9,12 @@ import LocalAuthentication
 @available(macOS 15.0, *)
 extension AppController: LAEnvironment.Observer {
     nonisolated func environment(_ environment: LAEnvironment, stateDidChangeFromOldState oldState: LAEnvironment.State) {
-        DispatchQueue.main.async {
+        let old = oldState.biometry
+        let new = environment.state.biometry
+        guard old?.isUsable != new?.isUsable || old?.biometryType != new?.biometryType ||
+                old?.isEnrolled != new?.isEnrolled || old?.isLockedOut != new?.isLockedOut else { return }
+        DispatchQueue.main.async { [weak self] in
+            guard self?.interactive == true, LockScreenDestination.peerSessionActive else { return }
             SecurityDialogFace.shared.invalidateBiometry()
             NotificationCenter.default.post(name: .mugshotAuthenticationChanged, object: nil)
         }
@@ -412,7 +417,7 @@ extension AppController: SPUUpdaterDelegate {
            HelperManager.sealEntry()?["requesterKey"] as? String != PeerApproval.shared.ownPublicKey {
             HelperManager.shared.scheduleSeal()
         }
-        SecurityDialogFace.shared.start()
+        resumeInteractiveWork()
         NotchHaptics.shared.start()
         _ = updater   // starts the scheduled checks
         environment.start()
@@ -462,7 +467,16 @@ extension AppController: SPUUpdaterDelegate {
         }
     }
 
+    private var interactive = false
+    private var pendingResume: Task<Void, Never>?
+
+    func applicationDidBecomeActive(_ notification: Notification) {
+        if !interactive, LockScreenDestination.peerSessionActive { resumeInteractiveWork() }
+    }
+
     @objc private func pauseInteractiveWork() {
+        pendingResume?.cancel()
+        interactive = false
         NotificationCenter.default.post(name: .mugshotSessionInactive, object: nil)
         SecurityDialogFace.shared.stop()
         // Closing the panel cancels capture and invalidates pending camera permission callbacks.
@@ -473,10 +487,22 @@ extension AppController: SPUUpdaterDelegate {
     }
 
     @objc private func resumeInteractiveWork() {
-        guard !daemon.uninstalling else { return }
-        SecurityDialogFace.shared.invalidateBiometry()
-        SecurityDialogFace.shared.start()
-        NotificationCenter.default.post(name: .mugshotAuthenticationChanged, object: nil)
+        guard !daemon.uninstalling, !interactive else { return }
+        pendingResume?.cancel()
+        // Workspace and distributed notifications can precede the console handoff.
+        // Coalesce them and bound retries while the desktop is still locked.
+        pendingResume = Task { @MainActor [weak self] in
+            for delay in [0, 200, 500, 1000, 2000, 3000] {
+                if delay > 0 { try? await Task.sleep(for: .milliseconds(delay)) }
+                guard !Task.isCancelled, let self, !self.daemon.uninstalling else { return }
+                guard LockScreenDestination.peerSessionActive else { continue }
+                self.interactive = true
+                SecurityDialogFace.shared.invalidateBiometry()
+                SecurityDialogFace.shared.start()
+                NotificationCenter.default.post(name: .mugshotAuthenticationChanged, object: nil)
+                return
+            }
+        }
     }
 
     func applicationWillTerminate(_ n: Notification) {
@@ -497,7 +523,6 @@ extension AppController: SPUUpdaterDelegate {
         daemon.uninstalling = true
         pendingRestart?.cancel()
         pendingSyncRestart?.cancel()
-        SecurityDialogFace.shared.stop()
         NotchHaptics.shared.stop()
         stopServices()
         func waitForExit(_ remaining: Int) {
@@ -514,7 +539,7 @@ extension AppController: SPUUpdaterDelegate {
         guard daemon.uninstalling else { return }
         daemon.uninstalling = false
         PeerApproval.shared.start()
-        SecurityDialogFace.shared.start()
+        resumeInteractiveWork()
         NotchHaptics.shared.start()
         if RecognitionEnvironment.shared.allowed {
             lockScreenUnlock.start()
@@ -525,6 +550,9 @@ extension AppController: SPUUpdaterDelegate {
     }
 
     private func stopServices() {
+        pendingResume?.cancel()
+        interactive = false
+        SecurityDialogFace.shared.stop()
         PeerApproval.shared.stop()
         lockScreenUnlock.stop()
         daemon.stop()
@@ -818,6 +846,7 @@ extension AppController: SPUUpdaterDelegate {
     func windowWillClose(_ n: Notification) {
         if let window = n.object as? NSWindow, window === settingsWC?.window {
             NotificationCenter.default.post(name: .mugshotSettingsDismissed, object: nil)
+            settingsWC = nil
             return
         }
         guard (n.object as? NSWindow) === onboardingWC?.window else { return }
