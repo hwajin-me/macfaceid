@@ -1,4 +1,48 @@
 import Foundation
+import Combine
+import LocalAuthentication
+
+extension Notification.Name {
+    static let mugshotSessionInactive = Notification.Name("MugshotSessionInactive")
+    static let mugshotSettingsDismissed = Notification.Name("MugshotSettingsDismissed")
+    static let mugshotAuthenticationChanged = Notification.Name("MugshotAuthenticationChanged")
+}
+
+/// One pending Apple authentication per settings control. A cancelled reply can arrive
+/// after the user has returned and started another request.
+@MainActor final class SettingsAuthentication: ObservableObject {
+    @Published private var current: (id: UUID, context: LAContext)?
+    private var inactive: AnyCancellable?
+    private let makeContext: () -> LAContext
+    var pending: Bool { current != nil }
+
+    init(makeContext: @escaping () -> LAContext = { LAContext() }) {
+        self.makeContext = makeContext
+        inactive = NotificationCenter.default.publisher(for: .mugshotSessionInactive)
+            .merge(with: NotificationCenter.default.publisher(for: .mugshotSettingsDismissed))
+            .sink { [weak self] _ in self?.cancel() }
+    }
+
+    func evaluate(_ reason: String, completion: @escaping (Bool, Error?) -> Void) {
+        guard !pending else { return }
+        let context = makeContext()
+        let id = UUID()
+        current = (id, context)
+        context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason) { [weak self] ok, error in
+            DispatchQueue.main.async {
+                guard let self, self.current?.id == id else { return }
+                self.current = nil
+                completion(ok, error)
+            }
+        }
+    }
+
+    func cancel() {
+        guard let context = current?.context else { return }
+        current = nil
+        context.invalidate()
+    }
+}
 
 /// Decisions shared by the overview, search and the diagnostic previews.
 enum SettingsPolicy {

@@ -298,8 +298,11 @@ struct SettingsView: View {
         .onChange(of: settings.backupCameraID) { _, _ in sealHelper.scheduleSeal(threshold: settings.threshold) }
         .onChange(of: settings.cameraIndex) { _, _ in sealHelper.scheduleSeal(threshold: settings.threshold) }
         .onChange(of: settings.parallax) { _, _ in sealHelper.scheduleSeal(threshold: settings.threshold) }
-        .onChange(of: page) { _, _ in note = ""; stopPreview() }
-        .onDisappear { stopPreview() }
+        .onChange(of: page) { _, _ in
+            note = ""
+            leavePage()
+        }
+        .onDisappear { leavePage() }
         .onAppear {
             refreshStatus()
             resumeLockSetup()
@@ -917,6 +920,11 @@ struct SettingsView: View {
             guard !ok else { return }
             if enabled { note = msg } else { removalFailed(msg, component) }
         }
+    }
+
+    private func leavePage() {
+        NotificationCenter.default.post(name: .mugshotSettingsDismissed, object: nil)
+        stopPreview()
     }
 
     // ---- HUD ----

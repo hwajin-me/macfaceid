@@ -1,7 +1,53 @@
 import Foundation
+import LocalAuthentication
+
+private final class TestContext: LAContext, @unchecked Sendable {
+    var reply: ((Bool, Error?) -> Void)?
+    var invalidated = false
+
+    override func evaluatePolicy(_ policy: LAPolicy, localizedReason: String,
+                                 reply: @escaping (Bool, Error?) -> Void) {
+        precondition(policy == .deviceOwnerAuthentication)
+        self.reply = reply
+    }
+
+    override func invalidate() { invalidated = true }
+}
 
 @main struct SettingsPolicyTests {
-    static func main() {
+    @MainActor static func authenticationLifecycle() async {
+        var contexts: [TestContext] = []
+        let authentication = SettingsAuthentication {
+            let context = TestContext()
+            contexts.append(context)
+            return context
+        }
+        var replies = 0
+        authentication.evaluate("Library") { _, _ in preconditionFailure("Cancelled reply") }
+        authentication.evaluate("Duplicate") { _, _ in preconditionFailure("Duplicate request") }
+        precondition(contexts.count == 1 && authentication.pending)
+        contexts[0].reply?(true, nil)
+        NotificationCenter.default.post(name: .mugshotSessionInactive, object: nil)
+        precondition(contexts[0].invalidated && !authentication.pending)
+        authentication.evaluate("Profile") { _, _ in preconditionFailure("Dismissed reply") }
+        NotificationCenter.default.post(name: .mugshotSettingsDismissed, object: nil)
+        precondition(contexts[1].invalidated && !authentication.pending)
+        authentication.evaluate("New profile") { granted, _ in
+            precondition(granted)
+            replies += 1
+        }
+        contexts[1].reply?(true, nil)
+        contexts[2].reply?(true, nil)
+        contexts[2].reply?(true, nil)
+        await withCheckedContinuation { continuation in
+            DispatchQueue.main.async { continuation.resume() }
+        }
+        precondition(replies == 1 && !authentication.pending)
+        print("PASS Apple authentication cancellation, stale replies and single completion")
+    }
+
+    @MainActor static func main() async {
+        await authenticationLifecycle()
         typealias Policy = SettingsPolicy
         typealias Path = SettingsPolicy.ApprovalPath
         for term in ["backup", "primary", "기본", "보조"] {

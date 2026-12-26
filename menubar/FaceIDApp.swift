@@ -4,6 +4,17 @@ import AppKit
 import SwiftUI
 import ServiceManagement
 import Sparkle
+import LocalAuthentication
+
+@available(macOS 15.0, *)
+extension AppController: LAEnvironment.Observer {
+    nonisolated func environment(_ environment: LAEnvironment, stateDidChangeFromOldState oldState: LAEnvironment.State) {
+        DispatchQueue.main.async {
+            SecurityDialogFace.shared.invalidateBiometry()
+            NotificationCenter.default.post(name: .mugshotAuthenticationChanged, object: nil)
+        }
+    }
+}
 
 // ---------- supervision du daemon ----------
 @MainActor final class DaemonController {
@@ -379,6 +390,7 @@ extension AppController: SPUUpdaterDelegate {
         LockScreenSetupFlow.installIsProtected = { InstallIntegrity.isProtected() }
         LockScreenUnlockCoordinator.peerStepRequired = { PeerApproval.sealRequiresPeer }
         PeerApproval.shared.start()
+        if #available(macOS 15.0, *) { LAEnvironment.currentUser.addObserver(self) }
         let workspace = NSWorkspace.shared.notificationCenter
         for name in [NSWorkspace.willSleepNotification, NSWorkspace.screensDidSleepNotification,
                      NSWorkspace.sessionDidResignActiveNotification] {
@@ -451,6 +463,7 @@ extension AppController: SPUUpdaterDelegate {
     }
 
     @objc private func pauseInteractiveWork() {
+        NotificationCenter.default.post(name: .mugshotSessionInactive, object: nil)
         SecurityDialogFace.shared.stop()
         // Closing the panel cancels capture and invalidates pending camera permission callbacks.
         switch enroll.phase {
@@ -461,10 +474,13 @@ extension AppController: SPUUpdaterDelegate {
 
     @objc private func resumeInteractiveWork() {
         guard !daemon.uninstalling else { return }
+        SecurityDialogFace.shared.invalidateBiometry()
         SecurityDialogFace.shared.start()
+        NotificationCenter.default.post(name: .mugshotAuthenticationChanged, object: nil)
     }
 
     func applicationWillTerminate(_ n: Notification) {
+        if #available(macOS 15.0, *) { LAEnvironment.currentUser.removeObserver(self) }
         NSWorkspace.shared.notificationCenter.removeObserver(self)
         DistributedNotificationCenter.default().removeObserver(self)
         stopServices()
@@ -778,6 +794,7 @@ extension AppController: SPUUpdaterDelegate {
             win.setContentSize(SettingsView.size)
             win.center()
             win.setFrameAutosaveName("MugshotSettingsGlass")
+            win.delegate = self
             settingsWC = NSWindowController(window: win)
         }
         present(settingsWC)
@@ -799,6 +816,10 @@ extension AppController: SPUUpdaterDelegate {
     /// masquer la fenêtre — `isReleasedWhenClosed` est faux — et le moteur continuait
     /// à filmer derrière, jusqu'à la fin de la session.
     func windowWillClose(_ n: Notification) {
+        if let window = n.object as? NSWindow, window === settingsWC?.window {
+            NotificationCenter.default.post(name: .mugshotSettingsDismissed, object: nil)
+            return
+        }
         guard (n.object as? NSWindow) === onboardingWC?.window else { return }
         enroll.cancel()
         // Recreate the island on the current display, including its opening animation.

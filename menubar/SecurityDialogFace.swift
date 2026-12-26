@@ -242,6 +242,8 @@ final class SecurityDialogFace {
         !HelperManager.sealedLimits.confirmDialogs && !UserDefaults.standard.bool(forKey: "faceid.dialogConfirm")
     }
 
+    func invalidateBiometry() { biometrics = nil }
+
     /// Touch ID usable now (sensor present, finger enrolled, lid open). Cached: LAContext is
     /// not free and the answer rarely changes.
     private var touchIDAvailable: Bool {

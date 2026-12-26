@@ -80,6 +80,13 @@ struct AuthHistoryView: View {
         .frame(minWidth: 680, idealWidth: 720, maxWidth: .infinity, minHeight: 460, idealHeight: 560, maxHeight: .infinity)
         .quitsWhileOpen()
         .onAppear(perform: load)
+        .onReceive(NotificationCenter.default.publisher(for: .mugshotSessionInactive)) { _ in
+            selected = nil
+            image = nil
+            deleting = nil
+            removing = false
+            dismiss()
+        }
         .onChange(of: selected) { _, _ in show() }
         .onChange(of: source) { _, _ in unselectHidden() }
         .onChange(of: outcome) { _, _ in unselectHidden() }
@@ -251,6 +258,11 @@ struct HistoryPassphraseSheet: View {
                 .keyboardShortcut(.defaultAction).disabled(busy || passphrase.count < 12 || passphrase != again)
             }
         }.padding(20).frame(width: 420).interactiveDismissDisabled(busy).quitsWhileOpen()
+        .onReceive(NotificationCenter.default.publisher(for: .mugshotSessionInactive)) { _ in
+            passphrase = ""
+            again = ""
+            dismiss()
+        }
     }
 }
 

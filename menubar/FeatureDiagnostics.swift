@@ -1,5 +1,6 @@
 // FeatureDiagnostics.swift — Settings › Diagnostics: every feature, its state, and how to put it back.
 import AVFoundation
+import Combine
 import ServiceManagement
 import SwiftUI
 
@@ -274,7 +275,8 @@ struct FeatureChecklist: View {
             if let date = checker.checked { Text(L("feature.checked") + " " + date.formatted(date: .omitted, time: .standard)) }
         }
         .onAppear { checker.check() }
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)
+            .merge(with: NotificationCenter.default.publisher(for: .mugshotAuthenticationChanged))) { _ in
             if checker.idle { checker.check(models: false, quiet: true) }
         }
         if let facts = checker.facts {
