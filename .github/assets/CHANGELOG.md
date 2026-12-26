@@ -6,6 +6,7 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+- A second request can no longer replace a pending paired-Mac check. Failed connection starts release the pairing controls, and changing Macs clears stale discovery results.
 - Trackpad setup pauses when its sheet loses focus and releases the pointer during an interrupted drawing. Locking or switching users closes the sheet.
 - The menu bar shows a count for overlapping macOS security prompts and flags prompts that need direct review.
 
