@@ -37,6 +37,15 @@ enum Run { static func faceidCmd(_ arguments: [String]) -> (String, [String]) { 
         check(key != other, "each Mac has its own key")
         check((try? HistoryCloud.key("short", mac: a)) == nil, "short passphrase")
         var index = HistoryIndex(name: "Desk", days: 30, scans: scans)
+        let source = HistorySource.remote(a)
+        check(source.includes(a) && !source.includes(b) && !source.includes(nil), "only the selected Mac")
+        check(HistorySource.local.includes(nil) && !HistorySource.local.includes(a), "local history filter")
+        check(HistorySource.local.available(in: [:]) == .local, "local filter survives a refresh")
+        check(source.available(in: [a: .ready(index)]) == source, "keep an available Mac")
+        check(source.available(in: [b: .ready(index)]) == .all, "removed Mac no longer in picker")
+        for copy in [HistoryCloud.Copy.locked, .downloading, .outdated] {
+            check(source.available(in: [a: copy]) == .all, "unavailable Mac no longer in picker")
+        }
         func publish(_ pictures: [String: URL], write: Bool = true, batch: Int = 40) throws -> Bool {
             try HistoryCloud.publish(index, photos: pictures, root: root, mac: a, key: key, writeIndex: write, batch: batch).more
         }

@@ -44,6 +44,24 @@ enum LocalHistory {
     }
 }
 
+enum HistorySource: Hashable {
+    case all, local, remote(UUID)
+
+    func includes(_ mac: UUID?) -> Bool {
+        switch self {
+        case .all: return true
+        case .local: return mac == nil
+        case .remote(let id): return mac == id
+        }
+    }
+
+    func available(in copies: [UUID: HistoryCloud.Copy]) -> Self {
+        guard case .remote(let id) = self else { return self }
+        guard case .ready? = copies[id] else { return .all }
+        return self
+    }
+}
+
 /// The encrypted copies in iCloud Drive. Each Mac writes only its own folder, so two Macs never
 /// write the same file and there is nothing to merge.
 enum HistoryCloud {

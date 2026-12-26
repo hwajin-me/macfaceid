@@ -41,6 +41,9 @@ import Foundation
         precondition(destination("얼굴 인식 시선") == .security)
         precondition(destination("recognition blink") == .security)
         precondition(destination("보조 카메라") == .recognition)
+        precondition(destination("confidence") == .recognition)
+        precondition(destination("얼굴 정확도") == .recognition)
+        precondition(destination("confidence history") == .data)
         precondition(destination("얼굴 등록") == .faces)
         for enabled in [false, true] {
             for browser in [false, true] {

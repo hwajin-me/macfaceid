@@ -141,7 +141,7 @@ struct SettingsView: View {
 
     // Keep destinations aligned with the controls: cameras live under Face › Recognition;
     // standby/power controls live under General, not Access Conditions.
-    private func searchTerms(for destination: Page) -> String {
+    private static func searchTerms(for destination: Page) -> String {
         let keys: [String]
         let aliases: String
         switch destination {
@@ -162,7 +162,7 @@ struct SettingsView: View {
             keys = ["face.tab.faces", "ui.recognition", "face.tab.data", "set.face.setup",
                     "set.face.append", "set.face.reenroll", "camera.primary", "camera.backup",
                     "set.behavior.camera", "set.behavior.camera.auto", "face.turn.title",
-                    "face.attention.title", "face.blink.title", "face.gaze.title", "face.history.clear", "face.history.keep", "face.tab.data", "history.show", "history.sync.title",
+                    "face.attention.title", "face.blink.title", "face.gaze.title", "face.history.clear", "face.history.keep", "history.show", "history.sync.title",
                     "ui.mugshot-wait", "ui.mugshot-lock-limit", "ui.mugshot-timing",
                     "camera.noBackup", "camera.disconnected"]
             aliases = "face enrollment library recognition threshold sensitivity model confidence head turn blink gaze history images privacy data timing wait timeout 얼굴 등록 라이브러리 인식 임계값 민감도 모델 정확도 고개 깜박임 시선 기록 이미지 개인정보 데이터 시간 대기 제한 " + SettingsPolicy.cameraTerms.joined(separator: " ")
@@ -200,11 +200,13 @@ struct SettingsView: View {
         return ([destination.title, aliases] + keys.map { L($0) }).joined(separator: " ")
     }
 
+    // Bundle localization stays fixed for the running app. Preserve sidebar search order.
+    private static let searchIndex = Page.allCases.map { (page: $0, terms: searchTerms(for: $0)) }
+
     private var searchResults: [Page] {
-        let words = settingsSearch.split(whereSeparator: { $0.isWhitespace })
-        return Page.allCases.filter { destination in
-            let terms = searchTerms(for: destination)
-            return words.allSatisfy { terms.localizedStandardContains(String($0)) }
+        let words = settingsSearch.split(whereSeparator: { $0.isWhitespace }).map(String.init)
+        return Self.searchIndex.compactMap { entry in
+            words.allSatisfy { entry.terms.localizedStandardContains($0) } ? entry.page : nil
         }
     }
 
@@ -218,6 +220,8 @@ struct SettingsView: View {
                 data: [L("face.tab.data"), L("face.history.clear"), L("face.history.keep"), L("history.show"), L("history.sync.title")],
                 security: [L("face.turn.title"), L("face.attention.title"), L("face.blink.title"), L("face.gaze.title")],
                 recognition: [L("camera.primary"), L("camera.backup"), L("ui.recognition"),
+                              L("camera.noBackup"), L("camera.disconnected"), L("set.behavior.camera.auto"),
+                              L("ui.mugshot-wait"), L("ui.mugshot-lock-limit"), L("ui.mugshot-timing"),
                               "recognition", "threshold", "sensitivity", "임계값", "민감도", "model", "모델", "인식",
                               "timing", "wait", "timeout", "시간", "대기", "제한"])
             switch target {
@@ -250,12 +254,13 @@ struct SettingsView: View {
         NavigationSplitView {
             List(selection: $page) {
                 if isSearching {
-                    if searchResults.isEmpty {
+                    let results = searchResults
+                    if results.isEmpty {
                         Text(L("settings.search.empty"))
                             .foregroundStyle(.secondary)
                             .accessibilityAddTraits(.isStaticText)
                     } else {
-                        ForEach(searchResults, id: \.self) { destination in
+                        ForEach(results, id: \.self) { destination in
                             Button { openSearchResult(destination) } label: {
                                 Label {
                                     Text(destination.title)
