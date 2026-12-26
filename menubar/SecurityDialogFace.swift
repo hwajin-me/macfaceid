@@ -25,6 +25,10 @@ import os
 @MainActor
 final class SecurityDialogFace {
     static let shared = SecurityDialogFace()
+    var noticeChanged: ((DialogSignals.ReviewNotice?) -> Void)?
+    private(set) var reviewNotice: DialogSignals.ReviewNotice? {
+        didSet { if oldValue != reviewNotice { noticeChanged?(reviewNotice) } }
+    }
 
     /// admin/keychain: SecurityAgent dialogs. system: a focused system password field.
     /// panel and pinPanel: LocalAuthentication before password or smart-card PIN entry.
@@ -275,6 +279,7 @@ final class SecurityDialogFace {
     }
 
     func stop() {
+        reviewNotice = nil
         invalidateDelivery()
         pendingAdmin = nil
         authorizationHint = nil
@@ -356,6 +361,8 @@ final class SecurityDialogFace {
     }
 
     private func poll() {
+        var notice: DialogSignals.ReviewNotice?
+        defer { reviewNotice = timer == nil ? nil : notice }
         settled = false
         if let s = stopping {
             // A cancelled request ends within a poll interval; never wait on one for long.
@@ -376,7 +383,7 @@ final class SecurityDialogFace {
         }
         let target: (element: AXUIElement, kind: Kind, pid: pid_t)
         var sheet = false
-        if admin || keychain, let (window, kind, pid) = Self.openDialog(),
+        if admin || keychain, let (window, kind, pid) = Self.openDialog(report: { notice = $0 }),
            kind == .keychainAdmin ? (admin && keychain) : (kind == .admin ? admin : keychain) {
             target = (window, kind, pid)
         } else if system, let (field, pid) = Self.focusedSystemField() {
@@ -394,7 +401,7 @@ final class SecurityDialogFace {
                 invalidateDelivery()
                 cancelScan()
             }
-            if pollBlind(admin: admin, keychain: keychain) { return }
+            if pollBlind(admin: admin, keychain: keychain, notice: &notice) { return }
             // A scan started ahead of the dialog lives until the dialog is due.
             // or, once it opened, until it closes.
             if prescanning, prescanDialog.map({ !Self.isGone($0) }) ?? true,
@@ -749,7 +756,7 @@ final class SecurityDialogFace {
 
     /// Returns whether a signals-only SecurityAgent dialog is being handled (its scan must live).
     /// State is only ever dropped for windows that are gone, never on a transient failure.
-    private func pollBlind(admin: Bool, keychain: Bool) -> Bool {
+    private func pollBlind(admin: Bool, keychain: Bool, notice: inout DialogSignals.ReviewNotice?) -> Bool {
         // With a paired card an opaque secure field could be a PIN. Never guess.
         guard Self.blindEnabled, admin || keychain, !Status.tokenActive, let pid = Self.agentPID() else {
             if blindScanning != nil { cancelScan() }
@@ -781,6 +788,7 @@ final class SecurityDialogFace {
                 """)
         }
         if windows.count > 1 {
+            notice = .multiple(windows.count)
             invalidateDelivery()
             cancelScan()
             // One already dealt with is usually closing while the next is drawn: wait for one
@@ -791,6 +799,7 @@ final class SecurityDialogFace {
             return false
         }
         if let id = blindScanning, blindSeen[id] != nil { return true }
+        if blindDone.contains(windows[0].id) { notice = .needsAttention }
 
         // A dialog just drawn may not have its Accessibility tree yet. Signals only decide once
         // it stayed unreadable for a moment (the camera already runs for a noted right), so
@@ -1478,7 +1487,8 @@ final class SecurityDialogFace {
     // MARK: SecurityAgent inspection (Accessibility)
 
     /// The password dialog of Apple's SecurityAgent, if it is one Mugshot may fill.
-    static func openDialog(allowRestore: Bool = false) -> (AXUIElement, Kind, pid_t)? {
+    static func openDialog(allowRestore: Bool = false,
+                           report: (DialogSignals.ReviewNotice?) -> Void = { _ in }) -> (AXUIElement, Kind, pid_t)? {
         guard let agent = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.SecurityAgent")
                 .first(where: { !$0.isTerminated }) else { return nil }
         let pid = agent.processIdentifier
@@ -1489,6 +1499,7 @@ final class SecurityDialogFace {
               let windows = value as? [AXUIElement], !windows.isEmpty,
               appleIdentifier(pid) == "com.apple.SecurityAgent" else { return nil }
         let focused = focusedIndex(in: windows)
+        report(DialogSignals.ReviewNotice.notice(count: windows.count, hasUniqueFocus: focused != nil))
         let mayRestore = focused == nil && windows.count == 1 && (allowRestore || shared.pendingScan.token != nil) && shared.activePrompt.map { current in
             current.kind.needsAccount && current.pid == pid && CFEqual(current.element, windows[0])
         } == true && UserDefaults.standard.bool(forKey: "faceid.adminRestoreFocusAfterClick")

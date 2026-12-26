@@ -52,7 +52,8 @@ struct FingerShapeSheet: View {
         }
         .padding(22)
         .frame(width: 440)
-        .onAppear { session.start(mode) }
+        .background(TrackpadSheetFocus(resume: { session.start(mode) }, pause: session.stop,
+                                       close: { session.end(); dismiss() }))
         .onDisappear { session.end() }
     }
 
@@ -99,7 +100,7 @@ struct FingerShapeSheet: View {
     private var drawn: TimeInterval = 0
 
     func start(_ mode: FingerShapeSheet.Mode) {
-        guard listener == nil else { return }
+        guard listener == nil, shape == nil else { return }
         self.mode = mode
         expected = mode == .test ? Settings.shared.limits.shape : nil
         guard mode == .enroll || expected != nil else { return }

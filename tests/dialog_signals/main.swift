@@ -61,6 +61,14 @@ check(DialogSignals.pollInterval(hot: false, settled: false, scanning: false) ==
 check(DialogSignals.focusedIndex([false, true, false]) == 1, "second of three windows owns focus")
 check(DialogSignals.focusedIndex([false, false]) == nil, "another app has focus")
 check(DialogSignals.focusedIndex([true, true]) == nil, "ambiguous focus")
+let windowsByStep = [[true], [true, false], [false, true, false], [false, false], [false], [true], [], [true]]
+let notices = windowsByStep.map {
+    DialogSignals.ReviewNotice.notice(count: $0.count, hasUniqueFocus: DialogSignals.focusedIndex($0) != nil)
+}
+check(notices == [nil, .multiple(2), .multiple(3), .multiple(2), .needsAttention, nil, nil, nil],
+      "review notices follow overlapping prompts and clear on focus or close")
+check(DialogSignals.ReviewNotice.notice(count: 2, hasUniqueFocus: false) == .multiple(2),
+      "no focus does not pick a prompt")
 var work = DialogSignals.PendingScan()
 let first = UUID(), secondApp = UUID(), resumed = UUID()
 work.begin(first)

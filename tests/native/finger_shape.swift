@@ -237,6 +237,20 @@ private final class Screen: DaemonHUDSession {
         check(waiting != nil && pad.count == 1, "the settings sheet does")
         pad.stop(waiting!)
         check(active.isEmpty, "stopped")
+        var frames = 0
+        for cycle in 1...3 {
+            guard let listening = pad.listen(waiting: true, { _, _, _ in frames += 1 }) else {
+                check(false, "trackpad reconnect after focus change")
+                return
+            }
+            clock += 1
+            touch(builtIn, spider, small)
+            pad.stop(listening)
+            clock += 1
+            touch(builtIn, spider, small)
+            check(frames == cycle && active.isEmpty && pad.count == 0,
+                  "trackpad focus cycle \(cycle) releases its listener and ignores late frames")
+        }
     }
     static func paths() {
         check(DrawnPattern([0, 1, 2, 4]) == nil, "four points are too few")

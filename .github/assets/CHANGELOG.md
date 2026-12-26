@@ -6,6 +6,9 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+- Trackpad setup pauses when its sheet loses focus and releases the pointer during an interrupted drawing. Locking or switching users closes the sheet.
+- The menu bar shows a count for overlapping macOS security prompts and flags prompts that need direct review.
+
 ## [2.1.5] - 2026-12-26
 
 - Locking, sleeping or switching users closes History and cancels pending Face Library and profile authentication prompts. On macOS 15 and later, changing authentication settings also refreshes Touch ID availability.
