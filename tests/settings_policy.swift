@@ -15,6 +15,40 @@ private final class TestContext: LAContext, @unchecked Sendable {
 }
 
 @main struct SettingsPolicyTests {
+    static func peerRequestLifecycle() {
+        var discovery = PeerDiscoveryWait()
+        let first = Data(repeating: 1, count: 32), next = Data(repeating: 2, count: 32)
+        let original = discovery.reserve(first)!
+        precondition(discovery.reserve(next) == nil && discovery.busy)
+        discovery.cancel(next)
+        precondition(discovery.claim(original) && !discovery.busy)
+        precondition(!discovery.claim(original))
+        let cancelled = discovery.reserve(first)!
+        discovery.cancel(first)
+        let replacement = discovery.reserve(first)!
+        precondition(!discovery.claim(cancelled) && discovery.claim(replacement))
+        let stopped = discovery.reserve(next)!
+        discovery.cancel()
+        precondition(!discovery.claim(stopped) && !discovery.busy)
+
+        var starts = 0, answers: [Bool] = []
+        let engine = PeerConnectionCallbacks(onStarted: { starts += 1 }, reply: { answers.append($0) })
+        precondition(engine.admitted(false) == nil)
+        precondition(answers == [false] && starts == 0)
+        var pairing = true
+        let pair = PeerConnectionCallbacks(onStarted: nil, reply: { ok in
+            precondition(!ok)
+            pairing = false
+        })
+        precondition(pair.admitted(false) == nil && !pairing)
+        let accepted = engine.admitted(true)!
+        precondition(answers == [false] && starts == 0)
+        accepted.onStarted?()
+        accepted.reply(false)
+        precondition(answers == [false, false] && starts == 1)
+        print("PASS peer discovery ownership, late cancellation and rejected connection cleanup")
+    }
+
     @MainActor static func authenticationLifecycle() async {
         var contexts: [TestContext] = []
         let authentication = SettingsAuthentication {
@@ -47,6 +81,7 @@ private final class TestContext: LAContext, @unchecked Sendable {
     }
 
     @MainActor static func main() async {
+        peerRequestLifecycle()
         await authenticationLifecycle()
         var sheet = TrackpadSheetActivity()
         for _ in 0..<3 {

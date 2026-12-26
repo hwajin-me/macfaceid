@@ -118,6 +118,42 @@ enum SettingsPolicy {
     }
 }
 
+/// Discovery may outlive a cancellation. A request owns its slot until its own
+/// callback claims it or the caller withdraws it.
+struct PeerDiscoveryWait {
+    private var pending: (id: UUID, nonce: Data)?
+    var busy: Bool { pending != nil }
+
+    mutating func reserve(_ nonce: Data) -> UUID? {
+        guard pending == nil else { return nil }
+        let id = UUID()
+        pending = (id, nonce)
+        return id
+    }
+
+    mutating func claim(_ id: UUID) -> Bool {
+        guard pending?.id == id else { return false }
+        pending = nil
+        return true
+    }
+
+    mutating func cancel(_ nonce: Data? = nil) {
+        if nonce == nil || pending?.nonce == nonce { pending = nil }
+    }
+}
+
+/// Install callbacks only after the final connection check. A rejected start
+/// must report failure immediately, even though there is no connection to finish.
+struct PeerConnectionCallbacks {
+    var onStarted: (() -> Void)?
+    let reply: (Bool) -> Void
+
+    func admitted(_ allowed: Bool) -> Self? {
+        guard allowed else { reply(false); return nil }
+        return self
+    }
+}
+
 /// A refresh may be followed by a user-requested probe. Only the current
 /// generation may publish a snapshot, start that probe or display its reply.
 struct DiagnosticCycle {
